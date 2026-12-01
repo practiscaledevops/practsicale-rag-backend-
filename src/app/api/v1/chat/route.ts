@@ -1,3 +1,5 @@
+import {parseCallReviewFilter} from '@/lib/call-review';
+import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
 import { readPayrollScoringComparison, resolvePayrollScoringComparison } from "@/lib/connectors/payroll-scoring-comparison";
@@ -414,6 +416,25 @@ export async function POST(req: Request) {
 
   // Exact business reports bypass prompt/model setup and all paid retrieval.
   const businessAllowed = payrollAccess(ctx.orgId, ctx.key.id) && gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off";
+  if(needsExhaustiveAnalysis(lastUser?.content??'')){
+    return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+      let text='The requested full-corpus analysis requires authorized access to call records. Check your selected sources and call-report permissions. No findings have been inferred.';
+      if(businessAllowed){
+        const signal=AbortSignal.any([req.signal,AbortSignal.timeout(40000)]);
+        stream.writeData({type:'status',stage:'coverage',label:'Checking complete call inventory before historical analysis'});
+        try{
+          await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',signal);
+          const db=supabaseAdmin();
+          const filter=allHistoricalAnalysis(lastUser?.content??'')?{isReview:true}:parseCallReviewFilter(lastUser?.content??'',{referenceDate:todayIn(timeZone),timeZone});
+          const roster=await fetchCallsByFilter(db,ctx.orgId,filter,{maxCalls:0,maxTokens:0,metadataOnly:true,timeZone,signal});
+          text=exhaustiveCoverageAnswer(roster.scorecard,roster.complete===true);
+        }catch{req.signal.throwIfAborted();text='The full call inventory is temporarily unavailable. No transcript classifications, root-cause statistics or zero counts have been substituted. Retry the inventory check.';}
+      }
+      stream.write(formatDataStreamPart('text',text));
+      stream.writeData({type:'generation_receipt',model:'none',mode:'Analysis coverage',words:text.split(/\s+/).length,evidenceDocuments:0,evidenceChunks:0,validCitations:0,invalidCitations:0,faithfulness:'Coverage preflight only; transcript analysis not performed',warnings:['Exhaustive classification has not run']});
+      stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
+    }});
+  }
   const payrollScoring = !hasTurnAttachments && (!body.outputType || body.outputType === "answer")
     ? resolvePayrollScoringComparison([...olderUserTurns, ...recentTurns], timeZone)
     : null;
