@@ -42,3 +42,12 @@ export async function requireSourcePermission(token:string|null,permission:Permi
  }else if(account.role==='admin')return sourceEmail;
  throw Error('Source access denied');
 }
+
+/** Background work uses only the source email verified and saved server-side at job creation. */
+export async function requireWorkerSourcePermission(email:string,permission:Permission,signal:AbortSignal){
+ const key=process.env.PAYROLL_REPORTS_SERVER_KEY;if(!key)throw Error('Source access unavailable');
+ const sourceEmail=z.string().email().parse(email).toLowerCase();
+ const q=new URLSearchParams({select:'role,role_id,active,admin_roles!admin_users_role_id_fkey(permissions)',email:'eq.'+sourceEmail,limit:'2'});
+ const accounts=z.array(z.object({role:z.string().nullable(),role_id:z.string().nullable(),active:z.boolean(),admin_roles:z.object({permissions:z.array(z.string())}).nullable()})).length(1).parse(await read(payroll+'/rest/v1/admin_users?'+q,{apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})},signal));
+ const a=accounts[0];if(!a.active||!(a.role_id?(a.admin_roles?.permissions.includes('*')||a.admin_roles?.permissions.includes(permission)):a.role==='admin'))throw Error('Source access denied');
+}

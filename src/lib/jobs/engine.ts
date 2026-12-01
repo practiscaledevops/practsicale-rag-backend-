@@ -56,7 +56,7 @@ export interface JobHandler {
   /** Split the job into tasks (each a bounded slice of work). */
   plan(job: Job): Promise<PlannedTask[]>;
   /** Run ONE task; return its structured result (stored on the task row). */
-  runTask(job: Job, task: JobTask): Promise<unknown>;
+  runTask(job: Job, task: JobTask, context?: {deadlineAt?:number}): Promise<unknown>;
   /** Aggregate finished tasks into the job's final result. */
   finalize(job: Job, tasks: JobTask[]): Promise<{ status: JobStatus; result: unknown }>;
 }
@@ -134,14 +134,27 @@ async function getJobRow(jobId: string): Promise<Job | null> {
   return (data as Job) ?? null;
 }
 
+/** All task pages are required for a corpus report; PostgREST defaults are not a full job. */
+export async function allJobTasks(jobId:string,orgId:string,includeResults=true):Promise<JobTask[]>{
+ const rows:JobTask[]=[];const seen=new Set<string>();
+ for(let offset=0;;offset+=500){
+  const page=await supabaseAdmin().from('job_tasks').select(includeResults?TASK_COLUMNS:'id,job_id,org_id,idx,label,status').eq('job_id',jobId).eq('org_id',orgId).order('idx').range(offset,offset+499);
+  if(page.error)throw Error('Complete job task listing unavailable');
+  for(const row of (page.data??[]) as unknown as JobTask[]){if(seen.has(row.id))throw Error('Job task pagination repeated');seen.add(row.id);rows.push(row);}
+  if((page.data?.length??0)<500)return rows;
+ }
+}
 /** Run one claimed task, store its result, bump counters, and finalize if last. */
-async function runClaimedTask(task: JobTask): Promise<void> {
+async function runClaimedTask(task: JobTask,deadlineAt?:number): Promise<boolean|void> {
   const db = supabaseAdmin();
   const job = await getJobRow(task.job_id);
   if (!job || job.status !== "running") return;
   if (task.status === "failed") { await bumpAndMaybeFinalize(job.id); return; }
   try {
-    const result = await handlerFor(job.type).runTask(job, task);
+    const result = await handlerFor(job.type).runTask(job, task,{deadlineAt});
+    if(job.type==='historical_sales_analysis'&&result&&typeof result==='object'&&'continuation' in result&&result.continuation===true){
+      await db.from('job_tasks').update({status:'queued',result,attempts:0,lease_until:null,updated_at:new Date().toISOString()}).eq('id',task.id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString());return true;
+    }
     await db
       .from("job_tasks")
       .update({ status: "completed", result: result ?? null, lease_until: null, finished_at: new Date().toISOString(), updated_at: new Date().toISOString() })
@@ -178,8 +191,7 @@ async function bumpAndMaybeFinalize(jobId: string): Promise<void> {
 
   const total = job.total_tasks;
   if (total > 0 && done >= total && job.status === "running") {
-    const { data: taskRows } = await db.from("job_tasks").select(TASK_COLUMNS).eq("job_id", jobId).order("idx");
-    const tasks = (taskRows ?? []) as JobTask[];
+    const tasks = await allJobTasks(jobId,job.org_id);
     try {
       const fresh = (await getJobRow(jobId))!;
       const { status, result } = await handlerFor(job.type).finalize(fresh, tasks);
@@ -225,19 +237,20 @@ export async function drainTasks(
       const task = await claimNextTask(opts.orgId);
       if (!task) { done = true; break; } // queue drained
       ran++;
-      await runClaimedTask(task);
+      const continued=await runClaimedTask(task,opts.deadlineAt);
+      if(continued){done=true;break;}
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   return ran;
 }
 
-export async function getJobWithTasks(jobId: string, orgId: string): Promise<{ job: Job; tasks: JobTask[] } | null> {
+export async function getJobWithTasks(jobId: string, orgId: string, includeResults=true): Promise<{ job: Job; tasks: JobTask[] } | null> {
   const db = supabaseAdmin();
   const { data: job } = await db.from("jobs").select(JOB_COLUMNS).eq("id", jobId).eq("org_id", orgId).maybeSingle();
   if (!job) return null;
-  const { data: tasks } = await db.from("job_tasks").select(TASK_COLUMNS).eq("job_id", jobId).eq("org_id", orgId).order("idx");
-  return { job: job as Job, tasks: (tasks ?? []) as JobTask[] };
+  const tasks=await allJobTasks(jobId,orgId,includeResults);
+  return { job: job as Job, tasks };
 }
 
 export async function listJobs(orgId: string, limit = 25): Promise<Job[]> {

@@ -19,10 +19,10 @@ export type JobRunner = "trigger.dev" | "vercel";
 const TRIGGER_TASK_ID = "deep-call-audit";
 
 export async function dispatchJob(
-  job: { id: string; org_id: string },
+  job: { id: string; org_id: string; type?:string },
   opts: { budgetMs: number }
 ): Promise<{ runner: JobRunner; ref?: string }> {
-  if (process.env.TRIGGER_SECRET_KEY) {
+  if (process.env.TRIGGER_SECRET_KEY && job.type!=='historical_sales_analysis') {
     try {
       // Dynamic import so the SDK never lands in the serverless route bundle when
       // Trigger.dev isn't in use.

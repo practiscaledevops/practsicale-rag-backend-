@@ -1,0 +1,14 @@
+import {it,expect,vi,beforeEach} from 'vitest';
+const m=vi.hoisted(()=>({context:vi.fn(),read:vi.fn(),access:vi.fn()}));
+vi.mock('@/lib/auth/context',()=>({resolveContext:m.context,AuthError:class extends Error{status=401}}));
+vi.mock('@/lib/jobs/engine',()=>({getJobWithTasks:m.read}));
+vi.mock('@/lib/connectors/source-access',()=>({requireSourcePermission:m.access}));
+import {GET} from '@/app/api/v1/jobs/[id]/route';
+const data={job:{id:'job',type:'historical_sales_analysis',params:{requesterEmail:'verified@example.com',apiKeyId:'key'},result:{reports:{A:[]}},status:'completed'},tasks:[{input:{documentId:'call'},status:'completed',result:{segments:[{quote:'exact evidence'}]}}]};
+const req=(suffix='')=>new Request('http://localhost/api/v1/jobs/job'+suffix,{headers:{'x-chatbot-user-token':'real-session'}});
+const ctx={params:Promise.resolve({id:'job'})};
+beforeEach(()=>{vi.clearAllMocks();m.context.mockResolvedValue({orgId:'org',key:{id:'key'}});m.read.mockResolvedValue(data);m.access.mockResolvedValue('verified@example.com');});
+it('reads saved progress using current user permission and lightweight task columns',async()=>{const res=await GET(req(),ctx);expect(res.status).toBe(200);expect((await res.json()).job.result.reports).toHaveProperty('A');expect(m.read).toHaveBeenCalledWith('job','org',false);expect(m.access.mock.calls[0][0]).toBe('real-session');});
+it('streams every saved call result in an authenticated evidence download',async()=>{const res=await GET(req('?download=json'),ctx);const lines=(await res.text()).trim().split('\n').map(line=>JSON.parse(line));expect(res.headers.get('Content-Type')).toBe('application/x-ndjson');expect(lines).toHaveLength(2);expect(lines[1].result.segments[0].quote).toBe('exact evidence');expect(m.read).toHaveBeenCalledWith('job','org',true);});
+it.each(['other@example.com',null])('denies a different or revoked source identity: %s',async email=>{if(email)m.access.mockResolvedValue(email);else m.access.mockRejectedValue(Error('revoked'));expect((await GET(req(),ctx)).status).toBe(403);});
+it('does not leak a report to another scoped API key',async()=>{m.context.mockResolvedValue({orgId:'org',key:{id:'another-key'}});expect((await GET(req(),ctx)).status).toBe(403);});

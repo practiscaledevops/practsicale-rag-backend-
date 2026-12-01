@@ -1,3 +1,6 @@
+import {needsExhaustiveAnalysis} from '@/lib/exhaustive-analysis';
+import {historicalRoster} from '@/lib/jobs/historical/handler';
+import {requireSourcePermission} from '@/lib/connectors/source-access';
 // POST /api/v1/jobs — start a background job from a scoped key (the chatbot uses
 // this to launch a deep audit and then show its live progress on the chat
 // screen). Org comes from the key; the key must be allowed to chat AND to see
@@ -32,7 +35,10 @@ const KICK_BUDGET_MS = 240_000;
 
 // Bounded so a hostile payload is a 400, never an unbounded parse.
 const JobBodySchema = z.object({
-  query: z.string().trim().min(1, "Provide a `query`.").max(8000),
+  action:z.enum(['preview','start']).default('preview'),
+  requestId:z.string().uuid().optional(),
+  maxBudgetUsd:z.number().finite().positive().max(1000).optional(),
+  query: z.string().trim().min(1, "Provide a `query`.").max(24000),
   history: z
     .array(
       z.object({
@@ -80,6 +86,25 @@ export async function POST(req: Request) {
   }
   const body = parsed.data;
 
+  if(needsExhaustiveAnalysis(body.query)){
+   if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length||!ctx.key.capabilities.includes('chat'))return Response.json({error:'Full-corpus audit is outside this key scope.'},{status:403});
+   try{
+    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(40000)]);
+    const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});
+    const timeZone=resolveTimeZone(body.timeZone);
+    const roster=await historicalRoster(ctx.orgId,body.query,timeZone);
+    if(body.action!=='start')return Response.json({preview:{calls:roster.totalMatched,scope:'All matching authorized historical call records; one task per call, every transcript segment retained.',paidAnalysisStarted:false,requiresBudget:true,model:'fast',note:'Choose an explicit total budget to start. Low budgets may produce a partial report; missing evidence is never a zero.'}});
+    if(!body.maxBudgetUsd)return Response.json({error:'Set a positive maxBudgetUsd for the entire audit before starting paid analysis.'},{status:400});
+    if(!roster.totalMatched)return Response.json({error:'No eligible call records in this scope; no paid job started.'},{status:400});
+    if(!body.requestId)return Response.json({error:'A requestId is required to prevent duplicate paid audits.'},{status:400});
+    const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('type','historical_sales_analysis').eq('params->>requestId',body.requestId).maybeSingle();
+    if(prior.error)throw Error('Idempotency check unavailable');
+    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd)return Response.json({error:'This request ID belongs to a different audit request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
+    const job=await createJob({orgId:ctx.orgId,type:'historical_sales_analysis',title:'Historical sales analysis — Reports A–H',params:{query:body.query,timeZone,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requestId:body.requestId,apiKeyId:ctx.key.id},deadlineMinutes:7*24*60});
+    try{const count=await planJob(job);await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}
+    catch(error){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw error;}
+   }catch{return Response.json({error:'Historical audit planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}
+  }
   const known = await knownConsultants(supabaseAdmin(), ctx.orgId);
   const timeZone = resolveTimeZone(body.timeZone);
   const today = todayIn(timeZone);
