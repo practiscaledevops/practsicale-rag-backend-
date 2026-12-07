@@ -1,0 +1,44 @@
+import type {SupabaseClient} from '@supabase/supabase-js';
+import {guardedFetch} from '@/lib/ingest-adapters/fetch';
+import {decodeEntities} from '@/lib/ingest-adapters/url';
+import {parseFathomUrl} from '@/lib/ingest-adapters/fathom';
+import {recordedCallDate,validCallDate} from '@/lib/call-dates';
+export type CallRecord={document_id:string;metadata:Record<string,unknown>};
+export type RecordingTime={startedAt:string;url:string;recordingId:string};
+export type RecordingCache=Map<string,{key:string;value:RecordingTime|null}>;
+/** Only the recording clock is evidence of occurrence. call.started_at can be scheduled time. */
+export function parseRecordingTime(html:string):Omit<RecordingTime,'url'>|null{
+ try{const raw=html.match(/\bdata-page="([^"]+)"/)?.[1];if(!raw)return null;const call=JSON.parse(decodeEntities(raw)).props?.call;const value=call?.recording?.started_at;
+ if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)||!validCallDate(value.slice(0,10))||!Number.isFinite(Date.parse(value))||!Number.isSafeInteger(call.id)||call.id<=0)return null;
+ return {startedAt:new Date(value).toISOString(),recordingId:String(call.id)};}catch{return null;}
+}
+function links(meta:Record<string,unknown>){return [...new Set([...(Array.isArray(meta.recording_links)?meta.recording_links:[]),meta.fathom_url].filter((x):x is string=>typeof x==='string').flatMap(x=>{const p=parseFathomUrl(x);return p?['https://fathom.video/share/'+p.shareId]:[]}))];}
+async function readTime(db:SupabaseClient,orgId:string,row:CallRecord):Promise<RecordingTime|null>{
+ let urls=links(row.metadata);
+ if(!urls.length&&row.metadata.source_record_id){
+  // Some scoring rows omitted recording_links but retained the source link in the transcript header.
+  const head=await db.from('chunks').select('content').eq('org_id',orgId).eq('document_id',row.document_id).eq('source_type','transcript').order('created_at').order('id').limit(3);
+  if(head.error)return null;
+  urls=[...new Set((head.data??[]).flatMap(c=>String(c.content).slice(0,12000).match(/https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+/g)??[]))];
+ }
+ if(urls.length!==1)return null; // Multiple recordings need explicit call/part linkage.
+ try{const page=await guardedFetch(urls[0],{timeoutMs:4000,maxBytes:1024*1024,maxRedirects:2});if(page.status!==200||page.truncated)return null;const time=parseRecordingTime(page.text);if(!time)return null;
+ const date=recordedCallDate(row.metadata);if(date){const delta=Date.parse(time.startedAt)-Date.parse(date+'T00:00:00Z');if(delta< -14*3600000||delta>=36*3600000)return null;}
+ return {...time,url:urls[0]};}catch{return null;}
+}
+/** Rank actual instants; retain unresolved calls whose date could still place them later. No import timestamps. */
+export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map()){
+ const dated=rows.filter(r=>recordedCallDate(r.metadata));const newest=dated.map(r=>recordedCallDate(r.metadata)!).sort().at(-1);if(!newest)return {rows:[],cache};
+ const times=new Map<string,RecordingTime|null>();
+ async function hydrate(set:CallRecord[]){for(let i=0;i<set.length;i+=8){await Promise.all(set.slice(i,i+8).map(async row=>{const key=JSON.stringify([row.metadata.source_updated_at,row.metadata.recording_links,row.metadata.fathom_url]);const old=cache.get(row.document_id);const value=old?.key===key?old.value:await readTime(db,orgId,row);times.set(row.document_id,value);cache.set(row.document_id,{key,value});}));}}
+ const newestRows=dated.filter(r=>recordedCallDate(r.metadata)===newest);
+ if(newestRows.length>200)return {rows:newestRows,cache}; // Remains explicitly ambiguous rather than sampling.
+ await hydrate(newestRows);
+ const best=()=>Math.max(...[...times.values()].flatMap(t=>t?[Date.parse(t.startedAt)]:[]));
+ const threshold=Number.isFinite(best())?best():Date.parse(newest+'T00:00:00Z')-14*3600000;
+ const possible=dated.filter(r=>!times.has(r.document_id)&&Date.parse(recordedCallDate(r.metadata)!+'T00:00:00Z')+36*3600000>=threshold);
+ if(possible.length<=200)await hydrate(possible);
+ const maximum=best();
+ const selected=dated.filter(row=>{const time=times.get(row.document_id);return time?Date.parse(time.startedAt)===maximum:Date.parse(recordedCallDate(row.metadata)!+'T00:00:00Z')+36*3600000>=(Number.isFinite(maximum)?maximum:threshold);});
+ return {rows:selected.map(row=>{const time=times.get(row.document_id);return time?{...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}}:row;}),cache};
+}

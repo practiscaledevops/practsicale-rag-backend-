@@ -11,6 +11,12 @@ export function recordedCallDate(meta: Record<string, unknown>): string | null {
   return validCallDate(meta.call_date_basis === "source" ? meta.call_date : meta.reported_call_date);
 }
 
+/** Verified recording-start instant; upload/created/scheduled clocks are never substitutes. */
+export function recordedCallStart(meta:Record<string,unknown>):string|null {
+ if(meta.call_time_basis!=="fathom_recording")return null;
+ return outcomeTimestamp(meta.call_started_at);
+}
+
 export function outcomeTimestamp(value: unknown): string | null {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
   const ms = Date.parse(value);

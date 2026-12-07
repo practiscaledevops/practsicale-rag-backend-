@@ -28,7 +28,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { RetrievedChunk } from "@/lib/retrieval";
 import { callStatusLabel, closingTypeLabel, originalOutcomeLabel, callSequenceLabel } from "@/lib/call-status";
 import { DEFAULT_TIME_ZONE, localDate, localDateTime, resolveTimeZone, zonedDayBoundsUTC } from "@/lib/timezone";
-import { recordedCallDate, outcomeTimestamp } from "@/lib/call-dates";
+import {latestRecordingRows,type RecordingCache} from "@/lib/connectors/scoring-call-time";
+import { recordedCallDate, recordedCallStart, outcomeTimestamp } from "@/lib/call-dates";
 
 // ---------------------------------------------------------------------------
 // The filter a review request resolves to
@@ -60,6 +61,8 @@ export interface CallReviewFilter {
 /** One row of the complete roster for a review (every matching call, cheap metadata). */
 export interface ScorecardRow {
   outcomeAt?: string | null;
+  startedAt?:string|null;
+  callTimeSource?:string|null;
   /** Source occurrence date (YYYY-MM-DD), independent of import timestamps. */
   date: string;
   /** Null until the source provides an actual call-start time. */
@@ -207,9 +210,11 @@ function localStamp(ts: unknown, timeZone: string): string | null {
 /** A scorecard row from authoritative occurrence/outcome metadata. */
 function toScorecardRow(m: Record<string, unknown>, timeZone: string): ScorecardRow {
   const outcomeAt = outcomeTimestamp(m.outcome_event_at);
+  const start=recordedCallStart(m);
   return {
-    date: recordedCallDate(m) ?? "Not recorded",
-    time: null,
+    date: start?localDate(start,timeZone):recordedCallDate(m) ?? "Not recorded",
+    time: start?new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(start)):null,
+    startedAt:start,callTimeSource:start?String(m.call_time_source_url??""):null,
     outcomeAt: outcomeAt ? localStamp(outcomeAt, timeZone) : null,
     consultant: typeof m.consultant_name === "string" ? m.consultant_name : "Unknown",
     consultantId: typeof m.consultant_id === "string" ? m.consultant_id : undefined,
@@ -514,7 +519,7 @@ export function parseCallReviewFilter(
 /** A short human phrase for the filter (for notes and the status label). */
 export function describeFilter(f: CallReviewFilter): string {
   const parts: string[] = [];
-  if(f.latest)parts.push("Latest recorded call day (exact order within a day unavailable)");
+  if(f.latest)parts.push("Latest call selection");
   if (f.date) parts.push(f.date);
   else if (f.dateFrom && f.dateTo) parts.push(f.dateFrom === f.dateTo ? f.dateFrom : `${f.dateFrom} to ${f.dateTo}`);
   if (f.consultants?.length) parts.push(f.consultants.join(" / "));
@@ -1033,8 +1038,8 @@ export async function fetchCallsByFilter(
   db: SupabaseClient,
   orgId: string,
   filter: CallReviewFilter,
-  opts: { maxCalls: number; maxTokens: number; timeZone?: string; metadataOnly?: boolean; signal?: AbortSignal }
-): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow> }> {
+  opts: { maxCalls: number; maxTokens: number; timeZone?: string; metadataOnly?: boolean; signal?: AbortSignal; recordingTimes?:RecordingCache }
+): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow>;recordingTimes?:RecordingCache }> {
   const timeZone = resolveTimeZone(opts.timeZone);
 
 
@@ -1062,11 +1067,10 @@ export async function fetchCallsByFilter(
       if ((page ?? []).length < 500) { complete = true; break; }
     }
     if (!complete) return { chunks: [], callCount: 0, note: "The call roster exceeded the report limit. Narrow the date range; this is not a complete count.", scorecard: [], totalMatched: 0, complete: false };
+    let recordingTimes=opts.recordingTimes;
     if(filter.latest){
-      const dated=idRows.map(r=>({...r,date:recordedCallDate(r.metadata)})).filter(r=>r.date);
-      const newest=dated.map(r=>r.date!).sort().at(-1);
-      undated=idRows.length-dated.length;
-      idRows=dated.filter(r=>r.date===newest);
+      undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
+      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes);idRows=latest.rows;recordingTimes=latest.cache;
     }
     const orderedDocs: string[] = [];
     const cardByDoc = new Map<string, ScorecardRow>();
@@ -1082,7 +1086,7 @@ export async function fetchCallsByFilter(
     if (totalMatched === 0) {
       return { chunks: [], callCount: 0, note: `No calls found for ${describeFilter(filter)} in the Brain.`, scorecard: [], totalMatched: 0, complete: true, undated };
     }
-    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${totalMatched} call(s) share the latest recorded date. Exact within-day order is unavailable; import order is not call order. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc };
+    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${scorecard.filter(r=>r.startedAt).length} selected call(s) have verified recording-start times. Missing times remain unresolved candidates; import and scheduled times are never used. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc,recordingTimes };
 
     // 2) Full chunks for the chosen calls only, in reading order (created_at ASC
     //    = summary → body by timestamp). Select just the pipeline's fields — never
@@ -1109,12 +1113,12 @@ export async function fetchCallsByFilter(
 
     const rowsByDoc = new Map<string, RetrievedChunk[]>();
     for (const r of rows as (RetrievedChunk & { created_at?: string })[]) {
-      const md = (r.metadata as Record<string, unknown>) ?? {};
+      const md = {...((r.metadata as Record<string, unknown>) ?? {}),...(filter.latest?idRows.find(d=>d.document_id===r.document_id)?.metadata??{}:{})};
       // Lead each call's first chunk (its summary) with the call's date + time in
       // the user's zone: the stored "Call date:" line is the source's UTC /
       // reported value and can be a day off from the scorecard (a 01:10Z call is
       // the previous evening in New York). Existing chunk text is never rewritten.
-      const local = rowsByDoc.has(r.document_id) ? null : recordedCallDate(md);
+      const local = rowsByDoc.has(r.document_id) ? null : recordedCallStart(md)?localDateTime(recordedCallStart(md)!,timeZone):recordedCallDate(md);
       const shaped: RetrievedChunk = {
         id: r.id,
         content: rowsByDoc.has(r.document_id) ? r.content : `Actual call date: ${local ?? "Not recorded"}\n${r.content}`,
@@ -1136,7 +1140,7 @@ export async function fetchCallsByFilter(
         ? `Showing ${assembled.callCount} of ${totalMatched} matching calls (the largest set that fits); ask for a specific consultant or a narrower window for the rest.`
         : null,
     ].filter(Boolean).join("\n") || null;
-    return { chunks: assembled.chunks, callCount: assembled.callCount, note, scorecard, totalMatched };
+    return { chunks: assembled.chunks, callCount: assembled.callCount, note, scorecard, totalMatched,recordingTimes };
   } catch (e) {
     console.error("[call-review] fetch error:", e instanceof Error ? e.message : e);
     return { chunks: [], callCount: 0, note: "The call database could not be read. This does not mean there were zero calls.", scorecard: [], totalMatched: 0, complete: false };

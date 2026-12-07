@@ -38,14 +38,14 @@ export function renderCallReport(rows: ScorecardRow[], filter: CallReviewFilter,
   }
   const dateNote = filter.dateBasis === "outcome"
     ? `Dates are recorded CRM outcome-event dates for currently closed records. ${undated} otherwise matching closed call record(s) have no recorded outcome date and cannot be assigned to this period. Import/update dates are never used as closing dates.`
-    : "Dates are actual call dates from the scoring app. Calls without an actual date are excluded from dated reports; import dates are not call dates.";
+    : filter.latest?"Verified recording-start instants are displayed in the requested time zone. Rows without a verified time retain the scoring calendar date. Upload, scheduled and CRM outcome times never establish call order.":"Dates are actual call dates from the scoring app. Calls without an actual date are excluded from dated reports; import dates are not call dates.";
   if (!rows.length) return `No matching calls with a recorded ${filter.dateBasis === "outcome" ? "CRM outcome date" : "call date"} were found in the Brain for ${label}.\n\n${dateNote}\n\nThis is a database lookup result; it does not prove that synchronization has completed.`;
   const summary = consultantSummaryContext(rows).split("\n").filter(l => l.startsWith("|")).join("\n");
   const pending = rows.filter(row => row.indexingPending).length;
   return [
     `## Call report — ${label}`, `${rows.length} ${rows.length === 1 ? "call" : "calls"} in the Brain's matching roster. Current CRM status and ticket classifications are shown separately from original call outcomes.`,
     dateNote,
-    ...(filter.latest?[`Only calls on the latest recorded call day are shown. Exact call-start times are unavailable, so no single last call is inferred from import order. ${undated} undated record(s) cannot be ranked.`]:[]),
+    ...(filter.latest?[rows.length===1&&rows[0].startedAt?`Latest verified recording start: ${rows[0].startedAt}. Recording evidence: ${rows[0].callTimeSource}. ${undated} undated record(s) cannot be ranked.`:`A single latest call is not established: missing times or tied recording starts remain. ${undated} undated record(s) cannot be ranked.`]:[]),
     ...(filter.dateBasis === "outcome" ? [`**Client names:** ${[...new Set(rows.map(r => cell(r.prospect || "Unknown")))].join(", ")}.`, "One row per call record; repeated calls to a client are not additional clients."] : []),
     ...(pending ? [`${pending} newly received ${pending === 1 ? "call is" : "calls are"} listed with live status and ticket fields. Full report and transcript analysis are still indexing; they are not yet ready for content analysis.`] : []),
     "### Consultant-wise Summary", summary, "",

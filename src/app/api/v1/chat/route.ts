@@ -724,14 +724,19 @@ export async function POST(req: Request) {
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot identify a single latest call from the available occurrence dates. Choose a call below for the VSL; I have not substituted an older call or invented objections.\n\n':'';
           const latestText=prefix+renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,latestEvidence.complete!==false,latestEvidence.undated);
           dataStream.write(formatDataStreamPart('text',latestText));
-          dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Actual call dates; within-day ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
+          dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
         }
-        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:1,maxTokens:100000,timeZone,signal:requestSignal});
+        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:1,maxTokens:100000,timeZone,signal:requestSignal,recordingTimes:latestEvidence.recordingTimes});
         if(latestEvidence.complete===false||latestEvidence.scorecard.length!==1||!latestEvidence.chunks.some(c=>c.metadata?.is_summary===false||c.metadata?.is_transcript_body===true)){
           dataStream.write(formatDataStreamPart('text','The latest call was identified, but its complete transcript is unavailable or its selection changed during the lookup. I cannot ground a call-specific VSL in a scorecard alone. No older call was substituted.'));return;
         }
       }
 
+      if(latestEvidence&&body.modelBudgetUsd===0){
+        const selected=latestEvidence.scorecard[0];
+        dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+selected.consultant+' → '+selected.prospect+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source transcript chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest-call VSL evidence preflight',mode:'writing preflight',creative:false,evidenceDocuments:1,evidenceChunks:latestEvidence.chunks.length,faithfulness:'Source-selected full transcript; no paid generation'});return;
+      }
       // A row-based report does not need semantic retrieval, transcript expansion
       // or an LLM to rewrite dates and arithmetic. Keep the same access gates.
       if (!synthesis && wantsStructuredCallReport(query, callHistory) && (!livePlan || simpleMonthlyTotal)) {
