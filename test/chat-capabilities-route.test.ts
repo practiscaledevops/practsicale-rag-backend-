@@ -62,7 +62,7 @@ vi.mock('@/lib/connectors/ghl-opportunity',async orig=>({...await orig<typeof im
 vi.mock('@/lib/connectors/payroll-live',async orig=>({...await orig<typeof import('@/lib/connectors/payroll-live')>(),readLivePayroll:m.payroll}));
 vi.mock("@/lib/call-review", async orig => ({
   ...(await orig<typeof import("@/lib/call-review")>()),
-  fetchCallsByFilter: m.scoring,
+  fetchCallsByFilter: m.scoring, knownConsultants:async()=>[],
 }));
 import { POST as chat } from "@/app/api/v1/chat/route";
 import { GET as readCitation } from "@/app/api/v1/citations/[id]/route";
@@ -718,4 +718,11 @@ describe("POST /api/v1/chat — conversation recall", () => {
     expect(m.orchestrate).not.toHaveBeenCalled();
     expect(m.streamText).not.toHaveBeenCalled();
   });
+});
+
+describe('latest call requests',()=>{
+ const card={date:'2026-12-07',time:null,consultant:'Kate',prospect:'Newest prospect',practice:'Home Care',outcome:'Not Closed',originalOutcome:'Follow Up',duration:20,score:30,band:null};
+ it('does not send an ambiguous latest-call VSL request to a model or semantic search',async()=>{m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card,{...card,prospect:'Another newest prospect'}],undated:1,chunks:[],note:'Tied call dates'});const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(text).toContain('Choose a call');expect(text).toContain('Newest prospect');expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();});
+ it('keeps the latest-call listing bounded to the selected newest-date roster',async()=>{m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],undated:1,chunks:[]});const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'give me the last call taken by consultants?'}]});expect(text).toContain('Newest prospect');expect(text).not.toContain('2642');expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();});
+ it('grounds writing in the unique latest full transcript instead of semantic older calls',async()=>{m.readDocumentDates.mockResolvedValueOnce({data:[]});const chunk={id:'new-body',document_id:'new-doc',parent_id:null,source_type:'transcript',metadata:{is_summary:false},content:'NEWEST FULL TRANSCRIPT: I need clearer information about the service.'};m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[chunk]});await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(m.orchestrate).not.toHaveBeenCalled();expect(systemPrompt()).toContain('NEWEST FULL TRANSCRIPT');expect(systemPrompt()).not.toContain('Follow-up cadence notes');});
 });

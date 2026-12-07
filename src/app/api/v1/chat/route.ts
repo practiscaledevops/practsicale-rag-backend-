@@ -91,7 +91,7 @@ import { REASONING_ORDER_INSTRUCTION, MODE_LABELS, normalizeMode, modeDef } from
 import { getActivePrompt } from "@/lib/prompts-db";
 import { loadSettings } from "@/lib/settings";
 import { runRetrieval } from "@/lib/pipeline";
-import { runOrchestratedRetrieval, capabilityGates, performanceAllowed, callReviewInScope, buildDateNote, type OrchestrationOutput } from "@/lib/orchestrator";
+import { runOrchestratedRetrieval, heuristicIntent, capabilityGates, performanceAllowed, callReviewInScope, buildDateNote, type OrchestrationOutput } from "@/lib/orchestrator";
 import { metricEventRows } from "@/lib/performance-memory";
 import { detectLearning, looksLikeLearning } from "@/lib/learning-detect";
 import { extractCitationIds, validateCitations, checkFaithfulness, documentVerificationPolicy, type FaithfulnessVerdict } from "@/lib/faithfulness";
@@ -711,6 +711,27 @@ export async function POST(req: Request) {
         } catch { requestSignal.throwIfAborted(); }
       }
 
+      const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
+      let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
+      if(latestFilter.latest){
+        if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
+          dataStream.write(formatDataStreamPart('text','The latest call is outside your current call-data access or source selection. No older call was substituted.'));return;
+        }
+        const db=supabaseAdmin(),names=await knownConsultants(db,ctx.orgId);
+        Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
+        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:1,maxTokens:100000,metadataOnly:true,timeZone,signal:requestSignal});
+        if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==1){
+          const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot identify a single latest call from the available occurrence dates. Choose a call below for the VSL; I have not substituted an older call or invented objections.\n\n':'';
+          const latestText=prefix+renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,latestEvidence.complete!==false,latestEvidence.undated);
+          dataStream.write(formatDataStreamPart('text',latestText));
+          dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Actual call dates; within-day ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
+        }
+        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:1,maxTokens:100000,timeZone,signal:requestSignal});
+        if(latestEvidence.complete===false||latestEvidence.scorecard.length!==1||!latestEvidence.chunks.some(c=>c.metadata?.is_summary===false||c.metadata?.is_transcript_body===true)){
+          dataStream.write(formatDataStreamPart('text','The latest call was identified, but its complete transcript is unavailable or its selection changed during the lookup. I cannot ground a call-specific VSL in a scorecard alone. No older call was substituted.'));return;
+        }
+      }
+
       // A row-based report does not need semantic retrieval, transcript expansion
       // or an LLM to rewrite dates and arithmetic. Keep the same access gates.
       if (!synthesis && wantsStructuredCallReport(query, callHistory) && (!livePlan || simpleMonthlyTotal)) {
@@ -844,7 +865,11 @@ export async function POST(req: Request) {
         dataStream.writeData({ type: "status", ...s });
 
       let out: OrchestrationOutput;
-      if (settings.features.orchestrator) {
+      if(latestEvidence){
+        const intent=heuristicIntent(query),mode=normalizeMode(requestedMode)??intent.workMode;
+        const annotated=latestEvidence.chunks.map((c,i)=>({...c,object_id:null,intelligence_class:'business_reality',domain:null,rrf_score:0,lane:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:latestEvidence.chunks,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\nLATEST CALL SELECTED BY RECORDED OCCURRENCE DATE. Use this call only. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\n'+buildContext(latestEvidence.chunks),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+      } else if (settings.features.orchestrator) {
         out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,
           knowledgeScope: knowledgeScope.id, capabilities: body.capabilities, timeZone, timeZoneFromUser, onStatus,
@@ -873,7 +898,7 @@ export async function POST(req: Request) {
         };
       }
       requestSignal.throwIfAborted();
-      const citedEarlierSources = await earlierSources;
+      const citedEarlierSources = latestEvidence ? null : await earlierSources;
       const selectedIds = new Set(out.chunks.map(chunk => chunk.id));
       const reopened = (citedEarlierSources ?? []).filter(source => source.content.length <= 3_000 && !selectedIds.has(source.id));
       if (reopened.length) {

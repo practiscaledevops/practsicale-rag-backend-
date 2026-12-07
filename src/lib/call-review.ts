@@ -35,6 +35,8 @@ import { recordedCallDate, outcomeTimestamp } from "@/lib/call-dates";
 // ---------------------------------------------------------------------------
 
 export interface CallReviewFilter {
+  /** Latest recorded call day; preserve all ties when source times are unavailable. */
+  latest?: boolean;
   /** Client closings use the CRM outcome event; call rosters use occurrence date. */
   dateBasis?: "outcome";
   closingCountOnly?: boolean;
@@ -99,6 +101,10 @@ const REVIEW_RE = new RegExp(
 );
 
 /** True when the query carries a review/audit/analyse verb (no filter required). */
+export function isLatestCallRequest(query:string):boolean {
+  return /\b(?:last|latest|newest|most recent)\s+(?:(?:not[- ]closed|unclosed|non[- ]closed|consultant|sales)\s+)?calls?\b/i.test(query);
+}
+
 export function looksLikeReview(query: string): boolean {
   const q = normalizeCallReportQuery(query);
   return REVIEW_RE.test(q) || isOperationalClientReport(q) || isCallCountRequest(q) || isCallReportCreationRequest(q) || /^\s*(?:please\s+)?(?:today|yesterday)(?:['’]?s)?\s+calls?\s*[?.!]?\s*$/i.test(q);
@@ -484,9 +490,11 @@ export function parseCallReviewFilter(
   }
   const hasFilter = !!date || !!range || !!practiceType || !!ticketCategory || !!crmStatus || !!originalOutcome || consultants.length > 0 || isCallCountRequest(q) || isCallReportCreationRequest(q) ||
     (looksLikeReview(q) && /\b(calls?|transcripts?|consultants?)\b/i.test(q) && /\b(list|show|give|fetch|pull|check|report)\b/i.test(q));
-  const isReview = hasFilter && looksLikeReview(q) && (!GENERATION_RE.test(q) || isCallReportCreationRequest(q));
+  const latest=isLatestCallRequest(q);
+  const isReview = latest || (hasFilter && looksLikeReview(q) && (!GENERATION_RE.test(q) || isCallReportCreationRequest(q)));
 
   const filter: CallReviewFilter = { isReview };
+  if(latest)filter.latest=true;
   if (isMonthlyClosingAmountQuestion(q)) {
     filter.dateBasis = "outcome";
     filter.closingCountOnly = true;
@@ -506,6 +514,7 @@ export function parseCallReviewFilter(
 /** A short human phrase for the filter (for notes and the status label). */
 export function describeFilter(f: CallReviewFilter): string {
   const parts: string[] = [];
+  if(f.latest)parts.push("Latest recorded call day (exact order within a day unavailable)");
   if (f.date) parts.push(f.date);
   else if (f.dateFrom && f.dateTo) parts.push(f.dateFrom === f.dateTo ? f.dateFrom : `${f.dateFrom} to ${f.dateTo}`);
   if (f.consultants?.length) parts.push(f.consultants.join(" / "));
@@ -591,7 +600,7 @@ const MAX_PARSE_CHARS = 4000;
 const MAX_SUMMARY_PARSE_CHARS = 20_000;
 
 function hasFilterDims(f: CallReviewFilter): boolean {
-  return !!(f.date || (f.dateFrom && f.dateTo) || f.consultants?.length || f.practiceType || f.ticketCategory || f.crmStatus || f.originalOutcome);
+  return !!(f.latest || f.date || (f.dateFrom && f.dateTo) || f.consultants?.length || f.practiceType || f.ticketCategory || f.crmStatus || f.originalOutcome);
 }
 
 /**
@@ -676,7 +685,8 @@ type ParseOpts = { referenceDate: string; knownConsultants: string[]; timeZone?:
 /** Resolve one turn against the conversation's active filter (null = none yet). */
 function resolveTurn(query: string, active: CallReviewFilter | null, prevWasReview: boolean, opts: ParseOpts): CallReviewFilter {
   const own = parseCallReviewFilter(query, opts);
-  if (!active) return own;
+  if (!active || own.latest) return own;
+  if(active.latest && prevWasReview && GENERATION_RE.test(query) && /\b(that|this|same|above|previous)\s+call\b/i.test(query))return {...mergeFilters(own,active,query),latest:true,isReview:true};
   // An action on earlier results continues the review right after it; past an
   // unrelated turn only a call-specific action ("audit them", "compare those calls") does.
   const action =
@@ -879,7 +889,7 @@ export function resolveReviewFilterWithHistory(
 // ---------------------------------------------------------------------------
 
 /** Approx token count for a chunk: the ingest-stamped count, else ~4 chars/token. */
-function chunkTokens(c: RetrievedChunk): number {
+function chunkTokens(c: Pick<RetrievedChunk,"metadata"|"content">): number {
   const md = c.metadata as Record<string, unknown> | null | undefined;
   return Number(md?.tokens) || Math.ceil((c.content?.length ?? 0) / 4);
 }
@@ -1041,7 +1051,7 @@ export async function fetchCallsByFilter(
     //    day is fully enumerated even though we deep-read only a subset.
     // One document per transcript, not dozens of repeated chunk metadata rows.
     // Page explicitly: a single large limit is still clipped by PostgREST's row cap.
-    const idRows: { document_id: string; metadata: Record<string, unknown> }[] = [];
+    let idRows: { document_id: string; metadata: Record<string, unknown> }[] = [];
     let complete = false;
     for (let offset = 0; offset < 10_000; offset += 500) {
       const pageQuery = applyCallReviewFilter(db.from("documents").select("id, metadata"), orgId, filter, timeZone)
@@ -1052,6 +1062,12 @@ export async function fetchCallsByFilter(
       if ((page ?? []).length < 500) { complete = true; break; }
     }
     if (!complete) return { chunks: [], callCount: 0, note: "The call roster exceeded the report limit. Narrow the date range; this is not a complete count.", scorecard: [], totalMatched: 0, complete: false };
+    if(filter.latest){
+      const dated=idRows.map(r=>({...r,date:recordedCallDate(r.metadata)})).filter(r=>r.date);
+      const newest=dated.map(r=>r.date!).sort().at(-1);
+      undated=idRows.length-dated.length;
+      idRows=dated.filter(r=>r.date===newest);
+    }
     const orderedDocs: string[] = [];
     const cardByDoc = new Map<string, ScorecardRow>();
     for (const r of (idRows ?? []) as { document_id: string; metadata: Record<string, unknown>; created_at?: string }[]) {
@@ -1060,19 +1076,19 @@ export async function fetchCallsByFilter(
       if (!cardByDoc.has(r.document_id)) cardByDoc.set(r.document_id, toScorecardRow(r.metadata ?? {}, timeZone));
     }
     const scorecard = [...cardByDoc.values()].sort(
-      (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.consultant.localeCompare(b.consultant))
+      (a, b) => ((/^\d{4}-/.test(b.date)?b.date:"").localeCompare(/^\d{4}-/.test(a.date)?a.date:"") || a.consultant.localeCompare(b.consultant))
     );
     const totalMatched = orderedDocs.length;
     if (totalMatched === 0) {
       return { chunks: [], callCount: 0, note: `No calls found for ${describeFilter(filter)} in the Brain.`, scorecard: [], totalMatched: 0, complete: true, undated };
     }
-    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc };
+    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${totalMatched} call(s) share the latest recorded date. Exact within-day order is unavailable; import order is not call order. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc };
 
     // 2) Full chunks for the chosen calls only, in reading order (created_at ASC
     //    = summary → body by timestamp). Select just the pipeline's fields — never
     //    `*`, which would pull the 1024-float embedding. Re-filter by org_id.
     const chosen = orderedDocs.slice(0, Math.max(1, opts.maxCalls));
-    const { data: rows, error } = await db
+    const chunkQuery = () => db
       .from("chunks")
       .select("id, content, metadata, document_id, created_at")
       .eq("org_id", orgId)
@@ -1080,6 +1096,12 @@ export async function fetchCallsByFilter(
       .in("document_id", chosen)
       .order("document_id", { ascending: true })
       .order("created_at", { ascending: true });
+    let rows: (Pick<RetrievedChunk,"id"|"content"|"metadata"|"document_id"> & {created_at?:string})[] = [];
+    let error: {message:string}|null=null;
+    if(filter.latest){
+      for(let offset=0;;offset+=500){const page=await chunkQuery().range(offset,offset+499);if(page.error){error=page.error;break;}rows.push(...(page.data??[]));if((page.data?.length??0)<500)break;}
+      if(rows.reduce((n,c)=>n+chunkTokens(c),0)>opts.maxTokens)throw Error("Latest transcript exceeds the complete evidence budget");
+    }else{const response=await chunkQuery();rows=response.data??[];error=response.error;}
     if (error || !rows) {
       console.error("[call-review] chunk fetch failed:", error?.message ?? "no data");
       return { chunks: [], callCount: 0, note: null, scorecard, totalMatched };

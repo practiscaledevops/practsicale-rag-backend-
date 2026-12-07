@@ -1,9 +1,10 @@
-import { describeFilter, looksLikeReview, normalizeCallReportQuery, isOperationalClientReport, isCallCountRequest, isCallReportCreationRequest, isCallReportFilterFollowUp, type ReviewHistoryTurn, type ScorecardRow, type CallReviewFilter } from "@/lib/call-review";
+import { isLatestCallRequest, describeFilter, looksLikeReview, normalizeCallReportQuery, isOperationalClientReport, isCallCountRequest, isCallReportCreationRequest, isCallReportFilterFollowUp, type ReviewHistoryTurn, type ScorecardRow, type CallReviewFilter } from "@/lib/call-review";
 import { consultantSummaryContext } from "@/lib/call-report-summary";
 
 /** Plain operational reports use exact server rows, independent of the selected LLM. */
 export function wantsStructuredCallReport(query: string, history: ReviewHistoryTurn[] = []): boolean {
   const q = normalizeCallReportQuery(query);
+  if(isLatestCallRequest(q)&&!/\b(write|draft|compose|vsl|script|post|email|coach|analy[sz]e)\b/i.test(q))return true;
   if (isOperationalClientReport(q)) return true;
   if (history.length && isCallReportFilterFollowUp(q)) {
     const users=history.filter(t=>t.role === "user");
@@ -44,6 +45,7 @@ export function renderCallReport(rows: ScorecardRow[], filter: CallReviewFilter,
   return [
     `## Call report — ${label}`, `${rows.length} ${rows.length === 1 ? "call" : "calls"} in the Brain's matching roster. Current CRM status and ticket classifications are shown separately from original call outcomes.`,
     dateNote,
+    ...(filter.latest?[`Only calls on the latest recorded call day are shown. Exact call-start times are unavailable, so no single last call is inferred from import order. ${undated} undated record(s) cannot be ranked.`]:[]),
     ...(filter.dateBasis === "outcome" ? [`**Client names:** ${[...new Set(rows.map(r => cell(r.prospect || "Unknown")))].join(", ")}.`, "One row per call record; repeated calls to a client are not additional clients."] : []),
     ...(pending ? [`${pending} newly received ${pending === 1 ? "call is" : "calls are"} listed with live status and ticket fields. Full report and transcript analysis are still indexing; they are not yet ready for content analysis.`] : []),
     "### Consultant-wise Summary", summary, "",
