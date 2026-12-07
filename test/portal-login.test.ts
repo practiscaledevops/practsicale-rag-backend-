@@ -155,6 +155,7 @@ async function refused() {
     "https://brain.example.invalid/login?portal_login_error=1",
   );
   expect(res.headers.get("set-cookie")).not.toContain("native-session");
+  expect(res.cookies.getAll().every(cookie => cookie.name === txnCookieName(state))).toBe(true);
   expect(res.cookies.get(txnCookieName(state))?.value).toBe("");
   return res;
 }
@@ -242,13 +243,39 @@ describe("CEO Portal receiver", () => {
     await refused();
     expect(admin.generateLink).not.toHaveBeenCalled();
   });
-  it("preserves another signed-in account without minting or replacing a session", async () => {
-    auth.getUser
-      .mockReset()
-      .mockResolvedValue({ data: { user: { id: OTHER } }, error: null });
+  function otherAccount() {
+    auth.getUser.mockReset()
+      .mockResolvedValueOnce({ data: { user: { id: OTHER } }, error: null })
+      .mockResolvedValue({ data: { user: account }, error: null });
+  }
+  it("switches an existing different account to the explicitly linked account after verification", async () => {
+    otherAccount();
+    const res = await callback(request());
+    expect(res.headers.get("location")).toBe("https://brain.example.invalid/dashboard");
+    expect(res.cookies.get("sb-test-auth-token")?.value).toBe("native-session");
+    expect(admin.getUserById).toHaveBeenCalledWith(ID);
+    expect(admin.generateLink).toHaveBeenCalledWith({ type: "magiclink", email: account.email });
+    expect(auth.verifyOtp).toHaveBeenCalledOnce();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("account_switched=true"));
+  });
+  it.each(["token", "verify", "profile", "assurance", "mfa"])("keeps the old browser session when a switch fails at %s", async stage => {
+    otherAccount();
+    if (stage === "token") admin.generateLink.mockResolvedValue({ data: null, error: { message: "outage" } });
+    if (stage === "verify") auth.verifyOtp.mockImplementation(async () => {
+      setAll([{ name: "sb-test-auth-token", value: "native-session", options: {} }]);
+      return { data: { user: null }, error: { message: "failed" } };
+    });
+    if (stage === "profile") profile.mockResolvedValueOnce({ data: { user_id: ID, org_id: OTHER, role: "super_admin", is_active: true }, error: null }).mockResolvedValue({ data: null, error: null });
+    if (stage === "assurance") auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: null, error: { message: "unavailable" } });
+    if (stage === "mfa") admin.mfa.listFactors.mockResolvedValue({ data: { factors: [{ status: "verified" }] }, error: null });
+    await refused();
+    if (stage === "mfa") expect(auth.verifyOtp).not.toHaveBeenCalled();
+  });
+  it("does not mint into another account if the portal grant names an unlinked identity", async () => {
+    otherAccount();
+    fetchMock.mockResolvedValue(Response.json({ version: 1, app_id: APP, target_user_id: OTHER, request_id: "test" }));
     await refused();
     expect(admin.generateLink).not.toHaveBeenCalled();
-    expect(auth.verifyOtp).not.toHaveBeenCalled();
   });
   it("does not replace a session whose verification failed", async () => {
     auth.getUser

@@ -101,8 +101,9 @@ export async function GET(request: NextRequest) {
     };
     if (!(await activeProfile())) return fail("not_authorised");
 
-    // SameSite=Lax native cookies arrive on this top-level callback. Read the
-    // verified existing identity before minting anything; never switch accounts.
+    // The verified CEO Portal grant is an explicit launch into the linked account.
+    // Stage every cookie until that target session passes all checks, so a failed
+    // switch leaves the existing browser session intact.
     const jar = new Map(
       request.cookies.getAll().map(({ name, value }) => [name, value]),
     );
@@ -133,9 +134,8 @@ export async function GET(request: NextRequest) {
     const current = await supabase.auth.getUser();
     if (current.error && current.error.name !== "AuthSessionMissingError")
       return fail("session_unavailable");
-    if (current.data?.user && current.data.user.id !== targetId)
-      return fail("session_mismatch");
-    if (!current.data?.user) {
+    const accountSwitched = Boolean(current.data?.user && current.data.user.id !== targetId);
+    if (current.data?.user?.id !== targetId) {
       const factors = await service.auth.admin.mfa.listFactors({ userId: targetId });
       if (factors.error || factors.data.factors.some((factor) => factor.status === "verified"))
         return fail("native_signin_required");
@@ -180,6 +180,7 @@ export async function GET(request: NextRequest) {
       response.cookies.set(name, value, options);
     safeLog("callback.signed_in", {
       request_id: redeemed.requestId,
+      account_switched: accountSwitched,
     });
     return finish(response);
   } catch {
