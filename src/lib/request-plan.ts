@@ -90,5 +90,5 @@ export function needsCallResearchJob(query:string):boolean {
  const positive=query.replace(/\b(?:do not|don't|never)\s+(?:analy[sz]e|audit|classify|investigate)\b[^.!?\n]*/gi,'');
  if(needsExhaustiveAnalysis(query)||(/\baudit\b/i.test(query)&&!['writing','coaching','build'].includes(requestedDeliverable(query))))return false;
  return ['writing','coaching','analysis','build'].includes(requestedDeliverable(query))&&/\b(calls?|transcripts?)\b/i.test(positive)
-  && ((latestCallCount(positive)??0)>10||/\b(?:all|every|entire|whole|hundreds? of|thousands? of)\s+(?:(?:available|historical|sales|eligible|consultant|company|our)\s+){0,4}(?:calls?|transcripts?|call (?:library|corpus|database))\b/i.test(positive));
+  && ((latestCallCount(positive)??0)>10||/\b(?:all|every|entire|whole|hundreds? of|thousands? of)\s+(?:(?!calls?\b|transcripts?\b)[a-z][a-z-]*\s+){0,6}(?:calls?|transcripts?|call (?:library|corpus|database))\b/i.test(positive));
 }

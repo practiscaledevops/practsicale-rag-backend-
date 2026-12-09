@@ -27,3 +27,5 @@ it('does not hijack general creative briefs or Reports A–H into generic call r
  expect(needsCallResearchJob('Analyze all available historical sales calls and every available transcript in batches.')).toBe(false);
  expect(needsCallResearchJob('Analyze the last 30 calls and create a 5 minute video script')).toBe(true);
 });
+
+it('routes all calls within a named niche to saved research as well as an unqualified all-call request',()=>expect(needsCallResearchJob('Analyze all Assisted Living calls by Kate Melody on December 8, 2026 and create a video script')).toBe(true));
