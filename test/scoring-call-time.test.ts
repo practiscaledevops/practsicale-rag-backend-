@@ -21,3 +21,9 @@ it('excludes missing times only with explicit permission and expands dates to fi
  const out=await latestRecordingRows({} as any,'org',[row('missing'),row('new'),row('older','2026-12-06')],undefined,2,true);
  expect(out.rows.map(r=>r.document_id)).toEqual(['new','older']);expect(m.fetch).toHaveBeenCalledTimes(3);
 });
+
+it('honors caller cancellation instead of waiting through every recording page',async()=>{
+ m.fetch.mockImplementation(()=>new Promise(()=>{}));const signal=AbortSignal.timeout(10);
+ await expect(latestRecordingRows({} as any,'org',[row('a')],undefined,1,false,signal)).rejects.toHaveProperty('name','TimeoutError');
+ expect(m.fetch).toHaveBeenCalledTimes(1);
+});

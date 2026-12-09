@@ -59,3 +59,13 @@ it.each(['Using','Use','Following'])('does not treat the writing instruction %s 
  const q=prefix+" Kate Melody's latest closed call, write a script.";
  expect(parseCallReviewFilter(q,{knownConsultants:['Kate Melody']})).toMatchObject({consultants:['Kate Melody'],latest:true,crmStatus:'closed'});
 });
+
+import {wantsStructuredCallReport} from '@/lib/call-report';
+it('preserves consultant, status, selected-time policy and the creative brief through a clarification followed by a voice-note edit',()=>{
+ const source="Using Kate Melody's latest closed call, write a 90-second video script. Under 220 words.";
+ const h=[{role:'user',content:source},{role:'assistant',content:'Cannot establish the exact latest call. Use verified recording times only?'},{role:'user',content:'Use the latest 1 calls with verified recording times only'},{role:'assistant',content:'Hook: A finished video script.'}];
+ const q=businessFollowup('Rewrite it for a warmer WhatsApp voice note. Under 100 words.',h);
+ expect(q).toContain('Kate Melody');expect(q).toContain('verified recording times only');expect(q).toContain('Rewrite it');
+ expect(wantsStructuredCallReport(q,h)).toBe(false);
+ expect(parseCallReviewFilter(q,{knownConsultants:['Kate Melody']})).toMatchObject({latest:true,latestCount:1,consultants:['Kate Melody'],verifiedTimesOnly:true,crmStatus:'closed'});
+});

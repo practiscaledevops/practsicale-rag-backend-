@@ -1,3 +1,4 @@
+import {abortableModelWork} from '@/lib/model-runtime';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {guardedFetch} from '@/lib/ingest-adapters/fetch';
 import {decodeEntities} from '@/lib/ingest-adapters/url';
@@ -13,7 +14,8 @@ export function parseRecordingTime(html:string):Omit<RecordingTime,'url'>|null{
  return {startedAt:new Date(value).toISOString(),recordingId:String(call.id)};}catch{return null;}
 }
 function links(meta:Record<string,unknown>){return [...new Set([...(Array.isArray(meta.recording_links)?meta.recording_links:[]),meta.fathom_url].filter((x):x is string=>typeof x==='string').flatMap(x=>{const p=parseFathomUrl(x);return p?['https://fathom.video/share/'+p.shareId]:[]}))];}
-async function readTime(db:SupabaseClient,orgId:string,row:CallRecord):Promise<RecordingTime|null>{
+async function readTime(db:SupabaseClient,orgId:string,row:CallRecord,signal?:AbortSignal):Promise<RecordingTime|null>{
+ signal?.throwIfAborted();
  let urls=links(row.metadata);
  if(!urls.length&&row.metadata.source_record_id){
   // Some scoring rows omitted recording_links but retained the source link in the transcript header.
@@ -22,12 +24,13 @@ async function readTime(db:SupabaseClient,orgId:string,row:CallRecord):Promise<R
   urls=[...new Set((head.data??[]).flatMap(c=>String(c.content).slice(0,12000).match(/https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+/g)??[]))];
  }
  if(urls.length!==1)return null; // Multiple recordings need explicit call/part linkage.
- try{const page=await guardedFetch(urls[0],{timeoutMs:4000,maxBytes:1024*1024,maxRedirects:2});if(page.status!==200||page.truncated)return null;const time=parseRecordingTime(page.text);if(!time)return null;
+ try{const request=guardedFetch(urls[0],{timeoutMs:4000,maxBytes:1024*1024,maxRedirects:2});const page=await (signal?abortableModelWork(request,signal):request);if(page.status!==200||page.truncated)return null;const time=parseRecordingTime(page.text);if(!time)return null;
  const date=recordedCallDate(row.metadata);if(date){const delta=Date.parse(time.startedAt)-Date.parse(date+'T00:00:00Z');if(delta< -14*3600000||delta>=36*3600000)return null;}
  return {...time,url:urls[0]};}catch{return null;}
 }
 /** Rank actual instants; retain unresolved calls whose date could still place them later. No import timestamps. */
-export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1,verifiedOnly=false){
+export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1,verifiedOnly=false,signal?:AbortSignal){
+ signal?.throwIfAborted();
  const dated=rows.filter(r=>recordedCallDate(r.metadata));
  const days=[...new Set(dated.map(r=>recordedCallDate(r.metadata)!))].sort().reverse();
  if(!days.length)return {rows:[],cache,selectionComplete:true};
@@ -38,6 +41,7 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
  const cutoff=()=>Math.max(lowerBound,ranked()[count-1]??-Infinity);
  let checked=0,selectionComplete=true;
  for(const day of days){
+  signal?.throwIfAborted();
   // Source calendar dates may overlap in UTC; inspect every day that could
   // still contain an instant newer than the Nth verified recording.
   if(Date.parse(day+'T00:00:00Z')+36*3600000<cutoff())break;
@@ -45,9 +49,9 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
   if(checked+set.length>200){selectionComplete=false;break;}
   for(let i=0;i<set.length;i+=8){await Promise.all(set.slice(i,i+8).map(async row=>{
    const key=JSON.stringify([row.metadata.source_updated_at,row.metadata.recording_links,row.metadata.fathom_url]);
-   const old=cache.get(row.document_id),value=old?.key===key?old.value:await readTime(db,orgId,row);
+   const old=cache.get(row.document_id),value=old?.key===key?old.value:await readTime(db,orgId,row,signal);
    times.set(row.document_id,value);cache.set(row.document_id,{key,value});
-  }));}checked+=set.length;
+  }));signal?.throwIfAborted();}checked+=set.length;
  }
  const threshold=cutoff();
  const selected=dated.filter(row=>{

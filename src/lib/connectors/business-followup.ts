@@ -50,7 +50,7 @@ export function businessFollowup(query:string,turns:{role:string;content:string}
    return s.replace(/\b[a-z]+\b/gi,w=>words[w.toLowerCase()]??w).replace(/\bhowmuch\b/gi,'how much');
  };
  query=normalize(query);
- let previous='';for(const turn of users.slice(-40))previous=inheritScope(normalize(turn.content),previous).slice(-16000);
+ let previous='';for(const turn of users.slice(-40)){const resolved=resolveCallClarificationReply(turn.content,turns.slice(0,turns.indexOf(turn)));previous=inheritScope(normalize(resolved),previous).slice(-16000);}
  return inheritScope(query,previous);
 }
 
