@@ -18,8 +18,8 @@ export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters)
    queryEmbedding:new Array(Number(process.env.EMBEDDING_DIM??1024)).fill(0),semanticWeight:0,fullTextWeight:1,matchCount:32});
   const objects=await getObjectsByIds(supabaseAdmin(),orgId,[...new Set(chunks.map(c=>c.object_id).filter((id):id is string=>!!id))]);
   const eligible=chunks.filter(c=>!c.object_id||!!objects.get(c.object_id)&&eligibleKnowledge(objects.get(c.object_id)!));
-  const chosen:typeof chunks=[],counts=new Map<string,number>();
-  const add=(c:typeof chunks[number],max:number)=>{if(chosen.some(row=>row.id===c.id)||(counts.get(c.document_id)??0)>=max||chosen.length>=8)return;chosen.push(c);counts.set(c.document_id,(counts.get(c.document_id)??0)+1);};
+  const chosen:typeof chunks=[],counts=new Map<string,number>();let usedChars=0;const maxGuidanceChars=32000;
+  const add=(c:typeof chunks[number],max:number)=>{if(chosen.some(row=>row.id===c.id)||(counts.get(c.document_id)??0)>=max||chosen.length>=8||usedChars+c.content.length+256>maxGuidanceChars)return;usedChars+=c.content.length+256;chosen.push(c);counts.set(c.document_id,(counts.get(c.document_id)??0)+1);};
   // Preserve both company reality and source teaching when the query finds both.
   for(const cls of ['business_reality','playbook']){const candidate=eligible.find(c=>c.intelligence_class===cls);if(candidate)add(candidate,1);}
   eligible.forEach(c=>add(c,1));eligible.forEach(c=>add(c,2));

@@ -10,3 +10,12 @@ it('uses no embeddings and preserves every source-access dimension',async()=>{m.
 it('does not widen a calls-only scope to company documents',async()=>{expect((await taskGuidance('org','Write a script',{...scope,sourceTypes:['transcript']})).chunks).toEqual([]);expect(m.search).not.toHaveBeenCalled();});
 it('filters expired or missing compiled objects instead of promoting unverified metadata',async()=>{m.search.mockResolvedValue([{id:'a',object_id:'expired',content:'Old'},{id:'b',object_id:'missing',content:'Missing'}]);m.objects.mockResolvedValue(new Map([['expired',{status:'active',internal_validation:'validated',effective_until:'2020-01-01'}]]));expect((await taskGuidance('org','Write a script',scope)).chunks).toEqual([]);});
 it('retains a specific limitation when guidance lookup fails',async()=>{m.search.mockRejectedValue(Error('database down'));expect((await taskGuidance('org','Write a script',scope)).warning).toContain('temporarily unavailable');});
+
+it('bounds guidance context using complete source chunks without truncating their caveats',async()=>{
+ const rows=Array.from({length:8},(_,i)=>({id:'chunk'+i,document_id:'doc'+i,source_type:'document',content:'Complete source '+i+' '+('x'.repeat(11000)),object_id:null}));
+ m.search.mockResolvedValue(rows);m.objects.mockResolvedValue(new Map());
+ const r=await taskGuidance('org','Coach a team using company guidance',scope);
+ expect(r.chunks.length).toBeGreaterThan(0);expect(r.chunks.length).toBeLessThan(8);
+ expect(r.chunks.reduce((n,c)=>n+c.content.length,0)).toBeLessThan(33000);
+ for(const c of r.chunks)expect(c.content).toContain(rows.find(x=>x.id===c.id)!.content);
+});
