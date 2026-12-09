@@ -16,7 +16,7 @@ export function researchEvidence(calls:CallAnalysis[],expectedIds:string[]){
  const report=buildHistoricalReports(calls,expectedIds);
  const full=calls.filter(c=>!c.missingTranscript&&c.segmentCount>0&&c.segments.length===c.segmentCount&&c.segments.every(s=>s.finding));
  const groups=new Map<string,{label:string;callIds:Set<string>;evidence:{callId:string;quote:string;chunkId:string;timestamp:string|null;interpretation:string}[]}>();
- for(const call of full)for(const segment of call.segments)for(const reason of segment.finding!.reasons){
+ for(const call of full)for(const segment of call.segments)for(const reason of (segment.finding!.reasons.length?segment.finding!.reasons:segment.finding!.clientStated.map(e=>({...e,category:e.interpretation})))){
   const key=reason.category.trim().toLowerCase().replace(/\s+/g,' ');
   const row=groups.get(key)??{label:reason.category.slice(0,200),callIds:new Set<string>(),evidence:[]};
   row.callIds.add(call.documentId);
