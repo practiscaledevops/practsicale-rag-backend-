@@ -16,7 +16,7 @@ it('refuses unexpected or repeated call results',()=>{expect(()=>buildHistorical
 const m=vi.hoisted(()=>({generate:vi.fn(),model:vi.fn(),roster:vi.fn(),chunks:[] as any[],checkpoints:[] as any[]}));
 vi.mock('ai',async orig=>({...await orig<typeof import('ai')>(),generateObject:m.generate}));
 vi.mock('@/lib/llm',()=>({getModel:m.model}));
-vi.mock('@/lib/connectors/source-access',()=>({requireWorkerSourcePermission:vi.fn(async()=>{})}));
+vi.mock('@/lib/jobs/worker-access',()=>({requireCurrentWorkerAccess:vi.fn(async()=>{})}));
 vi.mock('@/lib/call-review',async orig=>({...await orig<typeof import('@/lib/call-review')>(),fetchCallsByFilter:m.roster}));
 vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({from:(table:string)=>{let from=0,to=499,update:any;const q:any={select:()=>q,eq:()=>q,gt:()=>q,order:()=>q,range:(a:number,b:number)=>{from=a;to=b;return q},update:(u:any)=>{update=structuredClone(u);return q},single:async()=>({data:table==='documents'?{metadata:{source_record_id:'source-call'}}:{status:'running'},error:null}),then:(resolve:any)=>{if(table==='job_tasks'&&update)m.checkpoints.push(update);return Promise.resolve({data:table==='chunks'?m.chunks.slice(from,to+1):[{id:'task'}],error:null}).then(resolve)}};return q}})}));
 import {historicalAnalysisHandler,loadHistoricalTranscript} from '@/lib/jobs/historical/handler';

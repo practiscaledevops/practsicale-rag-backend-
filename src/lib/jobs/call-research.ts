@@ -1,3 +1,7 @@
+import {semanticConcernStep,semanticConcernContext,semanticProposalSchema,semanticVerificationSchema,SEMANTIC_GROUPING_POLICY,SEMANTIC_VERIFY_POLICY,type SemanticCheckpoint} from './semantic-concerns';
+import {transientModelError} from '@/lib/transient-model-error';
+import {digest} from './historical/schema';
+import {costUsd} from '@/lib/pricing';
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 /** Durable map/reduce for a call-grounded deliverable, separate from Reports A–H. */
 import {generateText,generateObject} from 'ai';
@@ -7,28 +11,17 @@ import {getModel} from '@/lib/llm';
 import {automaticResearch,researchBudget} from './research-budget';
 import {taskGuidance} from '@/lib/task-guidance';
 import {RESPONSE_GUIDANCE,requestedAnswerTokenLimit} from '@/lib/response-guidance';
-import {requireWorkerSourcePermission} from '@/lib/connectors/source-access';
+import {requireCurrentWorkerAccess} from './worker-access';
 import {historicalAnalysisHandler} from './historical/handler';
-import {buildHistoricalReports,type CallAnalysis} from './historical/report';
+import {type CallAnalysis} from './historical/report';
 import {allJobTasks,type Job,type JobTask,type JobHandler} from './engine';
 import type {ScopeFilters} from '@/lib/auth/scope';
 
-export function researchEvidence(calls:CallAnalysis[],expectedIds:string[]){
- const report=buildHistoricalReports(calls,expectedIds);
- const full=calls.filter(c=>!c.missingTranscript&&c.segmentCount>0&&c.segments.length===c.segmentCount&&c.segments.every(s=>s.finding));
- const groups=new Map<string,{label:string;callIds:Set<string>;evidence:{callId:string;quote:string;chunkId:string;timestamp:string|null;interpretation:string}[]}>();
- for(const call of full)for(const segment of call.segments)for(const reason of (segment.finding!.reasons.length?segment.finding!.reasons:segment.finding!.clientStated.map(e=>({...e,category:e.interpretation})))){
-  const key=reason.category.trim().toLowerCase().replace(/\s+/g,' ');
-  const row=groups.get(key)??{label:reason.category.slice(0,200),callIds:new Set<string>(),evidence:[]};
-  row.callIds.add(call.documentId);
-  if(row.evidence.length<2)row.evidence.push({callId:call.documentId,quote:reason.quote.slice(0,1200),chunkId:reason.chunkId,timestamp:reason.timestamp,interpretation:reason.interpretation.slice(0,500)});
-  groups.set(key,row);
- }
- const concerns=[...groups.values()].map(g=>({label:g.label,count:g.callIds.size,denominator:full.length,evidence:g.evidence})).sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label));
- return {report,context:{coverage:report.coverage,concernGroups:concerns.slice(0,30),omittedGroups:Math.max(0,concerns.length-30),definition:'Concern categories are exact normalized extractor labels counted once per fully analyzed call, across closed and non-closed calls. Synonyms are not silently merged. These are evidence-grounded interpretations, not verified root causes. Only the top 30 groups and two supporting quotes per group are in this synthesis context; full per-call findings remain downloadable.',selectionCount:expectedIds.length}};
-}
-async function saveAttempt(task:JobTask){
- const r=await supabaseAdmin().from('job_tasks').update({result:{generationAttempted:true},lease_until:new Date(Date.now()+4*60000).toISOString(),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
+import {researchEvidence} from './research-evidence';
+export {researchEvidence} from './research-evidence';
+type CompositionCheckpoint={stage?:'generating'|'draft_saved'|'shortening'|'verifying'|'verified'|'rejected'|'repairing';generationAttempted?:boolean;evidenceFingerprint?:string;partialDraft?:string;answer?:string;verified?:boolean;repairs?:number;wordCorrected?:boolean;issues?:string[];error?:string;budgetSpentUsd?:number;phaseAttempts?:Record<string,number>;recoveryWarnings?:string[];semantic?:SemanticCheckpoint};
+async function saveComposition(task:JobTask,result:CompositionCheckpoint){
+ const r=await supabaseAdmin().from('job_tasks').update({result,lease_until:new Date(Date.now()+4*60000).toISOString(),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
  if(r.error||r.data?.length!==1)throw Error('Deliverable checkpoint lease lost');
 }
 export const callResearchHandler:JobHandler={
@@ -40,35 +33,101 @@ export const callResearchHandler:JobHandler={
  },
  async runTask(job,task,context){
   if(task.input.phase!=='compose')return historicalAnalysisHandler.runTask(job,task,context);
-  await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
+  await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));
   const tasks=await allJobTasks(job.id,job.org_id),readers=tasks.filter(t=>t.input.phase!=='compose');
   if(readers.some(t=>t.status==='queued'||t.status==='running'))return {continuation:true};
-  if((task.result as {generationAttempted?:boolean}|null)?.generationAttempted)return {error:'A prior composition attempt was interrupted. Analysis is retained; this uncertain paid attempt was not automatically repeated.'};
-  if(context?.deadlineAt&&Date.now()>context.deadlineAt-115000)return {continuation:true};
+  const state:CompositionCheckpoint={...((task.result as CompositionCheckpoint|null)??{})};
+  delete (state as CompositionCheckpoint & {continuation?:boolean}).continuation;
+  if(state.generationAttempted&&!state.stage&&automaticResearch(job.params)){state.stage='generating';state.phaseAttempts={generating:1};}
+  if(state.generationAttempted&&!state.stage)return {error:'A prior composition attempt was interrupted. Analysis is retained; this uncertain paid attempt was not automatically repeated.'};
+  if(['generating','shortening','verifying','repairing'].includes(state.stage??'')){
+   const stage=state.stage!;
+   if(!automaticResearch(job.params)||(state.phaseAttempts?.[stage]??1)>=3)return {...state,error:'An interrupted '+stage+' attempt has an unknown paid outcome. The saved draft and evidence are retained; the recovery limit prevents another paid attempt.'};
+   state.recoveryWarnings=[...(state.recoveryWarnings??[]),'Recovered interrupted '+stage+' attempt; previous provider reservation remains conservatively recorded.'];
+   if(stage==='repairing'){state.repairs=Math.max(0,(state.repairs??1)-1);state.stage='rejected';}
+   else state.stage=stage==='generating'?undefined:'draft_saved';
+  }
+  if(context?.deadlineAt&&Date.now()>context.deadlineAt-45000)return {...state,continuation:true};
   const calls=readers.flatMap(t=>t.result&&typeof t.result==='object'&&'documentId' in t.result?[t.result as CallAnalysis]:[]);
   const evidence=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   if(!evidence.report.coverage.complete)return {error:'Some selected transcripts or segments are incomplete. Findings are saved with coverage; no complete-period claim or invented draft was substituted.'};
   const query=String(job.params.query),wordLimit=answerWordLimit(query),scope=job.params.scope as ScopeFilters;
   const guidance=await taskGuidance(job.org_id,query,scope);
-  await saveAttempt(task);
-  return researchBudget(job.params,Number(task.input.budgetUsd),async()=>{
+  const rawConcerns=evidence.context.concernGroups;
+  if(rawConcerns.length&&(state.semantic?.cursor??0)<rawConcerns.length){
    const model=await getModel('recommended');
-   const prompt=JSON.stringify({request:query,selectionLimitation:job.params.selectionLimitation,callEvidence:evidence.context,guidance:guidance.chunks.map(c=>({id:c.id,content:c.content})),guidanceWarning:guidance.warning});
-   let generated=await generateText({model,system:(wordLimit?'OUTPUT LIMIT: The ENTIRE answer, including headings, citations and evidence notes, must contain at most '+wordLimit+' whitespace-separated words. Aim for '+Math.floor(wordLimit*0.8)+'. ':'')+RESPONSE_GUIDANCE+' Deliver the requested analysis, coaching or finished writing, not Reports A–H. State any selection limitation outside public-facing copy. Cite supplied evidence IDs for factual analysis. Do not claim every unique concern was shown or semantically consolidated. A concern occurring most often in these exact label groups is not necessarily the most common real-world concern. Never put client identities or confidential figures in public-facing writing.',prompt,maxTokens:requestedAnswerTokenLimit(query,16000),maxRetries:0,abortSignal:AbortSignal.timeout(75000)});
-   if(generated.finishReason==='length')return {error:'The requested draft exceeded its generation allowance. The incomplete draft is retained, not presented as a complete result.',partialDraft:generated.text};
-   if(wordLimit&&answerWords(generated.text)>wordLimit){
-    generated=await generateText({model,system:RESPONSE_GUIDANCE+' Shorten the draft without removing material qualifications. Entire output, including headings and notes, must be at most '+wordLimit+' whitespace-separated words. Aim for '+Math.floor(wordLimit*0.8)+'. Output the revised finished draft only.',prompt:JSON.stringify({evidence:JSON.parse(prompt),draft:generated.text,actualWords:answerWords(generated.text)}),maxTokens:requestedAnswerTokenLimit(query,4000),maxRetries:0,abortSignal:AbortSignal.timeout(30000)});
-    if(generated.finishReason==='length'||answerWords(generated.text)>wordLimit)return {error:'The draft could not meet the requested word limit after one correction. The incomplete draft is retained for review.',partialDraft:generated.text};
+   const account=(value:{usage?:{promptTokens:number;completionTokens:number}})=>{if(value.usage)state.budgetSpentUsd=Number(state.budgetSpentUsd??0)+costUsd(model.modelId,value.usage.promptTokens,value.usage.completionTokens);};
+   while((state.semantic?.cursor??0)<rawConcerns.length){
+    if(context?.deadlineAt&&Date.now()>context.deadlineAt-85000)return {...state,continuation:true};
+    state.semantic=await researchBudget(job.params,Number(task.input.budgetUsd)-Number(state.budgetSpentUsd??0),()=>semanticConcernStep(rawConcerns,state.semantic,{
+     save:async semantic=>{state.semantic=semantic;await saveComposition(task,state);},
+     classify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticProposalSchema,system:SEMANTIC_GROUPING_POLICY,prompt:JSON.stringify(input),maxTokens:6500,maxRetries:0,abortSignal:AbortSignal.timeout(40000)});account(result);return result.object;},
+     verify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticVerificationSchema,system:SEMANTIC_VERIFY_POLICY,prompt:JSON.stringify(input),maxTokens:2500,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});account(result);return result.object;},
+    }));
    }
-   const verified=await generateObject({model,schema:z.object({supported:z.boolean(),issues:z.array(z.string())}),system:'Verify the answer against supplied evidence. Reject invented facts, overclaimed coverage, unsupported company promises and leaked client identities in public-facing copy. Recommendations and creative wording are proposals, not factual claims requiring a transcript quote. Return specific issues.',prompt:JSON.stringify({evidence:JSON.parse(prompt),answer:generated.text}),maxTokens:1200,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});
-   return verified.object.supported?{answer:generated.text,verified:true}:{error:'Generated claims did not pass source verification.',issues:verified.object.issues};
-  });
+  }
+  const semantic=state.semantic?semanticConcernContext(rawConcerns,state.semantic,evidence.report.coverage.analyzedCalls):null;
+  const prompt=JSON.stringify({request:query,selectionLimitation:job.params.selectionLimitation,callEvidence:{...evidence.context,semanticConcerns:semantic},guidance:guidance.chunks.map(c=>({id:c.id,content:c.content})),guidanceWarning:guidance.warning});
+  const fingerprint=digest(prompt);
+  if(state.evidenceFingerprint&&state.evidenceFingerprint!==fingerprint)return {...state,error:'Composition evidence changed after checkpoint. The saved draft is retained, not mixed with a different evidence version.'};
+  state.evidenceFingerprint=fingerprint;
+  if(state.stage==='verified'&&state.verified&&state.answer)return state;
+  if(state.error&&state.stage!=='rejected')return state;
+  const remaining=Number(task.input.budgetUsd)-Number(state.budgetSpentUsd??0);
+  try{return await researchBudget(job.params,remaining,async()=>{
+   const model=await getModel('recommended');
+   const checkpoint=async()=>saveComposition(task,state);
+   const begin=async(stage:NonNullable<CompositionCheckpoint['stage']>)=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));state.phaseAttempts??={};if((state.phaseAttempts[stage]??0)>=3)throw Error('Composition recovery attempt limit reached');state.phaseAttempts[stage]=(state.phaseAttempts[stage]??0)+1;state.stage=stage;await checkpoint();};
+   const paid=(value:{usage?:{promptTokens:number;completionTokens:number}})=>{if(value.usage)state.budgetSpentUsd=Number(state.budgetSpentUsd??0)+costUsd(model.modelId,value.usage.promptTokens,value.usage.completionTokens);};
+   const enoughTime=(ms:number)=>!context?.deadlineAt||Date.now()<context.deadlineAt-ms;
+   const draftSystem=(wordLimit?'OUTPUT LIMIT: The ENTIRE answer, including headings, citations and evidence notes, must contain at most '+wordLimit+' whitespace-separated words. Aim for '+Math.floor(wordLimit*0.8)+'. ':'')+RESPONSE_GUIDANCE+' Deliver the requested analysis, coaching or finished writing, not Reports A–H. State any selection limitation outside public-facing copy. Cite supplied evidence IDs for factual analysis. Do not claim every unique concern was semantically consolidated. Use independently reviewed semanticConcerns for recurring-concern synthesis when supplied, while retaining raw-label evidence. State any unmerged fallback coverage. Semantic classification is an interpretation, not a proven root cause; bounded candidate matching does not prove global equivalence. Never put client identities or confidential figures in public-facing writing.';
+   if(!state.partialDraft){
+    if(!enoughTime(65000))return {...state,continuation:true};
+    state.generationAttempted=true;await begin('generating');
+    const generated=await generateText({model,system:draftSystem,prompt,maxTokens:requestedAnswerTokenLimit(query,16000),maxRetries:0,abortSignal:AbortSignal.timeout(75000)});
+    paid(generated);state.partialDraft=generated.text;state.stage='draft_saved';
+    if(generated.finishReason==='length')state.error='The requested draft exceeded its generation allowance. The incomplete draft is retained, not presented as a complete result.';
+    await checkpoint();if(state.error)return state;
+   }
+   for(;;){
+    if(state.stage==='rejected'){
+     if((state.repairs??0)>=1)return {...state,error:'Generated claims did not pass source verification after one targeted repair.'};
+     if(!enoughTime(55000))return {...state,continuation:true};
+     state.repairs=(state.repairs??0)+1;await begin('repairing');
+     const repaired:{text:string;finishReason:string;usage?:{promptTokens:number;completionTokens:number}}=await generateText({model,system:draftSystem+' Correct only the listed source-verification issues. Remove unsupported claims, preserve supported findings and the requested finished deliverable. Do not invent evidence to satisfy the verifier.',prompt:JSON.stringify({evidence:JSON.parse(prompt),draft:state.partialDraft,verificationIssues:state.issues}),maxTokens:requestedAnswerTokenLimit(query,16000),maxRetries:0,abortSignal:AbortSignal.timeout(45000)});
+     paid(repaired);state.partialDraft=repaired.text;state.stage='draft_saved';state.wordCorrected=false;delete state.error;
+     if(repaired.finishReason==='length')state.error='The repaired draft exceeded its generation allowance. The incomplete draft is retained.';
+     await checkpoint();if(state.error)return state;
+    }
+    if(wordLimit&&answerWords(state.partialDraft!)>wordLimit){
+     if(state.wordCorrected)return {...state,error:'The draft could not meet the requested word limit after one correction. The incomplete draft is retained for review.'};
+     if(!enoughTime(40000))return {...state,continuation:true};
+     await begin('shortening');
+     const shortened:{text:string;finishReason:string;usage?:{promptTokens:number;completionTokens:number}}=await generateText({model,system:RESPONSE_GUIDANCE+' Shorten the draft without removing material qualifications. Entire output, including headings and notes, must be at most '+wordLimit+' whitespace-separated words. Aim for '+Math.floor(wordLimit*0.8)+'. Output the revised finished draft only.',prompt:JSON.stringify({evidence:JSON.parse(prompt),draft:state.partialDraft,actualWords:answerWords(state.partialDraft!)}),maxTokens:requestedAnswerTokenLimit(query,4000),maxRetries:0,abortSignal:AbortSignal.timeout(30000)});
+     paid(shortened);state.partialDraft=shortened.text;state.stage='draft_saved';state.wordCorrected=true;
+     if(shortened.finishReason==='length'||answerWords(shortened.text)>wordLimit)state.error='The draft could not meet the requested word limit after one correction. The incomplete draft is retained for review.';
+     await checkpoint();if(state.error)return state;
+    }
+    if(!enoughTime(40000))return {...state,continuation:true};
+    await begin('verifying');
+    const verified=await generateObject({model,schema:z.object({supported:z.boolean(),issues:z.array(z.string())}),system:'Verify the answer against supplied evidence. Reject invented facts, overclaimed coverage, unsupported company promises and leaked client identities in public-facing copy. Recommendations and creative wording are proposals, not factual claims requiring a transcript quote. Return specific issues.',prompt:JSON.stringify({evidence:JSON.parse(prompt),answer:state.partialDraft}),maxTokens:1200,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});
+    paid(verified);state.issues=verified.object.issues;
+    if(verified.object.supported){state.stage='verified';state.verified=true;state.answer=state.partialDraft;delete state.error;await checkpoint();return state;}
+    state.stage='rejected';await checkpoint();
+   }
+  });}catch(error){
+   const e=error as {name?:string;message?:string};
+   const retryable=transientModelError(error)||/Abort|Timeout|NoObjectGeneratedError/.test(e.name??'')||/fetch failed|Model budget service unavailable/.test(e.message??'');
+   if(automaticResearch(job.params)&&retryable&&(state.phaseAttempts?.[state.stage??'']??3)<3)return {...state,continuation:true};
+   return {...state,error:'Composition '+(state.stage??'preparation')+' could not complete. Saved evidence and draft remain available; no unverified answer was released.'};
+  }
+
  },
  async finalize(job,tasks){
   const readers=tasks.filter(t=>t.input.phase!=='compose'),calls=readers.flatMap(t=>t.result&&typeof t.result==='object'&&'documentId' in t.result?[t.result as CallAnalysis]:[]);
   const research=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   const draft=tasks.find(t=>t.input.phase==='compose');
   const output=draft?.result as {answer?:string;verified?:boolean;error?:string;partialDraft?:string}|null;
-  return {status:research.report.coverage.complete&&output?.verified?'completed':'partial',result:{...research.report,researchContext:research.context,deliverable:output?.verified?output.answer:null,deliverableError:output?.error??draft?.error??null,partialDraft:output?.partialDraft??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,budget:{mode:automaticResearch(job.params)?'automatic':'explicit',maxBudgetUsd:job.params.maxBudgetUsd??null,note:automaticResearch(job.params)?'Model usage is tracked automatically. Organization and provider limits apply; generation, repair and token bounds remain finite.':'80% allocated across transcript readers; 20% for composition and verification. Unused allocations are not re-spent; public chat request caps are unchanged.'}}};
+  return {status:research.report.coverage.complete&&output?.verified?'completed':'partial',result:{...research.report,researchContext:research.context,deliverable:output?.verified?output.answer:null,deliverableError:output?.error??draft?.error??null,partialDraft:output?.partialDraft??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,semanticConcerns:(draft?.result as CompositionCheckpoint|null)?.semantic?semanticConcernContext(research.context.concernGroups,(draft!.result as CompositionCheckpoint).semantic!,research.report.coverage.analyzedCalls):null,budget:{mode:automaticResearch(job.params)?'automatic':'explicit',maxBudgetUsd:job.params.maxBudgetUsd??null,note:automaticResearch(job.params)?'Model usage is tracked automatically. Organization and provider limits apply; generation, repair and token bounds remain finite.':'80% allocated across transcript readers; 20% for composition and verification. Unused allocations are not re-spent; public chat request caps are unchanged.'}}};
  }
 };

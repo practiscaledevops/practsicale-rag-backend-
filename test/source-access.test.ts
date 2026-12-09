@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { requireSourcePermission, requireSourceIdentity } from "@/lib/connectors/source-access";
+import { requireSourcePermission, requireSourceIdentity, requireSourcePermissionIdentity } from "@/lib/connectors/source-access";
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 const signal = new AbortController().signal;
 const id = "00000000-0000-4000-8000-000000000001";
@@ -69,3 +69,5 @@ it('reads one current report grant snapshot with partial domain permissions, the
  setup({permissions:[]});expect((await requireSourceReportGrants('session',signal)).permissions).toEqual([]);
  setup({active:false});await expect(requireSourceReportGrants('session',signal)).rejects.toThrow('denied');
 });
+
+it('returns a stable verified identity for legacy source admins without a role_id',async()=>{const f=setup();f.mockReset().mockResolvedValueOnce(Response.json({id,email:'person@example.com',email_confirmed_at:'2026-01-01'})).mockResolvedValueOnce(Response.json([{is_active:true}])).mockResolvedValueOnce(Response.json([{role:'admin',role_id:null,active:true,admin_roles:null}]));await expect(requireSourcePermissionIdentity('session','reporting.view',signal)).resolves.toEqual({email:'person@example.com',userId:id});});

@@ -1,5 +1,5 @@
 import {verifiedSegment} from './verified-segment';
-import {requireWorkerSourcePermission} from '@/lib/connectors/source-access';
+import {requireCurrentWorkerAccess} from '../worker-access';
 import {supabaseAdmin} from '@/lib/supabase';
 import {getModel} from '@/lib/llm';
 import {automaticResearch,researchBudget,recoverBudgetDeniedSegments} from '../research-budget';
@@ -41,18 +41,18 @@ export const historicalAnalysisHandler:JobHandler={
  return (roster.documentIds??[]).map((id,i)=>({label:'Call '+(i+1)+' of '+roster.totalMatched+': '+roster.scorecard[i].consultant,input:{documentId:id,card:roster.scorecard[i],budgetUsd:automaticResearch(job.params)?null:Math.floor(Math.min(1,cap/Math.max(1,roster.totalMatched))*1e8)/1e8}}));
  },
  async runTask(job,task,context){
- await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
+ await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));
  const documentId=String(task.input.documentId);
  let source:Awaited<ReturnType<typeof loadHistoricalTranscript>>;
  try{source=await loadHistoricalTranscript(job.org_id,documentId);}catch{
   // No provider has run yet. Recheck current access and repeat one source read.
-  await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
+  await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));
   source=await loadHistoricalTranscript(job.org_id,documentId);
  }
  const parts=splitTranscript(source.chunks);
  const fingerprint=digest(JSON.stringify(source));let previous=task.result as (CallAnalysis & {attempted?:number[]})|null;
  if(previous&&automaticResearch(job.params))previous=recoverBudgetDeniedSegments(previous);
- if(previous&&previous.fingerprint!==fingerprint)throw Error('Transcript changed after checkpoint; previous partial result retained, no mixed-version analysis');
+ if(previous&&previous.fingerprint!==fingerprint){if(automaticResearch(job.params)&&!previous.segments.length&&!previous.attempted?.length)previous=null;else throw Error('Transcript changed after checkpoint; previous partial result retained, no mixed-version analysis');}
  const result:CallAnalysis & {attempted:number[]}={documentId,card:task.input.card as CallAnalysis['card'],metadata:source.metadata,segments:previous?.segments??[],segmentCount:parts.length,missingTranscript:parts.length===0,fingerprint,attempted:previous?.attempted??[]};
  if(!parts.length)return result;
  const model=await getModel('fast');const verificationModel=job.type==='call_research'?await getModel('recommended'):model;const total=Number(task.input.budgetUsd);if(!automaticResearch(job.params)&&(!Number.isFinite(total)||total<=0||total>(job.type==='call_research'?1000:1)))throw Error('Invalid audit task budget');
@@ -62,7 +62,7 @@ export const historicalAnalysisHandler:JobHandler={
   if(result.attempted.includes(index)){result.segments.push({index,error:'Interrupted paid attempt; outcome unknown. Not automatically charged again.'});continue;}
   const evidenceChunks=[...parts[index],{id:'source-metadata',content:JSON.stringify(source.metadata),metadata:{source_kind:'consultant_report'}}];
   const jobState=await supabaseAdmin().from('jobs').select('status').eq('id',job.id).eq('org_id',job.org_id).single();if(jobState.error||jobState.data?.status!=='running')throw Error('Audit stopped');
-  await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
+  await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));
   result.attempted.push(index);await checkpoint(task,result,true);
   try{
    const finding=await researchBudget(job.params,Math.floor(total/parts.length*1e8)/1e8,async()=>{

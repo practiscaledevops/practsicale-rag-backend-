@@ -20,10 +20,16 @@ it('bounds guidance context using complete source chunks without truncating thei
  for(const c of r.chunks)expect(c.content).toContain(rows.find(x=>x.id===c.id)!.content);
 });
 
-it('scales complete guidance to a short advisory answer without truncating qualifications',async()=>{
- const rows=Array.from({length:8},(_,i)=>({id:'short'+i,document_id:'doc'+i,source_type:'document',content:'Source '+i+' '+('x'.repeat(4200))+' CAVEAT: teaching, not tested proof.',object_id:null,intelligence_class:i===0?'business_reality':'playbook'}));
- m.search.mockResolvedValue(rows);m.objects.mockResolvedValue(new Map());
+it('uses active compiled teaching for short advice and keeps current numbers out of old content examples',async()=>{
+ const rows=Array.from({length:8},(_,i)=>({id:'short'+i,document_id:'doc'+i,source_type:'document',content:'Source '+i+' '+('x'.repeat(4200))+' CAVEAT: teaching, not tested proof.',object_id:'object'+i,intelligence_class:i===0?'business_reality':i===2?'organizational_learning':'playbook'}));
+ m.search.mockResolvedValue(rows);m.objects.mockResolvedValue(new Map(rows.map(c=>[c.object_id,{status:'active',internal_validation:'unvalidated',effective_from:null,effective_until:null,intelligence_class:c.intelligence_class}])));
  const r=await taskGuidance('org','Coach Team Mike under 180 words',scope,{shortAdvisory:true});
  expect(r.chunks.length).toBe(3);for(const c of r.chunks)expect(c.content).toContain(rows.find(x=>x.id===c.id)!.content);
- expect(r.chunks.some(c=>c.id==='short0')).toBe(true);expect(r.chunks.some(c=>c.id==='short1')).toBe(true);
+ expect(r.chunks.some(c=>c.id==='short0')).toBe(false);expect(r.chunks.some(c=>c.id==='short1')).toBe(true);expect(r.chunks.some(c=>c.id==='short2')).toBe(true);
+ const args=m.search.mock.calls[0][0];expect(args.classes).toEqual(['playbook','organizational_learning']);expect(args.scope).toEqual({...scope,sourceTypes:['document']});
+});
+it('does not treat raw, expired or rejected source material as approved short-advice guidance',async()=>{
+ m.search.mockResolvedValue([{id:'raw',object_id:null,content:'126 current salespeople'},...['expired','rejected','unclassified'].map(id=>({id,object_id:id,content:'Unusable teaching'}))]);
+ m.objects.mockResolvedValue(new Map([['expired',{status:'active',internal_validation:'validated',intelligence_class:'playbook',effective_until:'2020-01-01'}],['rejected',{status:'active',internal_validation:'rejected',intelligence_class:'playbook'}],['unclassified',{status:'active',internal_validation:'unvalidated',intelligence_class:'raw_archive'}]]));
+ const r=await taskGuidance('org','Coach Team Mike',scope,{shortAdvisory:true});expect(r.chunks).toEqual([]);expect(r.warning).toContain('No matching authorized company guidance');
 });

@@ -14,14 +14,20 @@ export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters,
  if(!terms.length)terms.push(requestedDeliverable(query)==='writing'?'copywriting':'sales','guidance');
  try{
   const chunks=await hybridSearchLane({orgId,query:terms.join(' OR '),scope:allowed,
-   classes:['playbook','organizational_learning','platform_intelligence','business_reality','raw_archive'],sourceTypes:allowed.sourceTypes,
+   classes:options.shortAdvisory?['playbook','organizational_learning']:['playbook','organizational_learning','platform_intelligence','business_reality','raw_archive'],sourceTypes:allowed.sourceTypes,
    queryEmbedding:new Array(Number(process.env.EMBEDDING_DIM??1024)).fill(0),semanticWeight:0,fullTextWeight:1,matchCount:32});
   const objects=await getObjectsByIds(supabaseAdmin(),orgId,[...new Set(chunks.map(c=>c.object_id).filter((id):id is string=>!!id))]);
-  const eligible=chunks.filter(c=>!c.object_id||!!objects.get(c.object_id)&&eligibleKnowledge(objects.get(c.object_id)!));
+  const eligible=chunks.filter(c=>{
+   const object=c.object_id?objects.get(c.object_id):null;
+   // Current structured reports already establish business reality. Short
+   // advice needs active source teaching, not old founder content or raw dumps.
+   if(options.shortAdvisory)return !!object&&eligibleKnowledge(object)&&['playbook','organizational_learning'].includes(object.intelligence_class);
+   return !c.object_id||!!object&&eligibleKnowledge(object);
+  });
   const chosen:typeof chunks=[],counts=new Map<string,number>();let usedChars=0;const maxGuidanceChars=options.shortAdvisory?14000:32000;const maxChunks=options.shortAdvisory?3:8;
   const add=(c:typeof chunks[number],max:number)=>{if(chosen.some(row=>row.id===c.id)||(counts.get(c.document_id)??0)>=max||chosen.length>=maxChunks||usedChars+c.content.length+256>maxGuidanceChars)return;usedChars+=c.content.length+256;chosen.push(c);counts.set(c.document_id,(counts.get(c.document_id)??0)+1);};
   // Preserve both company reality and source teaching when the query finds both.
-  for(const cls of ['business_reality','playbook']){const candidate=eligible.find(c=>c.intelligence_class===cls);if(candidate)add(candidate,1);}
+  for(const cls of options.shortAdvisory?['playbook','organizational_learning']:['business_reality','playbook']){const candidate=eligible.find(c=>c.intelligence_class===cls);if(candidate)add(candidate,1);}
   eligible.forEach(c=>add(c,1));eligible.forEach(c=>add(c,2));
   const selected=chosen.map(c=>{
    const object=c.object_id?objects.get(c.object_id):null;

@@ -61,6 +61,11 @@ it('inherits the same financial period without depending on analysis keywords',(
  expect(resolved).toContain(prior);expect(resolved).not.toContain('December');
  const plan=planPayrollReports(resolved,'Asia/Karachi');expect(plan?.from).toBe('2026-11-01');expect(plan?.through).toBe('2026-11-30');expect(plan?.reports).toEqual(expect.arrayContaining(['performance','payroll']));
 });
-it.each(['Compare her figures today, same period','Team Mike closings for the same period','David M closings for the same period'])('does not paste an old subject or date over an explicit new scope: %s',task=>{
+it.each(['Compare her figures today, same period','Team Mike closings today','David M closings in December'])('does not paste an old subject or date over an explicit new scope: %s',task=>{
  const q=businessFollowup(task,[{role:'user',content:"Kate Melody's closings in November 2026"}]);expect(q).not.toContain('November');if(!task.includes('her'))expect(q).not.toContain('Kate');
+});
+
+it.each(['Team Mike closings for the same period','David M closings for the same period'])('retains just the period across an explicit subject change: %s',task=>{
+ const q=businessFollowup(task,[{role:'user',content:"Kate Melody's closings in November 2026"}]);
+ expect(q).not.toContain('Kate');expect(planPayrollReports(q,'Asia/Karachi')?.from).toBe('2026-11-01');expect(planPayrollReports(q,'Asia/Karachi')?.through).toBe('2026-11-30');
 });

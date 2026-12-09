@@ -3,7 +3,7 @@ import {scopeFilters} from '@/lib/auth/scope';
 import {fetchCallsByFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis} from '@/lib/exhaustive-analysis';
 import {historicalRoster} from '@/lib/jobs/historical/handler';
-import {requireSourcePermission} from '@/lib/connectors/source-access';
+import {requireSourcePermissionIdentity} from '@/lib/connectors/source-access';
 // POST /api/v1/jobs — start a background job from a scoped key (the chatbot uses
 // this to launch a deep audit and then show its live progress on the chat
 // screen). Org comes from the key; the key must be allowed to chat AND to see
@@ -95,7 +95,7 @@ export async function POST(req: Request) {
    if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length)return Response.json({error:'This background workflow requires an unrestricted authorized call scope.'},{status:403});
    try{
     const signal=AbortSignal.any([req.signal,AbortSignal.timeout(45000)]);
-    const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});
+    const identity=await requireSourcePermissionIdentity(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});const email=identity.email;
     const plan=planCompanyRequest(body.query,body.history??[]);
     if(plan.clarification)return Response.json({error:plan.clarification},{status:400});
     const timeZone=resolveTimeZone(body.timeZone),names=await knownConsultants(supabaseAdmin(),ctx.orgId);
@@ -108,9 +108,9 @@ export async function POST(req: Request) {
     if((body.budgetMode!=='automatic'&&!body.maxBudgetUsd)||!body.requestId)return Response.json({error:'Provide a total model budget and requestId.'},{status:400});
     const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('type','call_research').eq('params->>requestId',body.requestId).maybeSingle();
     if(prior.error)throw Error('Request lookup unavailable');
-    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode)return Response.json({error:'Request ID already belongs to a different request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
+    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||(prior.data.params.requesterUserId!==undefined&&prior.data.params.requesterUserId!==identity.userId)||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode)return Response.json({error:'Request ID already belongs to a different request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
     const selectedCalls=roster.documentIds.map(documentId=>({documentId,card:roster.scorecardByDocument!.get(documentId)}));
-    const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,timeZone,scope:scopeFilters(ctx.key),selectedCalls,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation:filter.verifiedTimesOnly?'Only verified recording times; unknown-time calls excluded.':null},deadlineMinutes:7*24*60});
+    const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,timeZone,scope:scopeFilters(ctx.key),selectedCalls,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requesterUserId:identity.userId,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation:filter.verifiedTimesOnly?'Only verified recording times; unknown-time calls excluded.':null},deadlineMinutes:7*24*60});
     try{const count=await planJob(job);await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}catch(e){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw e;}
    }catch{return Response.json({error:'Call research planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}
   }
@@ -118,7 +118,7 @@ export async function POST(req: Request) {
    if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length||!ctx.key.capabilities.includes('chat'))return Response.json({error:'Full-corpus audit is outside this key scope.'},{status:403});
    try{
     const signal=AbortSignal.any([req.signal,AbortSignal.timeout(40000)]);
-    const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});
+    const identity=await requireSourcePermissionIdentity(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});const email=identity.email;
     const timeZone=resolveTimeZone(body.timeZone);
     const roster=await historicalRoster(ctx.orgId,body.query,timeZone);
     if(body.action!=='start')return Response.json({preview:{calls:roster.totalMatched,scope:'All matching authorized historical call records; one task per call, every transcript segment retained.',paidAnalysisStarted:false,requiresBudget:false,model:'fast',note:'Automatic model usage is available; organization and provider limits still apply. Missing evidence is never a zero.'}});
@@ -127,8 +127,8 @@ export async function POST(req: Request) {
     if(!body.requestId)return Response.json({error:'A requestId is required to prevent duplicate paid audits.'},{status:400});
     const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('type','historical_sales_analysis').eq('params->>requestId',body.requestId).maybeSingle();
     if(prior.error)throw Error('Idempotency check unavailable');
-    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode)return Response.json({error:'This request ID belongs to a different audit request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
-    const job=await createJob({orgId:ctx.orgId,type:'historical_sales_analysis',title:'Historical sales analysis — Reports A–H',params:{query:body.query,timeZone,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requestId:body.requestId,apiKeyId:ctx.key.id},deadlineMinutes:7*24*60});
+    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||(prior.data.params.requesterUserId!==undefined&&prior.data.params.requesterUserId!==identity.userId)||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode)return Response.json({error:'This request ID belongs to a different audit request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
+    const job=await createJob({orgId:ctx.orgId,type:'historical_sales_analysis',title:'Historical sales analysis — Reports A–H',params:{query:body.query,timeZone,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requesterUserId:identity.userId,requestId:body.requestId,apiKeyId:ctx.key.id},deadlineMinutes:7*24*60});
     try{const count=await planJob(job);await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}
     catch(error){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw error;}
    }catch{return Response.json({error:'Historical audit planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}

@@ -11,6 +11,13 @@ function inheritScope(query:string,prior:string){
  // A new date or named subject still wins over prior context.
  const newDate=/\b(today|yesterday|(?:this|last|next)\s+(?:month|week|year)|last\s+\d+\s+(?:days?|hours?)|20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(query);
  const newPerson=payrollPersonHint(query);
+ if(prior&&!newDate&&/\bsame period\b/i.test(query)&&(hasNamedTeam(query)||newPerson)){
+  // Carry only the date phrase when the user explicitly changes the subject.
+  // Never paste the old person's metrics or team into the new request.
+  const dates=prior.match(/\b20\d{2}-\d{2}-\d{2}(?:\s+(?:through|to|until)\s+20\d{2}-\d{2}-\d{2})?|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+\d{1,2}(?!\d)(?:[–-]\d{1,2}(?!\d))?,?)?(?:\s+20\d{2})?|\b(?:this|last|next)\s+(?:month|week|year)|\blast\s+\d+\s+(?:days?|hours?)/gi);
+  if(dates?.length)return query+'\nReporting period inherited: '+dates.at(-1);
+ }
+
  if(prior && !newDate && !hasNamedTeam(query) && !newPerson &&
    (/\bsame (?:team|person|period|figures?)\b/i.test(query) || (needsSynthesis(query)&&/\bwhich (?:action|priority)\b/i.test(query))))
    return prior+'\nFollow-up requested: '+query;

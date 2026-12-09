@@ -30,7 +30,7 @@ async function activeProfile(identity:Awaited<ReturnType<typeof verifiedSource>>
 export async function requireSourceIdentity(token:string|null,signal:AbortSignal){
  const identity=await verifiedSource(token,signal);await activeProfile(identity,signal);return identity.email;
 }
-export async function requireSourcePermission(token:string|null,permission:Permission|Permission[],signal:AbortSignal,options?:{adminOnly:boolean}){
+export async function requireSourcePermissionIdentity(token:string|null,permission:Permission|Permission[],signal:AbortSignal,options?:{adminOnly:boolean}):Promise<{email:string;userId:string}>{
  const key=process.env.PAYROLL_REPORTS_SERVER_KEY;if(!key)throw Error('Source access unavailable');
  const deadline=AbortSignal.any([signal,AbortSignal.timeout(8000)]);
  const identity=await verifiedSource(token,deadline),sourceEmail=identity.email;
@@ -41,9 +41,13 @@ export async function requireSourcePermission(token:string|null,permission:Permi
  const account=accounts[0];if(!account.active)throw Error('Source access denied');
  if(account.role_id){
  const roles=z.array(z.object({permissions:z.array(z.string())})).length(1).parse(account.admin_roles?[account.admin_roles]:[]);
- if(roles[0].permissions.includes('*')||(Array.isArray(permission)?permission:[permission]).every(p=>roles[0].permissions.includes(p)))return sourceEmail;
- }else if(account.role==='admin')return sourceEmail;
+ if(roles[0].permissions.includes('*')||(Array.isArray(permission)?permission:[permission]).every(p=>roles[0].permissions.includes(p)))return {email:sourceEmail,userId:identity.user.id};
+ }else if(account.role==='admin')return {email:sourceEmail,userId:identity.user.id};
  throw Error('Source access denied');
+}
+
+export async function requireSourcePermission(token:string|null,permission:Permission|Permission[],signal:AbortSignal,options?:{adminOnly:boolean}){
+ return (await requireSourcePermissionIdentity(token,permission,signal,options)).email;
 }
 
 /** Background work uses only the source email verified and saved server-side at job creation. */

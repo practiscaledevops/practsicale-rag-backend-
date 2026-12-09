@@ -1,3 +1,4 @@
+import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
 import {completedResearchReference,readCompletedResearch} from '@/lib/jobs/research-followup';
@@ -432,7 +433,7 @@ export async function POST(req: Request) {
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
   if(needsCallResearchJob(query)&&!completedJobId)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
-   stream.write(formatDataStreamPart('text','This request needs saved background analysis so every selected transcript can be processed without a chat timeout. Your original brief, call filters and requested deliverable are preserved. Open the background workflow to verify the selection and start; progress and the finished result remain available after leaving this chat.'));
+   stream.write(formatDataStreamPart('text','This request needs saved background analysis so every selected transcript can be processed without a chat timeout. Your original brief, call filters and requested deliverable are preserved. The saved workflow prepares the authorized selection and starts automatically; progress and the finished result remain available after leaving this chat.'));
    stream.writeData({type:'research_job_offer',query,title:'Analyze calls and create requested deliverable'});
    stream.writeData({type:'generation_receipt',model:'none',engine:'background request planner',mode:'background workflow',creative:false,faithfulness:'No source analysis or paid generation has started'});
   }});
@@ -1312,6 +1313,8 @@ export async function POST(req: Request) {
           text: fullText,
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
           verify: async text => {
+            const metricIssues=payrollMetricIssues(query,text,liveReports);
+            if(metricIssues.length)return {grounded:false,checked:true,unsupported:metricIssues};
             if(wordLimit&&answerWords(text)>wordLimit)return {grounded:false,checked:true,unsupported:[`Answer has ${answerWords(text)} words; the entire answer must contain at most ${wordLimit}, including headings and citations. Shorten without removing material factual qualifications.`]};
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;

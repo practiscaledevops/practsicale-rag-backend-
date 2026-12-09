@@ -1,7 +1,7 @@
 import {it,expect,vi,beforeEach} from 'vitest';
 const m=vi.hoisted(()=>({context:vi.fn(),access:vi.fn(),roster:vi.fn(),create:vi.fn(),plan:vi.fn(),dispatch:vi.fn(),prior:null as any}));
 vi.mock('@/lib/auth/context',async orig=>({...await orig<typeof import('@/lib/auth/context')>(),resolveContext:m.context}));
-vi.mock('@/lib/connectors/source-access',()=>({requireSourcePermission:m.access}));
+vi.mock('@/lib/connectors/source-access',()=>({requireSourcePermissionIdentity:m.access}));
 vi.mock('@/lib/jobs/historical/handler',()=>({historicalRoster:m.roster}));
 vi.mock('@/lib/jobs/engine',()=>({createJob:m.create,planJob:m.plan}));
 vi.mock('@/lib/jobs/dispatch',()=>({dispatchJob:m.dispatch}));
@@ -9,7 +9,7 @@ vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({from:()=>{const q:any={select
 import {POST} from '@/app/api/v1/jobs/route';
 const query='Analyze all available historical sales calls and every available transcript in batches.';
 const request=(over:Record<string,unknown>={})=>new Request('http://localhost/api/v1/jobs',{method:'POST',headers:{'Content-Type':'application/json','x-chatbot-user-token':'real-session-token'},body:JSON.stringify({query,...over})});
-beforeEach(()=>{vi.clearAllMocks();m.prior=null;m.context.mockResolvedValue({orgId:'org',key:{id:'key',capabilities:['chat'],source_types:[],data_source_ids:[],collection_ids:[]}});m.access.mockResolvedValue('verified@example.com');m.roster.mockResolvedValue({totalMatched:2501});m.create.mockResolvedValue({id:'job',title:'Reports A–H'});m.plan.mockResolvedValue(2501);});
+beforeEach(()=>{vi.clearAllMocks();m.prior=null;m.context.mockResolvedValue({orgId:'org',key:{id:'key',capabilities:['chat'],source_types:[],data_source_ids:[],collection_ids:[]}});m.access.mockResolvedValue({email:'verified@example.com',userId:'00000000-0000-4000-8000-000000000003'});m.roster.mockResolvedValue({totalMatched:2501});m.create.mockResolvedValue({id:'job',title:'Reports A–H'});m.plan.mockResolvedValue(2501);});
 it('previews all records without creating a job or dispatching paid work',async()=>{const r=await POST(request());expect(r.status).toBe(200);expect((await r.json()).preview.calls).toBe(2501);expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();expect(m.access.mock.calls[0][0]).toBe('real-session-token');});
 it.each([{action:'start'},{action:'start',maxBudgetUsd:0},{action:'start',maxBudgetUsd:1001},{action:'start',maxBudgetUsd:5}])('requires an explicit bounded budget and idempotency ID: %j',async body=>{expect((await POST(request(body))).status).toBe(400);expect(m.create).not.toHaveBeenCalled();});
 it('starts exactly the named job with a verified owner and one total budget',async()=>{const r=await POST(request({action:'start',maxBudgetUsd:5,requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(r.status).toBe(201);expect(m.create.mock.calls[0][0]).toMatchObject({type:'historical_sales_analysis',params:{maxBudgetUsd:5,requesterEmail:'verified@example.com',apiKeyId:'key'}});expect(m.dispatch).toHaveBeenCalledTimes(1);});
@@ -19,3 +19,5 @@ it('does not read the inventory if the live source account denies permission',as
 it('does not widen a narrowed key into a full-corpus audit',async()=>{m.context.mockResolvedValueOnce({orgId:'org',key:{capabilities:['chat'],source_types:['document']}});expect((await POST(request())).status).toBe(403);expect(m.roster).not.toHaveBeenCalled();});
 
 it('accepts automatic usage for a verified full-corpus admin without an arbitrary total allocation',async()=>{const r=await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(r.status).toBe(201);expect(m.create.mock.calls[0][0].params).toMatchObject({budgetMode:'automatic',requesterEmail:'verified@example.com'});});
+
+it('saves the authenticated immutable Brain user ID for worker permission rechecks',async()=>{const response=await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(response.status).toBe(201);expect(m.create.mock.calls[0][0].params.requesterUserId).toBe('00000000-0000-4000-8000-000000000003');});
