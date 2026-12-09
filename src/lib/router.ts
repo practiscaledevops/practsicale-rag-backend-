@@ -1,3 +1,4 @@
+import {requestedDeliverable} from '@/lib/request-plan';
 // Decide which data source(s) to search for a given query.
 //
 // Two strategies, chosen by settings:
@@ -26,6 +27,17 @@ export function routeQuery(query: string): SourceType {
   return null; // search across all sources
 }
 
+/** Mixed tasks need factual evidence and guidance, even when the first source guess
+ * picked only one of them. The caller still intersects this with access scope. */
+export function evidenceSourcesForTask(query:string,picked:readonly string[]):string[]{
+ const task=requestedDeliverable(query),out=new Set(picked);
+ if(task==='writing'||task==='coaching')out.add('document');
+ if(/\b(calls?|transcripts?|consultants?|closers?)\b/i.test(query)){
+   if(task==='writing'||task==='coaching'||task==='analysis'){out.add('transcript');out.add('call_score');}
+ }
+ return [...out].filter(type=>KNOWN.includes(type as Exclude<SourceType,null>));
+}
+
 /**
  * LLM router: return the source types to search (subset of KNOWN), or [] to mean
  * "search all". Graceful: demo / errors fall back to the keyword router's guess.
@@ -37,7 +49,7 @@ export async function routeQueryLLM(
   tier: "fast" | "recommended" | "max" = "fast"
 ): Promise<string[]> {
   const keywordGuess = routeQuery(query);
-  if (isDemo() || !query.trim()) return keywordGuess ? [keywordGuess] : [];
+  if (isDemo() || !query.trim()) return evidenceSourcesForTask(query,keywordGuess ? [keywordGuess] : []);
 
   try {
     const m = await getModel(tier);
@@ -48,11 +60,11 @@ export async function routeQueryLLM(
       ...generationParams(m.modelId, { temperature: 0, maxTokens: 40 }),
     });
     const raw = text.toLowerCase();
-    if (raw.includes("all")) return [];
+    if (/\ball\b/.test(raw)) return [];
     const picked = KNOWN.filter((t) => raw.includes(t));
-    if (picked.length > 0) return picked;
-    return keywordGuess ? [keywordGuess] : [];
+    if (picked.length > 0) return evidenceSourcesForTask(query,picked);
+    return evidenceSourcesForTask(query,keywordGuess ? [keywordGuess] : []);
   } catch {
-    return keywordGuess ? [keywordGuess] : [];
+    return evidenceSourcesForTask(query,keywordGuess ? [keywordGuess] : []);
   }
 }

@@ -744,3 +744,15 @@ describe('creative writing routing regression',()=>{
    expect(text).toContain('requires access to Call Scoring');expect(m.payroll).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
  });
 });
+
+describe('shared request-planning boundary',()=>{
+ it('asks about material call-selection ambiguity before source reads or model setup',async()=>{
+  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Develop a script using the last two consultants calls'}]});
+  expect(text).toContain('two specific consultants');expect(m.orchestrate).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+ });
+ it('returns the semantic interpreter question without fabricating an answer',async()=>{
+  m.orchestrate.mockImplementationOnce(async(o:any)=>{const base=retrieval(o.scope.sourceTypes);return {...base,intent:{...base.intent,clarification:'Which audience should the campaign address?'}}});
+  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Make the campaign for the other group'}]});
+  expect(text).toContain('Which audience');expect(m.streamText).not.toHaveBeenCalled();
+ });
+});

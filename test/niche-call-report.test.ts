@@ -11,7 +11,7 @@ it('keeps explicit writing and historical audits out of niche lookup',()=>{expec
 const card={date:'2026-11-20',consultant:'Kate',prospect:'Example',practice:'Other'};
 function database(pages:any[][]){
  const scopes:any[]=[];let index=0;
- const b:any={select:vi.fn(()=>b),eq:vi.fn((...v)=>{scopes.push(v);return b}),in:vi.fn(()=>b),or:vi.fn(()=>b),order:vi.fn(()=>b),range:vi.fn(()=>b),abortSignal:vi.fn(async()=>({data:pages[index++]??[],error:null}))};
+ const b:any={select:vi.fn(()=>b),eq:vi.fn((...v)=>{scopes.push(v);return b}),in:vi.fn(()=>b),or:vi.fn(()=>b),textSearch:vi.fn(()=>b),order:vi.fn(()=>b),range:vi.fn(()=>b),abortSignal:vi.fn(async()=>({data:pages[index++]??[],error:null}))};
  return {db:{from:vi.fn(()=>b)} as any,b,scopes};
 }
 function roster(){m.roster.mockResolvedValue({complete:true,totalMatched:2,documentIds:['d1','d2'],scorecardByDocument:new Map([['d1',card],['d2',{...card,prospect:'Second'}]])});}

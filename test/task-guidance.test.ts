@@ -1,0 +1,12 @@
+import {it,expect,vi,beforeEach} from 'vitest';
+const m=vi.hoisted(()=>({search:vi.fn(),objects:vi.fn()}));
+vi.mock('@/lib/retrieval',()=>({hybridSearchLane:m.search}));
+vi.mock('@/lib/knowledge-store',()=>({getObjectsByIds:m.objects}));
+vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({})}));
+import {taskGuidance} from '@/lib/task-guidance';
+beforeEach(()=>vi.clearAllMocks());
+const scope={sourceTypes:[],dataSourceIds:['source'],collectionIds:['collection']};
+it('uses no embeddings and preserves every source-access dimension',async()=>{m.search.mockResolvedValue([{id:'c',document_id:'d',source_type:'document',content:'Teaching',object_id:'o'}]);m.objects.mockResolvedValue(new Map([['o',{ref:'PB-001',name:'A method',version:2,status:'active',internal_validation:'unvalidated',intelligence_class:'playbook',effective_from:null,effective_until:null}]]));const r=await taskGuidance('org','Write a referral VSL using the selected calls',scope);expect(r.chunks[0].content).toContain('Source teaching; not verified');const args=m.search.mock.calls[0][0];expect(args.scope).toEqual({...scope,sourceTypes:['document']});expect(args.orgId).toBe('org');expect(args.queryEmbedding.every((n:number)=>n===0)).toBe(true);expect(args.semanticWeight).toBe(0);});
+it('does not widen a calls-only scope to company documents',async()=>{expect((await taskGuidance('org','Write a script',{...scope,sourceTypes:['transcript']})).chunks).toEqual([]);expect(m.search).not.toHaveBeenCalled();});
+it('filters expired or missing compiled objects instead of promoting unverified metadata',async()=>{m.search.mockResolvedValue([{id:'a',object_id:'expired',content:'Old'},{id:'b',object_id:'missing',content:'Missing'}]);m.objects.mockResolvedValue(new Map([['expired',{status:'active',internal_validation:'validated',effective_until:'2020-01-01'}]]));expect((await taskGuidance('org','Write a script',scope)).chunks).toEqual([]);});
+it('retains a specific limitation when guidance lookup fails',async()=>{m.search.mockRejectedValue(Error('database down'));expect((await taskGuidance('org','Write a script',scope)).warning).toContain('temporarily unavailable');});

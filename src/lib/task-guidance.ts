@@ -1,0 +1,32 @@
+import {getObjectsByIds} from '@/lib/knowledge-store';
+import {supabaseAdmin} from '@/lib/supabase';
+import {eligibleKnowledge,evidenceLabel} from '@/lib/knowledge-evidence';
+import {hybridSearchLane,type RetrievedChunk} from '@/lib/retrieval';
+import {narrowSourceTypes,type ScopeFilters} from '@/lib/auth/scope';
+import {requestedDeliverable} from '@/lib/request-plan';
+
+/** Selected calls establish facts; company documents establish guidance. This
+ * bounded lexical supplement never embeds, classifies or changes the call set. */
+export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters):Promise<{chunks:RetrievedChunk[];warning?:string}>{
+ const allowed=narrowSourceTypes(scope,['document']);
+ if(allowed.sourceTypes.includes('__none__'))return {chunks:[],warning:'Company documents are outside the selected source scope.'};
+ const terms=[...new Set((query.toLowerCase().match(/\b(?:referrals?|research|implementation|objections?|trust|proof|sales|scripts?|vsl|video|email|discovery|closing|coaching|pricing|follow.up|value|guarantees?|healthcare|marketing)\b/g)??[]))].slice(0,16);
+ if(!terms.length)terms.push(requestedDeliverable(query)==='writing'?'copywriting':'sales','guidance');
+ try{
+  const chunks=await hybridSearchLane({orgId,query:terms.join(' OR '),scope:allowed,
+   classes:['playbook','organizational_learning','platform_intelligence','business_reality','raw_archive'],sourceTypes:allowed.sourceTypes,
+   queryEmbedding:new Array(Number(process.env.EMBEDDING_DIM??1024)).fill(0),semanticWeight:0,fullTextWeight:1,matchCount:32});
+  const objects=await getObjectsByIds(supabaseAdmin(),orgId,[...new Set(chunks.map(c=>c.object_id).filter((id):id is string=>!!id))]);
+  const eligible=chunks.filter(c=>!c.object_id||!!objects.get(c.object_id)&&eligibleKnowledge(objects.get(c.object_id)!));
+  const chosen:typeof chunks=[],counts=new Map<string,number>();
+  const add=(c:typeof chunks[number],max:number)=>{if(chosen.some(row=>row.id===c.id)||(counts.get(c.document_id)??0)>=max||chosen.length>=8)return;chosen.push(c);counts.set(c.document_id,(counts.get(c.document_id)??0)+1);};
+  // Preserve both company reality and source teaching when the query finds both.
+  for(const cls of ['business_reality','playbook']){const candidate=eligible.find(c=>c.intelligence_class===cls);if(candidate)add(candidate,1);}
+  eligible.forEach(c=>add(c,1));eligible.forEach(c=>add(c,2));
+  const selected=chosen.map(c=>{
+   const object=c.object_id?objects.get(c.object_id):null;
+   return object?{...c,content:'SOURCE ROLE: '+evidenceLabel(object)+'\n'+c.content,metadata:{...c.metadata,internal_validation:object.internal_validation,object_ref:object.ref,object_version:object.version,evidence_class:object.intelligence_class}}:{...c,content:'SOURCE ROLE: Unclassified source material; do not infer human approval or tested results.\n'+c.content};
+  });
+  return {chunks:selected,...(!selected.length?{warning:'No matching authorized company guidance was found. Do not invent a playbook or policy.'}:{})};
+ }catch{return {chunks:[],warning:'Company guidance lookup is temporarily unavailable. Selected call evidence remains available; do not claim playbooks were checked.'};}
+}

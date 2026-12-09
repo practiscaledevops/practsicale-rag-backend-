@@ -1,3 +1,5 @@
+import {requestedDeliverable} from '@/lib/request-plan';
+import {eligibleKnowledge} from '@/lib/knowledge-evidence';
 import { payrollAggregateOnly } from '@/lib/response-guidance';
 import { isSearchTimeout } from "@/lib/retrieval";
 // The Retrieval Orchestrator — how the Brain FINDS knowledge for a request.
@@ -84,6 +86,7 @@ export interface Intent {
   lanes: Record<Lane, number>;
   searchQueries: string[];
   via: "llm" | "heuristic";
+  clarification?: string;
 }
 
 const IntentSchema = z.object({
@@ -107,6 +110,7 @@ const IntentSchema = z.object({
     })
     .default({ reality: 1, learning: 0.6, playbook: 0.6, platform: 0.2, performance: 0.4 }),
   search_queries: z.array(z.string()).default([]),
+  clarification_question:z.string().max(400).nullable().optional(),
 });
 
 const NUMBER_WORDS = /\b(rate|rates|how many|count|average|avg|trend|percent|%|score|scores|revenue|kpi|conversion|show[- ]?up|close|churn|numbers?)\b/i;
@@ -159,8 +163,8 @@ export async function classifyIntent(opts: {
   const mode = normalizeMode(o.work_mode) ?? fallback.workMode;
   const primary = o.primary_domain && isDomain(o.primary_domain) ? o.primary_domain : fallback.primaryDomain;
   return {
-    workMode: mode === "auto" ? fallback.workMode : mode,
-    intentKind: o.intent_kind,
+    workMode: requestedDeliverable(opts.query)==='writing'?'copywriter':mode === "auto" ? fallback.workMode : mode,
+    intentKind: requestedDeliverable(opts.query)==='writing'?'create':o.intent_kind,
     primaryDomain: primary,
     relatedDomains: (o.related_domains ?? []).filter((d) => isDomain(d) && d !== primary).slice(0, 3),
     problem: o.problem,
@@ -172,6 +176,7 @@ export async function classifyIntent(opts: {
     lanes: o.lanes,
     searchQueries: (o.search_queries ?? []).map((s) => s.trim()).filter((s) => s.length > 1 && s.length <= 200).slice(0, 3),
     via: "llm",
+    ...(o.clarification_question?.trim()?{clarification:o.clarification_question.trim()}:{}),
   };
 }
 
@@ -494,6 +499,7 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
       auto = true;
     }
   }
+  if(intent.clarification)return {chunks:[],effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,intent,mode,auto,lanes:[],contextBlock:'',performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],annotated:[],fallback:false};
   const def = modeDef(mode)!;
   const policy = effectivePolicy(mode, [intent.primaryDomain, ...intent.relatedDomains].filter((d): d is string => !!d));
   emit({ stage: "planning", label: auto ? `Auto → ${def.label}` : `${def.label} mode`, mode });
@@ -674,7 +680,7 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
     const list = r.chunks
       // Expired / historical objects are dropped for "current" asks unless nothing else exists.
       .map((c, i) => annotate(c, r.lane, i + 1, "search"))
-      .filter((c) => !(intent.timeScope === "current" && c.object && !c.object.current && c.object.status !== "active"));
+      .filter((c) => !c.object || eligibleKnowledge(c.object,intent.timeScope));
     byLane.set(r.lane, list.sort((a, b) => b.finalScore - a.finalScore));
   }
 
@@ -786,6 +792,7 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
   //     The structured full calls REPLACE the semantic transcript results for the
   //     same calls (dedupe by document_id) and lead the Business Reality lane; a
   //     call the structured path already pulled in full is NOT double-expanded.
+  final=final.filter(c=>!c.object||eligibleKnowledge(c.object,intent.timeScope));
   const review = await reviewPromise;
   const reviewDocIds = new Set((review?.chunks ?? []).map((c) => c.document_id));
 

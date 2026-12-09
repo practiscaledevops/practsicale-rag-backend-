@@ -1,3 +1,4 @@
+import {latestCallCount} from '@/lib/request-plan';
 // Structured "call review" retrieval — the EXHAUSTIVE path for a request that
 // names a date, a consultant, and/or a practice type and is about reviewing
 // calls. Normal retrieval is SEMANTIC: it surfaces the most relevant few calls,
@@ -38,6 +39,7 @@ import { recordedCallDate, recordedCallStart, outcomeTimestamp } from "@/lib/cal
 export interface CallReviewFilter {
   /** Latest recorded call day; preserve all ties when source times are unavailable. */
   latest?: boolean;
+  latestCount?: number;
   /** Client closings use the CRM outcome event; call rosters use occurrence date. */
   dateBasis?: "outcome";
   closingCountOnly?: boolean;
@@ -104,9 +106,7 @@ const REVIEW_RE = new RegExp(
 );
 
 /** True when the query carries a review/audit/analyse verb (no filter required). */
-export function isLatestCallRequest(query:string):boolean {
-  return /\b(?:last|latest|newest|most recent)\s+(?:(?:not[- ]closed|unclosed|non[- ]closed|consultant|sales)\s+)?calls?\b/i.test(query);
-}
+export function isLatestCallRequest(query:string):boolean {return latestCallCount(query)!==undefined;}
 
 export function looksLikeReview(query: string): boolean {
   const q = normalizeCallReportQuery(query);
@@ -499,7 +499,7 @@ export function parseCallReviewFilter(
   const isReview = latest || (hasFilter && looksLikeReview(q) && (!GENERATION_RE.test(q) || isCallReportCreationRequest(q)));
 
   const filter: CallReviewFilter = { isReview };
-  if(latest)filter.latest=true;
+  if(latest){filter.latest=true;filter.latestCount=latestCallCount(q);}
   if (isMonthlyClosingAmountQuestion(q)) {
     filter.dateBasis = "outcome";
     filter.closingCountOnly = true;
@@ -519,7 +519,7 @@ export function parseCallReviewFilter(
 /** A short human phrase for the filter (for notes and the status label). */
 export function describeFilter(f: CallReviewFilter): string {
   const parts: string[] = [];
-  if(f.latest)parts.push("Latest call selection");
+  if(f.latest)parts.push(`Latest ${f.latestCount??1} call selection`);
   if (f.date) parts.push(f.date);
   else if (f.dateFrom && f.dateTo) parts.push(f.dateFrom === f.dateTo ? f.dateFrom : `${f.dateFrom} to ${f.dateTo}`);
   if (f.consultants?.length) parts.push(f.consultants.join(" / "));
@@ -691,7 +691,7 @@ type ParseOpts = { referenceDate: string; knownConsultants: string[]; timeZone?:
 function resolveTurn(query: string, active: CallReviewFilter | null, prevWasReview: boolean, opts: ParseOpts): CallReviewFilter {
   const own = parseCallReviewFilter(query, opts);
   if (!active || own.latest) return own;
-  if(active.latest && prevWasReview && GENERATION_RE.test(query) && /\b(that|this|same|above|previous)\s+call\b/i.test(query))return {...mergeFilters(own,active,query),latest:true,isReview:true};
+  if(active.latest && prevWasReview && GENERATION_RE.test(query) && /\b(that|this|same|above|previous|those|these)\s+calls?\b|\b(them|in par|un par)\b/i.test(query))return {...mergeFilters(own,active,query),latest:true,latestCount:active.latestCount,isReview:true};
   // An action on earlier results continues the review right after it; past an
   // unrelated turn only a call-specific action ("audit them", "compare those calls") does.
   const action =
@@ -1070,7 +1070,7 @@ export async function fetchCallsByFilter(
     let recordingTimes=opts.recordingTimes;
     if(filter.latest){
       undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
-      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes);idRows=latest.rows;recordingTimes=latest.cache;
+      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;
     }
     const orderedDocs: string[] = [];
     const cardByDoc = new Map<string, ScorecardRow>();
@@ -1080,7 +1080,7 @@ export async function fetchCallsByFilter(
       if (!cardByDoc.has(r.document_id)) cardByDoc.set(r.document_id, toScorecardRow(r.metadata ?? {}, timeZone));
     }
     const scorecard = [...cardByDoc.values()].sort(
-      (a, b) => ((/^\d{4}-/.test(b.date)?b.date:"").localeCompare(/^\d{4}-/.test(a.date)?a.date:"") || a.consultant.localeCompare(b.consultant))
+      (a, b) => ((b.startedAt??b.date).localeCompare(a.startedAt??a.date) || (/^\d{4}-/.test(b.date)?b.date:"").localeCompare(/^\d{4}-/.test(a.date)?a.date:"") || a.consultant.localeCompare(b.consultant))
     );
     const totalMatched = orderedDocs.length;
     if (totalMatched === 0) {

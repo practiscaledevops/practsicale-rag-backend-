@@ -1,3 +1,4 @@
+import {requestedDeliverable} from '@/lib/request-plan';
 import { z } from "zod";
 
 export const creativeContextSchema = z.object({
@@ -18,9 +19,7 @@ export type CreativeContext = z.infer<typeof creativeContextSchema>;
 
 /** Creative variation must never change a report's facts or an edit's intended subject. */
 export function isCreativeRequest(query: string): boolean {
-  return /\b(write|draft|create|generate|compose|brainstorm|fresh take|another version|new angle)\b/i.test(query) &&
-    /\b(post|content|copy|email|article|campaign|script|newsletter|case stud(?:y|ies)|headline|hook|caption|landing page|story|ad|ads)\b/i.test(query) &&
-    !/\b(call report|calls report|report of calls|report on calls)\b/i.test(query);
+  return requestedDeliverable(query)==='writing';
 }
 export function isCreativeRevision(query: string): boolean {
   return /\b(rewrite|revise|edit|shorten|expand|continue|translate|same|above|previous|this draft|that draft|make (?:it|this|that) (?:warmer|shorter|longer|clearer|simpler|more|less))\b/i.test(query);

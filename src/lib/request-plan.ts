@@ -1,0 +1,44 @@
+/** The requested deliverable and the source selection are separate decisions.
+ * No provider calls, database reads or historical assistant claims enter this plan. */
+export type Deliverable='writing'|'coaching'|'analysis'|'report'|'build'|'general';
+export function requestedDeliverable(query:string):Deliverable {
+ const q=query.split('Follow-up requested:').at(-1)??query;
+ if(/^\s*(?:please\s+)?(?:create|generate|write|build)\s+(?:(?:a|the|full|complete|daily|weekly|monthly)\s+){0,4}(?:call|calls|payroll|sales)\s+report\b/i.test(q))return 'report';
+ if(/\b(?:build|create|develop|design)\s+(?:(?:a|an|the|our|full|complete|new|sales|team)\s+){0,4}(?:training|course|curriculum|sop|workflow|reporting system)\b/i.test(q))return 'build';
+ const artifact=/\b(scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i;
+ const writing=/\b(write|draft|rewrite|compose|develop|produce|create|generate|ready.to.record|spoken script|minimum deliverable|script ready|likho|likh do|bana(?:o|do))\b/i;
+ // Critiquing an existing script is analysis; asking for a finished one is writing.
+ if(artifact.test(q)&&writing.test(q)&&!/^(?:please\s+)?(?:analy[sz]e|review|critique|score)\s+(?:this|my|the|our)\s+(?:script|email|post)\b/i.test(q.trim()))return 'writing';
+ if(/\b(coach(?:ing)?|improve|recommend(?:ations?)?|advi[cs]e|guidelines?|suggest(?:ions?)?|best practices?|tips|feedback|how to|action plan|what should)\b/i.test(q))return 'coaching';
+ if(/\b(review|critique|analy[sz]e|analysis|why|diagnos(?:e|is)|compare|comparison|explain|root cause)\b/i.test(q))return 'analysis';
+ if(/\b(playbooks?|frameworks?|principles?|methods?|techniques?)\b/i.test(q))return 'analysis';
+ if(/\b(earnings?|earned|salary|salaries|commissions?|payroll|fines?|bonuses)\b/i.test(q))return 'report';
+ if(/\b(calls?|closings?|closed|sales|earnings?|payroll|salary|show.rate|attendance|fines?|appointments?|setters?|consultants?|closers?|people|teams?|bonuses|pay rules?|contacts?|opportunities?)\b/i.test(q) && /\b(how many|how much|total|count|rate|number|amount|show|list|share|fetch|give|get|tell|what|who|when|which|top|best|highest|current)\b/i.test(q))return 'report';
+ return 'general';
+}
+const numbers:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,do:2,teen:3};
+export function latestCallCount(query:string):number|undefined {
+ const m=/\b(?:last|latest|newest|most recent|aakhri|akhri)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?(?:(?:not.closed|non.closed|unclosed|closed|closing|won|high.ticket|low.ticket|ht|lt|consultant|sales)\s+)*calls?\b/i.exec(query);
+ if(!m)return undefined;
+ return m[1]?(numbers[m[1].toLowerCase()]??Number(m[1])):1;
+}
+export interface CompanyRequestPlan {
+ deliverable:Deliverable;
+ exactSelection:boolean;
+ latestCount?:number;
+ clarification?:string;
+ sourcePolicy:string;
+}
+export function planCompanyRequest(query:string,history:readonly {role:string;content:string}[]=[]):CompanyRequestPlan {
+ const deliverable=requestedDeliverable(query),latestCount=latestCallCount(query);
+ let clarification:string|undefined;
+ const ambiguousConsultants=/\b(?:last|latest|newest|aakhri|akhri)\s+(?:\d+|two|three|do|teen)\s+(?:consultants?|closers?)\b/i.test(query);
+ const priorUsers=history.filter(t=>t.role==='user'&&t.content.trim()!==query.trim());
+ if(ambiguousConsultants)clarification='Do you mean the latest two calls across all consultants, or calls from two specific consultants? If specific consultants, give me their names. I will keep your requested script or analysis.';
+ else if(latestCount!==undefined&&(latestCount<1||latestCount>25))clarification='How many recent calls should I use, between 1 and 25? For the complete historical corpus, use the batch analysis workflow.';
+ else if(/\b(?:those|these|that|same|above)\s+calls?\b/i.test(query)&&!priorUsers.some(t=>/\b(calls?|transcripts?|closings?|consultants?)\b/i.test(t.content)))
+  clarification='Which calls should I use? You can give a consultant or client name, a period, or say “the latest two calls.” I will use those records for your requested output.';
+ if(clarification&&/\b(batao|chahiye|aakhri|akhri|kaun|kons[ae])\b/i.test(query))clarification=ambiguousConsultants?'Aap sab consultants ki latest do calls chahte hain, ya do khaas consultants ki calls? Agar khaas consultants hain to unke naam bata dein. Script ya analysis ki request yaad rahegi.':'Kaunsi calls use karun? Consultant/client ka naam, period, ya “latest two calls” bata dein.';
+ return {deliverable,latestCount,exactSelection:latestCount!==undefined,clarification,
+  sourcePolicy:'Payroll: sales, earnings, teams, setters, show-ups, attendance and fines. Call Scoring: call records, scores and transcripts. Playbooks: company guidance and writing standards. CRM: CRM state only when requested. Preserve scope across follow-ups; never substitute company-wide totals or another source after lookup failure.'};
+}

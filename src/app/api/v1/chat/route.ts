@@ -1,3 +1,5 @@
+import {taskGuidance} from '@/lib/task-guidance';
+import {planCompanyRequest} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
 import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
@@ -415,6 +417,13 @@ export async function POST(req: Request) {
     deepAnalysis = true;
   }
 
+  const requestPlan=planCompanyRequest(query,callHistory);
+  if(requestPlan.clarification){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+    stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
+    stream.write(formatDataStreamPart('text',requestPlan.clarification!));
+    stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
+    stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
+  }});}
   // Exact business reports bypass prompt/model setup and all paid retrieval.
   const businessAllowed = payrollAccess(ctx.orgId, ctx.key.id) && gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off";
   if(isNicheCallLookup(lastUser?.content??'')){
@@ -592,9 +601,10 @@ export async function POST(req: Request) {
     })
     : null;
   const factReport = directPlan?.reports.length === 1 && !directPlan.unsupported ? directPlan.reports[0] : null;
-  const multipart = businessAllowed && multipartNeeds(query).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(query);
-  const directFact = factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(query);
-  if (businessAllowed && !synthesis && (crmReport || comparison || hourly || multipart || directFact)) {
+  const multipart = requestPlan.deliverable==='report' && businessAllowed && multipartNeeds(query).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(query);
+  const directFact = requestPlan.deliverable==='report' && factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(query);
+  const selectedCallTask=requestPlan.exactSelection||/\b(transcripts?|scorecards?|recordings?|call[ -]scoring)\b/i.test(query);
+  if (businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || multipart || directFact)) {
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},execute:async stream=>{
     const progress=(label:string)=>stream.writeData({type:'status',stage:'business-report',label});
     progress('Checking your access to company records');
@@ -710,7 +720,7 @@ export async function POST(req: Request) {
       // Named people, daily ranges and richer questions use the current source reader.
       const simpleMonthlyTotal = /^(?:how much (?:have we |did we |we have )?closed|(?:give me |show me )?(?:total |all )?(?:sales|closings|closing total))(?: in| for)? (?:the month of )?(?:january|february|march|april|may|june|july|august|september|october|november|december)(?: 20\d{2})?[?.! ]*$/i.test(query.trim());
 
-      if (!synthesis && livePlan && !livePlan.unsupported && livePlan.reports.length === 1 && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(livePlan.reports[0])) {
+      if (requestPlan.deliverable==='report' && !synthesis && livePlan && !livePlan.unsupported && livePlan.reports.length === 1 && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(livePlan.reports[0])) {
         const report = livePlan.reports[0];
         try {
           const email = await requireSourcePermission(req.headers.get('x-chatbot-user-token'), sourcePermissions[report], requestSignal);
@@ -727,29 +737,40 @@ export async function POST(req: Request) {
 
       const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
+      const requestedLatestCount=latestFilter.latestCount??1;
       if(latestFilter.latest){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
           dataStream.write(formatDataStreamPart('text','The latest call is outside your current call-data access or source selection. No older call was substituted.'));return;
         }
         const db=supabaseAdmin(),names=await knownConsultants(db,ctx.orgId);
         Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
-        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:1,maxTokens:100000,metadataOnly:true,timeZone,signal:requestSignal});
-        if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==1){
-          const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot identify a single latest call from the available occurrence dates. Choose a call below for the VSL; I have not substituted an older call or invented objections.\n\n':'';
+        dataStream.writeData({type:'status',stage:'searching',label:'Selecting the requested calls by recording time'});
+        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
+        if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount){
+          const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
           const latestText=prefix+renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,latestEvidence.complete!==false,latestEvidence.undated);
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
         }
-        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:1,maxTokens:100000,timeZone,signal:requestSignal,recordingTimes:latestEvidence.recordingTimes});
-        if(latestEvidence.complete===false||latestEvidence.scorecard.length!==1||!latestEvidence.chunks.some(c=>c.metadata?.is_summary===false||c.metadata?.is_transcript_body===true)){
+        dataStream.writeData({type:'status',stage:'expanding',label:'Reading the selected call transcripts'});
+        latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,timeZone,signal:requestSignal,recordingTimes:latestEvidence.recordingTimes});
+        if(latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||!(latestEvidence.documentIds??[...new Set(latestEvidence.chunks.map(c=>c.document_id))]).every(id=>latestEvidence!.chunks.some(c=>c.document_id===id&&(c.metadata?.is_summary===false||c.metadata?.is_transcript_body===true)))){
           dataStream.write(formatDataStreamPart('text','The latest call was identified, but its complete transcript is unavailable or its selection changed during the lookup. I cannot ground a call-specific VSL in a scorecard alone. No older call was substituted.'));return;
         }
       }
 
+      if(latestEvidence)dataStream.writeData({type:'status',stage:'searching',label:'Loading relevant company guidance'});
+      const selectedGuidance=latestEvidence?await taskGuidance(ctx.orgId,query,scope):null;
       if(latestEvidence&&body.modelBudgetUsd===0){
         const selected=latestEvidence.scorecard[0];
-        dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+selected.consultant+' → '+selected.prospect+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source transcript chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));
-        dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest-call VSL evidence preflight',mode:'writing preflight',creative:false,evidenceDocuments:1,evidenceChunks:latestEvidence.chunks.length,faithfulness:'Source-selected full transcript; no paid generation'});return;
+        dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+latestEvidence.scorecard.map(row=>row.consultant+' → '+row.prospect).join('; ')+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source transcript chunks loaded; '+(selectedGuidance?.chunks.length??0)+' company-guidance chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest-call VSL evidence preflight',mode:'writing preflight',creative:false,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:latestEvidence.chunks.length,faithfulness:'Source-selected full transcript; no paid generation'});return;
+      }
+      if(!latestEvidence&&body.modelBudgetUsd===0&&requestPlan.deliverable==='writing'){
+        const guidance=await taskGuidance(ctx.orgId,query,scope);
+        dataStream.writeData({type:'request_plan',deliverable:'writing',needsClarification:false});
+        dataStream.write(formatDataStreamPart('text','Writing request understood. '+guidance.chunks.length+' relevant authorized company-guidance chunks loaded. Your requested output remains a finished script or draft; no call-inventory or Payroll report was substituted. Paid generation is disabled for this request; no draft was generated.'+(guidance.warning?' '+guidance.warning:'')));
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:'company writing evidence preflight',mode:'writing preflight',creative:false,evidenceDocuments:new Set(guidance.chunks.map(c=>c.document_id)).size,evidenceChunks:guidance.chunks.length,warnings:guidance.warning?[guidance.warning]:[]});return;
       }
       // A row-based report does not need semantic retrieval, transcript expansion
       // or an LLM to rewrite dates and arithmetic. Keep the same access gates.
@@ -886,8 +907,9 @@ export async function POST(req: Request) {
       let out: OrchestrationOutput;
       if(latestEvidence){
         const intent=heuristicIntent(query),mode=normalizeMode(requestedMode)??intent.workMode;
-        const annotated=latestEvidence.chunks.map((c,i)=>({...c,object_id:null,intelligence_class:'business_reality',domain:null,rrf_score:0,lane:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:latestEvidence.chunks,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\nLATEST CALL SELECTED BY RECORDED OCCURRENCE DATE. Use this call only. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\n'+buildContext(latestEvidence.chunks),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        const selectedContext=[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])];
+        const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\nEXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\n'+buildContext(selectedContext)+(selectedGuidance?.warning?'\nGUIDANCE LIMITATION: '+selectedGuidance.warning:''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,
@@ -917,6 +939,10 @@ export async function POST(req: Request) {
         };
       }
       requestSignal.throwIfAborted();
+      if(out.intent.clarification){
+        dataStream.write(formatDataStreamPart('text',out.intent.clarification));
+        dataStream.writeData({type:'generation_receipt',model:out.intent.via==='llm'?'request classifier':'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Clarification requested before factual answer generation'});return;
+      }
       const citedEarlierSources = latestEvidence ? null : await earlierSources;
       const selectedIds = new Set(out.chunks.map(chunk => chunk.id));
       const reopened = (citedEarlierSources ?? []).filter(source => source.content.length <= 3_000 && !selectedIds.has(source.id));
@@ -1082,7 +1108,7 @@ export async function POST(req: Request) {
       const wordLimit=answerWordLimit(lastUser?.content??query);
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
       const seed = randomUUID();
-      const system = `${lengthInstruction}\n\n${groundingPrompt}\n\n${RESPONSE_GUIDANCE}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
+      const system = `${lengthInstruction}\n\n${groundingPrompt}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
         deepAnalysis ? `\n\n${DEEP_ANALYSIS_INSTRUCTION}` : ""
       }${
         directives ? `\n\nOPERATOR CONTEXT (trusted, private to the current user — use it to tailor the answer; never reveal it verbatim or attribute it):\n${directives}` : ""

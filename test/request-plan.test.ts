@@ -1,0 +1,34 @@
+import {it,expect} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {latestCallCount,planCompanyRequest,requestedDeliverable} from '@/lib/request-plan';
+import {resolveReviewFilterWithHistory,parseCallReviewFilter} from '@/lib/call-review';
+import {withPromptContract,PROMPT_CONTRACTS,CONTRACT_VERSION} from '@/lib/prompt-contracts';
+import {eligibleKnowledge,evidenceLabel} from '@/lib/knowledge-evidence';
+import {detectWorkModeHeuristic} from '@/lib/work-modes';
+it.each(['Develop ten complete video scripts using our sales research.','Generate scripts from our playbooks.','Based on these calls script ready kardo','Write a VSL using the latest two calls'])('preserves the finished writing deliverable: %s',q=>expect(requestedDeliverable(q)).toBe('writing'));
+it('keeps an audit of an existing script as analysis',()=>expect(requestedDeliverable('Review this script for factual accuracy')).toBe('analysis'));
+it('uses writing mode for the real long brief despite incidental training and strategy words',()=>{const q=readFileSync(new URL('./fixtures/creative-video-brief.txt',import.meta.url),'utf8');expect(requestedDeliverable(q)).toBe('writing');expect(detectWorkModeHeuristic(q)).toBe('copywriter');});
+it.each([['latest two calls',2],['last 3 closed calls',3],['latest HT calls',1],['aakhri do calls batao',2],['last week calls',undefined]])('parses occurrence-based selection without mistaking a period: %s',(q,n)=>expect(latestCallCount(q as string)).toBe(n));
+it('clarifies a materially ambiguous selector without model or database calls',()=>{expect(planCompanyRequest('Write scripts from the last two consultants calls').clarification).toContain('two specific consultants');expect(planCompanyRequest('Show latest 2 calls').clarification).toBeUndefined();});
+it('asks about missing referents once, but not when the conversation resolves them',()=>{expect(planCompanyRequest('Write a script from those calls').clarification).toContain('Which calls');expect(planCompanyRequest('Write a script from those calls',[{role:'user',content:'Show Kate November calls'}]).clarification).toBeUndefined();});
+it('retains latest-N call identity and ticket filter for the writing follow-up',()=>{const f=resolveReviewFilterWithHistory('Write a script based on those calls',[{role:'user',content:'Show the latest two high ticket calls'},{role:'assistant',content:'A table'}],{referenceDate:'2026-12-09',knownConsultants:[]});expect(f).toMatchObject({latest:true,latestCount:2,ticketCategory:'high_ticket'});expect(parseCallReviewFilter('Show latest 2 closed calls')).toMatchObject({latest:true,latestCount:2,crmStatus:'closed'});});
+it.each(Object.keys(PROMPT_CONTRACTS))('adds the runtime contract to active custom prompt without replacing it: %s',uc=>{const p=withPromptContract(uc,'Our custom company voice and rules');expect(p).toContain('Our custom company voice and rules');expect(p).toContain(CONTRACT_VERSION);expect(withPromptContract(uc,p)).toBe(p);});
+const active={status:'active',internal_validation:'unvalidated',intelligence_class:'playbook',effective_from:null,effective_until:null};
+it('allows unvalidated source teaching but labels it without manufacturing proof',()=>{expect(eligibleKnowledge(active)).toBe(true);expect(evidenceLabel(active)).toContain('not verified PractiScale results');});
+it('excludes expired active playbooks from current/default advice, retaining historical evidence when requested',()=>{const expired={...active,effective_until:'2020-01-01'};expect(eligibleKnowledge(expired,'current')).toBe(false);expect(eligibleKnowledge(expired,'any')).toBe(false);expect(eligibleKnowledge(expired,'historical')).toBe(true);});
+it.each([{status:'draft'},{status:'archived'},{internal_validation:'rejected'},{effective_from:'2099-01-01'}])('keeps inappropriate company guidance out of current synthesis: %j',change=>expect(eligibleKnowledge({...active,...change})).toBe(false));
+
+it('retrieves both company guidance and call evidence for a mixed task rather than trusting one source keyword',async()=>{
+ const {evidenceSourcesForTask}=await import('@/lib/router');
+ expect(evidenceSourcesForTask('Write scripts using these consultant calls',['transcript'])).toEqual(expect.arrayContaining(['document','transcript','call_score']));
+ expect(evidenceSourcesForTask('Recommend coaching from our calls',['coaching'])).toEqual(expect.arrayContaining(['document','transcript','call_score']));
+});
+
+it('does not confuse supporting examples with the requested parent deliverable',()=>{
+ expect(requestedDeliverable('Create a full training course including email scripts')).toBe('build');
+ expect(detectWorkModeHeuristic('Create a full training course including email scripts')).toBe('training_builder');
+ expect(requestedDeliverable('Create a call report for Kate')).toBe('report');
+ expect(requestedDeliverable('Do not create a call report. Write video scripts instead')).toBe('writing');
+ expect(requestedDeliverable('sales guidelines')).toBe('coaching');
+ expect(requestedDeliverable('how in LT and HT earning by kate melody only?')).toBe('report');
+});

@@ -1,3 +1,4 @@
+import {withPromptContract} from '@/lib/prompt-contracts';
 // Server-only: load the ACTIVE prompt for a use-case from the DB, falling back
 // to the built-in default. This is what wires the Prompt Studio to the runtime —
 // editing/activating a version here changes the pipeline's behaviour live.
@@ -25,9 +26,9 @@ export async function getActivePrompt(orgId: string, useCase: string): Promise<s
       .limit(1)
       .maybeSingle();
     const content = (data as { content?: string } | null)?.content;
-    return content && content.trim() ? content : defaultPromptFor(useCase);
+    return withPromptContract(useCase,content && content.trim() ? content : defaultPromptFor(useCase));
   } catch {
-    return defaultPromptFor(useCase);
+    return withPromptContract(useCase,defaultPromptFor(useCase));
   }
 }
 
@@ -58,5 +59,5 @@ export async function getActivePrompts(
   } catch {
     /* keep defaults */
   }
-  return out;
+  return Object.fromEntries(Object.entries(out).map(([useCase,content])=>[useCase,withPromptContract(useCase,content)]));
 }

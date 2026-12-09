@@ -1,3 +1,4 @@
+import {requestedDeliverable} from '@/lib/request-plan';
 // Work modes — "which expert am I talking to". ONE Brain, many jobs: a mode is
 // a retrieval POLICY (which intelligence lanes matter, which domains/types get
 // boosted) plus a reasoning OVERLAY appended to the grounding prompt. It never
@@ -460,6 +461,7 @@ When the context includes CALL TRANSCRIPTS (chunks headed "consultant \u2192 pro
  * intent classifier is unavailable, and a sanity prior for it.
  */
 export function detectWorkModeHeuristic(query: string): WorkMode {
+  if(requestedDeliverable(query)==='writing')return 'copywriter';
   const q = (query || "").toLowerCase();
   const has = (...words: string[]) => words.some((w) => q.includes(w));
 
