@@ -55,3 +55,9 @@ it("requires a current chatbot admin role for the company-wide review", async ()
   setup({ chatbotRole: "super_admin", permissions: ["reporting.view"] });
   await expect(requireSourcePermission("session", "reporting.view", signal, { adminOnly: true })).resolves.toBe("person@example.com");
 });
+
+it('shares only in-flight identity validation while checking every caller active profile afresh',async()=>{
+ setup();let authReads=0,profiles=0;vi.stubGlobal('fetch',vi.fn(async(url:string)=>{if(url.includes('/auth/')){authReads++;await new Promise(r=>setTimeout(r,20));return Response.json({id,email:'person@example.com',email_confirmed_at:'2026-01-01'});}profiles++;return Response.json([{is_active:true}]);}));
+ const values=await Promise.all(Array.from({length:100},()=>requireSourceIdentity('same-live-token',new AbortController().signal)));expect(values.every(v=>v==='person@example.com')).toBe(true);expect(authReads).toBe(1);expect(profiles).toBe(100);
+ await requireSourceIdentity('same-live-token',new AbortController().signal);expect(authReads).toBe(2);expect(profiles).toBe(101);
+});

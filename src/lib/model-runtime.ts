@@ -38,14 +38,14 @@ export function boundModel(model: LanguageModelV1): LanguageModelV1 {
       return { ...params, maxTokens: params.maxTokens ?? 8192, abortSignal };
     },
     wrapGenerate: async ({ doGenerate, params }) => {
-      const settle = await reserveUsage(model.provider, model.modelId, Buffer.byteLength(JSON.stringify(params)) + 1024, (params.maxTokens ?? 8192) + (/^gpt-[5-9](?:[.-]|$)/.test(model.modelId) ? 2048 : 0));
+      const settle = await reserveUsage(model.provider, model.modelId, Buffer.byteLength(JSON.stringify(params)) + 1024, (params.maxTokens ?? 8192) + (/^gpt-[5-9](?:[.-]|$)/.test(model.modelId) ? 2048 : 0), params.abortSignal);
       params.abortSignal?.throwIfAborted();
       const result = await Promise.resolve(doGenerate()).catch(providerFailure);
       await settle(result.usage.promptTokens, result.usage.completionTokens);
       return result;
     },
     wrapStream: async ({ doStream, params }) => {
-      const settle = await reserveUsage(model.provider, model.modelId, Buffer.byteLength(JSON.stringify(params)) + 1024, (params.maxTokens ?? 8192) + (/^gpt-[5-9](?:[.-]|$)/.test(model.modelId) ? 2048 : 0));
+      const settle = await reserveUsage(model.provider, model.modelId, Buffer.byteLength(JSON.stringify(params)) + 1024, (params.maxTokens ?? 8192) + (/^gpt-[5-9](?:[.-]|$)/.test(model.modelId) ? 2048 : 0), params.abortSignal);
       params.abortSignal?.throwIfAborted();
       const result = await Promise.resolve(doStream()).catch(providerFailure);
       return { ...result, stream: result.stream.pipeThrough(new TransformStream({

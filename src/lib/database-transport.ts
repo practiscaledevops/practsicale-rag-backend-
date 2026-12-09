@@ -1,0 +1,33 @@
+/** Bound REST fan-out through complete response bodies, not just headers.
+ * No data or credentials are cached. Storage streams bypass this JSON-only pool. */
+export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch {
+ let active=0;const waiting:{run:()=>void;signal:AbortSignal}[]=[];
+ const acquire=(signal:AbortSignal):Promise<()=>void>=>{
+  signal.throwIfAborted();
+  return new Promise((resolve,reject)=>{
+   const ticket={signal,run:()=>{
+    signal.removeEventListener('abort',abort);active++;
+    let released=false;resolve(()=>{if(released)return;released=true;active--;while(waiting.length){const next=waiting.shift()!;if(!next.signal.aborted){next.run();break;}}});
+   }};
+   const abort=()=>{const index=waiting.indexOf(ticket);if(index>=0)waiting.splice(index,1);signal.removeEventListener('abort',abort);reject(signal.reason??new Error('Database request cancelled'));};
+   if(active<limit&&!waiting.length)ticket.run();else{if(waiting.length>=2048){reject(new Error('Database request queue full'));return;}waiting.push(ticket);signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();}
+  });
+ };
+ return async(input,init)=>{
+  const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;
+  const pathname=new URL(url).pathname;
+  if(!pathname.startsWith('/rest/v1/')&&pathname!=='/auth/v1/user')return (fetcher??globalThis.fetch)(input,init);
+  const original=init?.signal??(input instanceof Request?input.signal:undefined);
+  const signal=AbortSignal.any([AbortSignal.timeout(30000),...(original?[original]:[])]);
+  const release=await acquire(signal);
+  try{
+   const response=await (fetcher??globalThis.fetch)(input,{...init,signal});
+   const bytes=await response.arrayBuffer();const headers=new Headers(response.headers);
+   // Native fetch has already decoded the wire representation.
+   headers.delete('content-encoding');headers.delete('content-length');headers.delete('transfer-encoding');
+   const noBody=[204,205,304].includes(response.status)||(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase()==='HEAD';
+   return new Response(noBody?null:bytes,{status:response.status,statusText:response.statusText,headers});
+  }finally{release();}
+ };
+}
+export const databaseFetch=createDatabaseFetch();

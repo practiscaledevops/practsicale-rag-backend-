@@ -1,3 +1,6 @@
+import {createHash} from 'node:crypto';
+import {databaseFetch} from '@/lib/database-transport';
+import {inFlightRead} from './inflight-read';
 import { z } from "zod";
 
 const payroll = "https://zxifguiyvzrafrqskeyq.supabase.co";
@@ -5,7 +8,7 @@ const payroll = "https://zxifguiyvzrafrqskeyq.supabase.co";
  * Never accepts email, role or permissions supplied in the chat body. */
 type Permission = "dashboard.view" | "pipeline.view" | "employees.view" | "teams.view" | "reporting.view" | "fines_bonuses.view" | "pay_rules.view" | "attendance.view";
 async function read(target:string,headers:Record<string,string>,signal:AbortSignal){
- const response=await fetch(target,{headers,signal,cache:'no-store',redirect:'error'});
+ const response=await databaseFetch(target,{headers,signal,cache:'no-store',redirect:'error'});
  if(!response.ok)throw Error('Source access unavailable');return response.json();
 }
 /** Identity only. Use solely when the source gateway rechecks its own permissions. */
@@ -14,7 +17,7 @@ async function verifiedSource(token:string|null,signal:AbortSignal){
  if(!token||token.length>12000||!url||!anon||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url))throw Error('Source access unavailable');
  const deadline=AbortSignal.any([signal,AbortSignal.timeout(8000)]);
  const headers={apikey:anon,Authorization:'Bearer '+token};
- const user=z.object({id:z.string().uuid(),email:z.string().email(),email_confirmed_at:z.string().min(1)}).parse(await read(url+'/auth/v1/user',headers,deadline));
+ const user=z.object({id:z.string().uuid(),email:z.string().email(),email_confirmed_at:z.string().min(1)}).parse(await inFlightRead('source-user:'+createHash('sha256').update(JSON.stringify([url,anon,token])).digest('hex'),deadline,()=>read(url+'/auth/v1/user',headers,AbortSignal.timeout(8000))));
  const aliases=z.record(z.string().uuid(),z.string().email()).parse(JSON.parse(process.env.SOURCE_ACCOUNT_ALIASES??'{}'));
  return {email:(aliases[user.id]??user.email).trim().toLowerCase(),user,headers,url};
 }

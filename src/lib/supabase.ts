@@ -1,3 +1,4 @@
+import {databaseFetch} from '@/lib/database-transport';
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { isDemo } from "@/lib/demo/mode";
 import { fakeSupabase } from "@/lib/demo/client";
@@ -22,7 +23,7 @@ export function supabaseAdmin(): SupabaseClient {
     adminClient = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      { auth: { persistSession: false } }
+      { auth: { persistSession: false }, global: { fetch: databaseFetch } }
     );
   }
   return adminClient;

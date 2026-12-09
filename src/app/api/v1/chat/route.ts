@@ -1357,7 +1357,7 @@ export async function POST(req: Request) {
         writeAnswerText(fullText);
       }
       const timing = {
-        generationRetries, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
+        accessMs, backendSetupMs, generationRetries, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
         compactAdvisoryPolicy: generationGrounding !== groundingPrompt,
         retrievalMs,
         citationMetadataMs,
@@ -1368,7 +1368,7 @@ export async function POST(req: Request) {
         totalMs: Date.now() - startedAt,
       };
       console.info("[answer-timing]", JSON.stringify({
-        turn, path: "knowledge", mode: effectiveMode, model: modelId, accessMs, backendSetupMs,
+        turn, path: "knowledge", mode: effectiveMode, model: modelId,
         answerReadyMs: Date.now() - requestStartedAt, ...timing,
       }));
       const citationCheck = validateCitations(fullText, retrievedIds);
