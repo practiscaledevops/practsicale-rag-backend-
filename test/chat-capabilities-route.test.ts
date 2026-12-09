@@ -788,3 +788,16 @@ it('keeps a factual multi-report financial follow-up out of unrelated call retri
   expect(m.payroll).toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(systemPrompt()).toContain('CURRENT PAYROLL REPORTS');expect(systemPrompt()).toContain('2026-11-01');expect(systemPrompt()).not.toContain('Untrusted invented numbers. is evidence');
  }finally{vi.unstubAllEnvs();m.bridge=false;}
 });
+
+it('uses the configured stronger repair writer and reports its actual identity',async()=>{
+ const {settings}=await (await import('@/lib/settings')).loadSettings('org');const previous=settings.features.faithfulnessCheck;settings.features.faithfulnessCheck=true;
+ const selection=vi.spyOn(await import('@/lib/verification-model'),'resolveVerificationModel').mockResolvedValue({modelId:'gpt-6.1-sol'} as any);
+ const judge=vi.spyOn(await import('@/lib/faithfulness'),'checkFaithfulness').mockResolvedValueOnce({checked:true,grounded:false,unsupported:['Unsupported denominator label']}).mockResolvedValueOnce({checked:true,grounded:true,unsupported:[]});
+ const writer=vi.spyOn(await import('ai'),'generateText').mockResolvedValue({text:'Supported proposed coaching.',finishReason:'stop',usage:{promptTokens:20,completionTokens:5}} as any);
+ try{
+  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Coach the team using supplied company evidence under 100 words'}]});
+  expect(writer).toHaveBeenCalledOnce();expect(writer.mock.calls[0][0].model.modelId).toBe('gpt-6.1-sol');expect(judge).toHaveBeenCalledTimes(2);
+  const receipt=events(text).find(e=>e.type==='generation_receipt');expect(receipt).toMatchObject({model:'gpt-6.1-sol',requestedModel:'claude-haiku-4-5',repairModel:'gpt-6.1-sol',faithfulness:'Checked against supplied evidence'});
+  expect(text).toContain('Supported proposed coaching.');
+ }finally{settings.features.faithfulnessCheck=previous;selection.mockRestore();judge.mockRestore();writer.mockRestore();}
+});
