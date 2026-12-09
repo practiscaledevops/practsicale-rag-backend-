@@ -61,3 +61,11 @@ it('shares only in-flight identity validation while checking every caller active
  const values=await Promise.all(Array.from({length:100},()=>requireSourceIdentity('same-live-token',new AbortController().signal)));expect(values.every(v=>v==='person@example.com')).toBe(true);expect(authReads).toBe(1);expect(profiles).toBe(100);
  await requireSourceIdentity('same-live-token',new AbortController().signal);expect(authReads).toBe(2);expect(profiles).toBe(101);
 });
+
+it('reads one current report grant snapshot with partial domain permissions, then observes revocation',async()=>{
+ const {requireSourceReportGrants}=await import('@/lib/connectors/source-access');
+ const first=setup({permissions:['reporting.view']});
+ expect(await requireSourceReportGrants('session',signal)).toEqual({email:'person@example.com',permissions:['reporting.view']});expect(first).toHaveBeenCalledTimes(3);
+ setup({permissions:[]});expect((await requireSourceReportGrants('session',signal)).permissions).toEqual([]);
+ setup({active:false});await expect(requireSourceReportGrants('session',signal)).rejects.toThrow('denied');
+});

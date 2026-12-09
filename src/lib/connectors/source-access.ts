@@ -54,3 +54,18 @@ export async function requireWorkerSourcePermission(email:string,permission:Perm
  const accounts=z.array(z.object({role:z.string().nullable(),role_id:z.string().nullable(),active:z.boolean(),admin_roles:z.object({permissions:z.array(z.string())}).nullable()})).length(1).parse(await read(payroll+'/rest/v1/admin_users?'+q,{apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})},signal));
  const a=accounts[0];if(!a.active||!(a.role_id?(a.admin_roles?.permissions.includes('*')||a.admin_roles?.permissions.includes(permission)):a.role==='admin'))throw Error('Source access denied');
 }
+
+/** One current grant snapshot per request, never reused by a later request.
+ * Domain permission decisions remain separate, so a denied report does not
+ * hide another authorized report. The source gateway also checks each read. */
+export async function requireSourceReportGrants(token:string|null,signal:AbortSignal){
+ const key=process.env.PAYROLL_REPORTS_SERVER_KEY;if(!key)throw Error('Source access unavailable');
+ const deadline=AbortSignal.any([signal,AbortSignal.timeout(8000)]);
+ const identity=await verifiedSource(token,deadline);
+ const query=new URLSearchParams({select:'role,role_id,active,admin_roles!admin_users_role_id_fkey(permissions)',email:'eq.'+identity.email,limit:'2'});
+ const headers={apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})};
+ const [,data]=await Promise.all([activeProfile(identity,deadline),read(payroll+'/rest/v1/admin_users?'+query,headers,deadline)]);
+ const [account]=z.array(z.object({role:z.string().nullable(),role_id:z.string().uuid().nullable(),active:z.boolean(),admin_roles:z.object({permissions:z.array(z.string())}).nullable()})).length(1).parse(data);
+ if(!account.active)throw Error('Source access denied');
+ return {email:identity.email,permissions:account.role_id?(account.admin_roles?.permissions??[]):account.role==='admin'?['*']:[]};
+}

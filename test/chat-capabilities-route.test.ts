@@ -59,7 +59,7 @@ vi.mock("@/lib/settings", async (orig) => {
 });
 
 vi.mock('@/lib/connectors/payroll-report',()=>({payrollAccess:()=>m.bridge}));
-vi.mock('@/lib/connectors/source-access',()=>({requireWorkerSourcePermission:vi.fn(async()=>{}),requireSourcePermission:m.requireSourcePermission,requireSourceIdentity:m.requireSourceIdentity}));
+vi.mock('@/lib/connectors/source-access',()=>({requireWorkerSourcePermission:vi.fn(async()=>{}),requireSourceReportGrants:vi.fn(async(...args)=>({email:await m.requireSourceIdentity(...args),permissions:['*']})),requireSourcePermission:m.requireSourcePermission,requireSourceIdentity:m.requireSourceIdentity}));
 vi.mock('@/lib/connectors/ghl-opportunity',async orig=>({...await orig<typeof import('@/lib/connectors/ghl-opportunity')>(),readGhlOpportunity:m.readGhlOpportunity}));
 vi.mock('@/lib/connectors/payroll-live',async orig=>({...await orig<typeof import('@/lib/connectors/payroll-live')>(),readLivePayroll:m.payroll}));
 vi.mock("@/lib/call-review", async orig => ({

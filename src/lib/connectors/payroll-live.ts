@@ -71,6 +71,14 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
   }
   if (reports.delete('closings')) reports.add('performance');
   if(reports.has('performance')) reports.delete('teams');
+  // Inherit the person/date, not an earlier metric that the latest task replaced.
+  // A category-average follow-up needs full source sales rows; a salary read
+  // cannot establish its denominator and is unnecessary unless pay is requested.
+  const followup=query.includes('Follow-up requested:')?query.split('Follow-up requested:').at(-1)!:null;
+  if(followup&&/\b(?:average|avg|mean)\b/i.test(followup)&&ticketType.test(followup)
+    &&!personalPay.test(followup)&&!/\b(?:fines?|bonuses?|attendance|setters?|show[ -]?rate)\b/i.test(followup)){
+    reports.clear();reports.add('performance');
+  }
   if (!reports.size) return null;
   const today = todayIn(timeZone);
   const filter = parseCallReviewFilter(query, { referenceDate: today, timeZone });

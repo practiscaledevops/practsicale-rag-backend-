@@ -1,3 +1,4 @@
+import {batchedChatAccess} from './batched-chat-access';
 import type {RateLimitResult} from '@/lib/ratelimit';
 // Request authentication and org resolution.
 //
@@ -63,9 +64,9 @@ export async function resolveContext(req: Request, options?:{takeRateSlot?:boole
   const prefix = keyPrefix(secret);
   if(options?.takeRateSlot){
     const providedHash=hashApiKey(secret);
-    const {data,error}=await db.rpc('resolve_chat_access',{p_prefix:prefix,p_hash:providedHash}).abortSignal(AbortSignal.any([req.signal,AbortSignal.timeout(15000)]));
-    if(error)throw new AuthError('Access checks are temporarily unavailable. Please retry.',503);
-    const value=data as {key?:ApiKeyRecord;rateLimit?:RateLimitResult}|null;
+    let value:Awaited<ReturnType<typeof batchedChatAccess>>;
+    try{value=await batchedChatAccess(prefix,providedHash,req.signal);}
+    catch{throw new AuthError('Access checks are temporarily unavailable. Please retry.',503);}
     const key=value?.key;
     if(!key||!hashesEqual(key.key_hash,providedHash))throw new AuthError('Invalid API key');
     if(key.revoked_at)throw new AuthError('API key has been revoked',403);

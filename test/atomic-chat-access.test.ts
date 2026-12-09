@@ -1,5 +1,5 @@
 import {it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn()}));vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({rpc:m.rpc,from:m.from})}));
+const m=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn()}));vi.mock('@/lib/auth/batched-chat-access',()=>({batchedChatAccess:async()=>{const {data,error}=await m.rpc().abortSignal();if(error)throw Error('unavailable');return data;}}));vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({rpc:m.rpc,from:m.from})}));
 import {resolveContext} from '@/lib/auth/context';import {requireCapability} from '@/lib/auth/scope';import {generateApiKey} from '@/lib/auth/keys';
 it('checks the secret hash and preserves scope and rate denial in one RPC without another usage write',async()=>{
  const generated=generateApiKey('test');const key={id:'key',org_id:'org-a',key_hash:generated.hash,capabilities:[],source_types:['document'],data_source_ids:['source-a'],collection_ids:[],rate_limit_per_min:120,expires_at:null,revoked_at:null,request_count:10};
