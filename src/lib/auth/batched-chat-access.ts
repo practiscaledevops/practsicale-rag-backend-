@@ -1,3 +1,4 @@
+import {criticalDatabaseCall} from '@/lib/critical-database';
 import {randomUUID} from 'node:crypto';
 import {supabaseAdmin} from '@/lib/supabase';
 import type {ApiKeyRecord} from './context';
@@ -22,7 +23,8 @@ export function createChatAccessBatcher(db:()=>ReturnType<typeof supabaseAdmin>=
   try{
    let value:BatchResult=null;
    for(let attempt=0;attempt<3;attempt++){
-    const result=await db().rpc('resolve_chat_access_batch',{p_prefix:group.prefix,p_hash:group.hash,p_request_ids:ids}).abortSignal(AbortSignal.timeout(7000));
+    const args={p_prefix:group.prefix,p_hash:group.hash,p_request_ids:ids},deadline=AbortSignal.timeout(7000);
+    const result=await criticalDatabaseCall<BatchResult>('resolve_chat_access_batch',args,deadline,()=>db().rpc('resolve_chat_access_batch',args).abortSignal(deadline));
     if(!result.error){value=result.data as BatchResult;break;}
     const transient=['PGRST003','57014','53300','08006'].includes(result.error.code??'')||/abort|timeout|timed out|fetch failed/i.test(result.error.message??'');
     if(attempt===2||!transient)throw Error('Access checks unavailable');

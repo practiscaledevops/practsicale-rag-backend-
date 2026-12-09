@@ -1,3 +1,4 @@
+import {criticalDatabaseCall} from '@/lib/critical-database';
 import {waitUntil} from '@vercel/functions';
 import {reserveRequestCost,hasRequestBudget} from '@/lib/request-budget';
 import { randomUUID } from "node:crypto";
@@ -20,9 +21,9 @@ export async function reserveUsage(provider: string, model: string, inputBound: 
   // Retry the same reservation ID, never another charge or request-budget debit.
   for(let attempt=0;attempt<3;attempt++){
     caller?.throwIfAborted();
-    const result=await db.rpc("reserve_provider_usage",{
-      p_id:id,p_provider:provider,p_model:model,p_reserved:costUsd(model,inputBound,outputBound),p_cap:cap,
-    }).abortSignal(AbortSignal.any([AbortSignal.timeout(attempt<2?5000:8000),...(caller?[caller]:[])]));
+    const args={p_id:id,p_provider:provider,p_model:model,p_reserved:costUsd(model,inputBound,outputBound),p_cap:cap};
+    const deadline=AbortSignal.any([AbortSignal.timeout(attempt<2?5000:8000),...(caller?[caller]:[])]);
+    const result=await criticalDatabaseCall<boolean>('reserve_provider_usage',args,deadline,()=>db.rpc('reserve_provider_usage',args).abortSignal(deadline));
     if(!result.error){data=result.data;break;}
     caller?.throwIfAborted();
     const transient=['PGRST003','57014','53300','08006'].includes(result.error.code??'') || /abort|timeout|timed out|fetch failed/i.test(result.error.message??'');
@@ -43,7 +44,8 @@ export async function reserveUsage(provider: string, model: string, inputBound: 
     const persist=async()=>{
       try{
         for(let attempt=0;attempt<2;attempt++){
-          const {error}=await db.from('provider_usage_ledger').update({input_tokens:input,output_tokens:output,estimated_usd:actual}).eq('id',id).abortSignal(AbortSignal.timeout(8000));
+          const deadline=AbortSignal.timeout(8000);
+          const {error}=await criticalDatabaseCall('usage_finalize',{p_id:id,p_input:input,p_output:output,p_cost:actual},deadline,()=>db.from('provider_usage_ledger').update({input_tokens:input,output_tokens:output,estimated_usd:actual}).eq('id',id).abortSignal(deadline));
           if(!error)return;
           const transient=['PGRST003','57014','53300','08006'].includes(error.code??'')||/abort|timeout|timed out|fetch failed/i.test(error.message??'');
           if(attempt||!transient)break;
