@@ -21,7 +21,9 @@ import {researchEvidence} from './research-evidence';
 export {researchEvidence} from './research-evidence';
 type CompositionCheckpoint={stage?:'generating'|'draft_saved'|'shortening'|'verifying'|'verified'|'rejected'|'repairing';generationAttempted?:boolean;evidenceFingerprint?:string;partialDraft?:string;answer?:string;verified?:boolean;repairs?:number;wordCorrected?:boolean;issues?:string[];error?:string;budgetSpentUsd?:number;phaseAttempts?:Record<string,number>;recoveryWarnings?:string[];semantic?:SemanticCheckpoint};
 async function saveComposition(task:JobTask,result:CompositionCheckpoint){
- const r=await supabaseAdmin().from('job_tasks').update({result,lease_until:new Date(Date.now()+4*60000).toISOString(),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
+ const labels:Record<string,string>={generating:'Writing requested deliverable',draft_saved:'Draft saved — verification pending',shortening:'Adjusting the requested length',verifying:'Checking the draft against company evidence',verified:'Verified deliverable saved',rejected:'Reviewing source-check issues',repairing:'Correcting unsupported wording'};
+ const label=result.stage?labels[result.stage]:result.semantic?'Reviewing recurring concerns — '+result.semantic.verifiedGroupIds.length+' groups verified, '+result.semantic.fallbackGroupIds.length+' kept separate':'Preparing company evidence';
+ const r=await supabaseAdmin().from('job_tasks').update({result,label,lease_until:new Date(Date.now()+4*60000).toISOString(),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
  if(r.error||r.data?.length!==1)throw Error('Deliverable checkpoint lease lost');
 }
 export const callResearchHandler:JobHandler={
