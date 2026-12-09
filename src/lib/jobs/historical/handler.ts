@@ -2,7 +2,7 @@ import {verifiedSegment} from './verified-segment';
 import {requireWorkerSourcePermission} from '@/lib/connectors/source-access';
 import {supabaseAdmin} from '@/lib/supabase';
 import {getModel} from '@/lib/llm';
-import {withRequestBudget,withTaskBudget} from '@/lib/request-budget';
+import {automaticResearch,researchBudget,recoverBudgetDeniedSegments} from '../research-budget';
 import {fetchCallsByFilter,parseCallReviewFilter} from '@/lib/call-review';
 import {allHistoricalAnalysis} from '@/lib/exhaustive-analysis';
 import {todayIn} from '@/lib/timezone';
@@ -31,23 +31,31 @@ export async function loadHistoricalTranscript(orgId:string,documentId:string):P
  return {chunks:body,metadata:doc.data.metadata??{}};
 }
 async function checkpoint(task:JobTask,result:CallAnalysis & {attempted?:number[]},lease=false){
- const db=supabaseAdmin();const update=await db.from('job_tasks').update({result,label:(task.label??'Call analysis').replace(/ — \d+\/\d+ segments saved$/,'')+' — '+result.segments.length+'/'+result.segmentCount+' segments saved',...(lease?{lease_until:new Date(Date.now()+20*60000).toISOString()}:{}),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
+ const db=supabaseAdmin();const update=await db.from('job_tasks').update({result,label:(task.label??'Call analysis').replace(/ — \d+\/\d+ segments saved$| — \d+\/\d+ segments verified(?:; \d+ failed)?$/,'')+' — '+result.segments.filter(s=>s.finding).length+'/'+result.segmentCount+' segments verified'+(result.segments.some(s=>s.error)?'; '+result.segments.filter(s=>s.error).length+' failed':''),...(lease?{lease_until:new Date(Date.now()+20*60000).toISOString()}:{}),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
  if(update.error||update.data?.length!==1)throw Error('Audit checkpoint lease lost');
 }
 export const historicalAnalysisHandler:JobHandler={
  async plan(job){
  const roster=await historicalRoster(job.org_id,String(job.params.query),String(job.params.timeZone));
- const cap=Number(job.params.maxBudgetUsd);if(!Number.isFinite(cap)||cap<=0)throw Error('A positive total audit budget is required');
- return (roster.documentIds??[]).map((id,i)=>({label:'Call '+(i+1)+' of '+roster.totalMatched+': '+roster.scorecard[i].consultant,input:{documentId:id,card:roster.scorecard[i],budgetUsd:Math.floor(Math.min(1,cap/Math.max(1,roster.totalMatched))*1e8)/1e8}}));
+ const cap=Number(job.params.maxBudgetUsd);if(!automaticResearch(job.params)&&(!Number.isFinite(cap)||cap<=0))throw Error('A positive total audit budget is required');
+ return (roster.documentIds??[]).map((id,i)=>({label:'Call '+(i+1)+' of '+roster.totalMatched+': '+roster.scorecard[i].consultant,input:{documentId:id,card:roster.scorecard[i],budgetUsd:automaticResearch(job.params)?null:Math.floor(Math.min(1,cap/Math.max(1,roster.totalMatched))*1e8)/1e8}}));
  },
  async runTask(job,task,context){
  await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
- const documentId=String(task.input.documentId);const source=await loadHistoricalTranscript(job.org_id,documentId);const parts=splitTranscript(source.chunks);
- const fingerprint=digest(JSON.stringify(source));const previous=task.result as (CallAnalysis & {attempted?:number[]})|null;
+ const documentId=String(task.input.documentId);
+ let source:Awaited<ReturnType<typeof loadHistoricalTranscript>>;
+ try{source=await loadHistoricalTranscript(job.org_id,documentId);}catch{
+  // No provider has run yet. Recheck current access and repeat one source read.
+  await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
+  source=await loadHistoricalTranscript(job.org_id,documentId);
+ }
+ const parts=splitTranscript(source.chunks);
+ const fingerprint=digest(JSON.stringify(source));let previous=task.result as (CallAnalysis & {attempted?:number[]})|null;
+ if(previous&&automaticResearch(job.params))previous=recoverBudgetDeniedSegments(previous);
  if(previous&&previous.fingerprint!==fingerprint)throw Error('Transcript changed after checkpoint; previous partial result retained, no mixed-version analysis');
  const result:CallAnalysis & {attempted:number[]}={documentId,card:task.input.card as CallAnalysis['card'],metadata:source.metadata,segments:previous?.segments??[],segmentCount:parts.length,missingTranscript:parts.length===0,fingerprint,attempted:previous?.attempted??[]};
  if(!parts.length)return result;
- const model=await getModel('fast');const verificationModel=job.type==='call_research'?await getModel('recommended'):model;const total=Number(task.input.budgetUsd);if(!Number.isFinite(total)||total<=0||total>(job.type==='call_research'?1000:1))throw Error('Invalid audit task budget');
+ const model=await getModel('fast');const verificationModel=job.type==='call_research'?await getModel('recommended'):model;const total=Number(task.input.budgetUsd);if(!automaticResearch(job.params)&&(!Number.isFinite(total)||total<=0||total>(job.type==='call_research'?1000:1)))throw Error('Invalid audit task budget');
  for(let index=0;index<parts.length;index++){
   if(result.segments.some(s=>s.index===index))continue;
   if(context?.deadlineAt&&Date.now()>context.deadlineAt-110000){await checkpoint(task,result,true);return {...result,continuation:true};}
@@ -57,9 +65,9 @@ export const historicalAnalysisHandler:JobHandler={
   await requireWorkerSourcePermission(String(job.params.requesterEmail),'reporting.view',AbortSignal.timeout(8000));
   result.attempted.push(index);await checkpoint(task,result,true);
   try{
-   const finding=await (job.type==='call_research'?withTaskBudget:withRequestBudget)(Math.floor(total/parts.length*1e8)/1e8,async()=>{
+   const finding=await researchBudget(job.params,Math.floor(total/parts.length*1e8)/1e8,async()=>{
     return verifiedSegment(model,{callId:documentId,card:result.card,sourceMetadata:source.metadata,segment:index+1,totalSegments:parts.length},evidenceChunks,verificationModel);
-   });result.segments.push({index,finding});
+   },job.type==='call_research');result.segments.push({index,finding});
   }catch(error){result.segments.push({index,error:error instanceof Error&&/budget|Unsupported extraction/i.test(error.message)?error.message.slice(0,500):error instanceof Error&&/Evidence quote|Timestamp absent|Reporting judgment/.test(error.message)?'Literal source evidence could not be validated after repair. No findings accepted.':'Segment provider or evidence validation failed ('+(error instanceof Error?error.name.replace(/[^a-z0-9]/gi,'').slice(0,48):'unknown')+'). No findings accepted.'});}
   await checkpoint(task,result,true);
  }
@@ -69,6 +77,6 @@ export const historicalAnalysisHandler:JobHandler={
  const calls=tasks.flatMap(t=>t.result&&typeof t.result==='object'&&'documentId' in t.result?[t.result as CallAnalysis]:[]);
  const ids=tasks.map(t=>String(t.input.documentId));const report=buildHistoricalReports(calls,ids,tasks.filter(t=>t.status!=='completed').map(t=>String(t.input.documentId)));
  const dates=tasks.map(t=>(t.input.card as CallAnalysis['card'])?.date).filter(d=>d&&/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();report.coverage.earliestCallDate=dates[0]??null;report.coverage.latestCallDate=dates.at(-1)??null;
- return {status:report.coverage.complete?'completed':'partial',result:{...report,coverage:{...report.coverage,snapshotAt:job.created_at,undatedCallIds:tasks.filter(t=>!/^\d{4}-\d{2}-\d{2}$/.test((t.input.card as CallAnalysis['card'])?.date??'')).map(t=>String(t.input.documentId))},budget:{maxBudgetUsd:job.params.maxBudgetUsd,allocatedUsd:tasks.reduce((n,t)=>n+Number(t.input.budgetUsd??0),0),note:'Hard model reservations include provider overhead; unused allocations are not re-spent. Unknown interrupted attempts are not repeated.'},request:job.params.query}};
+ return {status:report.coverage.complete?'completed':'partial',result:{...report,coverage:{...report.coverage,snapshotAt:job.created_at,undatedCallIds:tasks.filter(t=>!/^\d{4}-\d{2}-\d{2}$/.test((t.input.card as CallAnalysis['card'])?.date??'')).map(t=>String(t.input.documentId))},budget:{mode:automaticResearch(job.params)?'automatic':'explicit',maxBudgetUsd:job.params.maxBudgetUsd??null,allocatedUsd:tasks.reduce((n,t)=>n+Number(t.input.budgetUsd??0),0),note:automaticResearch(job.params)?'Model usage is tracked automatically. Organization and provider limits apply; unknown interrupted attempts are not repeated.':'Hard model reservations include provider overhead; unused allocations are not re-spent. Unknown interrupted attempts are not repeated.'},request:job.params.query}};
  }
 };

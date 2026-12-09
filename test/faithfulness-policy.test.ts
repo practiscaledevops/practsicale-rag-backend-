@@ -132,3 +132,16 @@ describe("ordinary factual verification", () => {
     expect(JSON.parse(generate.mock.calls[0][0].prompt)).toMatchObject({ answer: formula, context });
   });
 });
+
+it('checks a follow-up against current source facts rather than requiring an old draft',async()=>{
+ generate.mockReset().mockResolvedValue({text:'{"grounded":true,"unsupported":[]}'});
+ const source='CURRENT PAYROLL REPORTS: Team Mike, November 2026, 127 reviewed show-ups / 617 elapsed meeting contacts.';
+ await checkFaithfulness(source,'Team Mike: 127 of 617 elapsed meeting contacts showed in November, or 20.58%. Proposed: test reminders.','policy','fast',undefined,{question:'Rewrite the same November coaching as a warm message.',trustedPolicy:'source-grounded coaching'});
+ const input=generate.mock.calls[0][0];expect(input.system).toContain('missing earlier draft text is not an unsupported assertion');expect(input.system).toContain('old content ideas cannot establish a current team headcount');expect(JSON.parse(input.prompt).context).toBe(source);
+});
+
+it.each([['claude-sonnet-5',2500],['claude-opus-5',2500],['gpt-6.1-sol',1000],['claude-haiku-4-5',1000]])('reserves bounded verdict output room for %s',async(modelId,maxTokens)=>{
+ generate.mockReset().mockResolvedValue({text:'{"grounded":true,"unsupported":[]}'});
+ await checkFaithfulness('Source','Supported answer','policy','fast',undefined,undefined,{modelId} as any);
+ expect(generate.mock.calls[0][0].maxTokens).toBe(maxTokens);
+});

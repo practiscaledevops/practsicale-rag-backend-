@@ -36,3 +36,5 @@ it('enforces the entire requested word limit, including any evidence notes, befo
  const r=await callResearchHandler.runTask({...job,params:{...job.params,query:job.params.query+' Under 160 words.'}},task) as any;
  expect(r.verified).toBe(true);expect(r.answer.trim().split(/\s+/)).toHaveLength(120);expect(m.text).toHaveBeenCalledTimes(2);
 });
+
+it('plans automatic readers and composition without assigning artificial per-call dollar slices',async()=>{const p=await callResearchHandler.plan({...job,params:{...job.params,budgetMode:'automatic',maxBudgetUsd:undefined}});expect(p).toHaveLength(3);expect(p.every(t=>t.input.budgetUsd===null)).toBe(true);});

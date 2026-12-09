@@ -20,9 +20,15 @@ it('selects a whole team aggregate without disguising omitted records as zero',(
  const input={report:'performance',data:{teams:[{label:'Team Mike',showed:70,happened:415},{label:'Team Fahad',showed:55}],sales:[{client:'private'}]}};
  const out=selectAdvisoryReport('Coach Team Mike on show rate',input);
  expect(out.data.teams).toEqual([input.data.teams[0]]);expect(JSON.stringify(out)).not.toContain('private');expect(JSON.stringify(out)).toContain('not supplied');expect(JSON.stringify(out)).toContain('not all scheduled bookings');
- expect(selectAdvisoryReport('Compare Team Mike and Team Fahad',input)).toBe(input);
+ expect(selectAdvisoryReport('Compare Team Mike and Team Fahad',input).data.teams).toEqual(input.data.teams);
 });
 
 it('budgets explicitly brief drafts without shrinking long or unspecified requests',()=>{expect(requestedAnswerTokenLimit('Keep it within 140 words',4096)).toBe(816);expect(requestedAnswerTokenLimit('Under 120 words',256)).toBe(256);expect(requestedAnswerTokenLimit('Write a full training',8000)).toBe(8000);});
 
 it.each(['can we build any offer to consultants','how we can improve our closings','design an incentive for consultants','create a training for our setters','develop a sales playbook'])('does not substitute statistics for design or coaching: %s',q=>expect(needsSynthesis(q)).toBe(true));
+
+it('scopes a factual currency follow-up to the entire named payslip without loading other employees',()=>{
+ const input={report:'payroll',data:{bill:{people:[{name:'Kate Melody',minor:69720000},{name:'Other Person',minor:999}],composition_reconciles:false,run_status:'locked'}}};
+ const out=selectAdvisoryReport("Kate Melody's November earnings using Payroll.\nFollow-up requested: Compare her HT and LT average values and include PKR from the same period.",input);
+ expect(out.data.bill.people).toEqual([input.data.bill.people[0]]);expect(out.data.bill.composition_reconciles).toBe(false);expect(JSON.stringify(out)).not.toContain('Other Person');
+});
