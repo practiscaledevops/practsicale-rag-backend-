@@ -7,7 +7,7 @@ import {requestedDeliverable} from '@/lib/request-plan';
 
 /** Selected calls establish facts; company documents establish guidance. This
  * bounded lexical supplement never embeds, classifies or changes the call set. */
-export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters):Promise<{chunks:RetrievedChunk[];warning?:string}>{
+export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters,options:{shortAdvisory?:boolean}={}):Promise<{chunks:RetrievedChunk[];warning?:string}>{
  const allowed=narrowSourceTypes(scope,['document']);
  if(allowed.sourceTypes.includes('__none__'))return {chunks:[],warning:'Company documents are outside the selected source scope.'};
  const terms=[...new Set((query.toLowerCase().match(/\b(?:referrals?|research|implementation|objections?|trust|proof|sales|scripts?|vsl|video|email|discovery|closing|coaching|pricing|follow.up|value|guarantees?|healthcare|marketing)\b/g)??[]))].slice(0,16);
@@ -18,8 +18,8 @@ export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters)
    queryEmbedding:new Array(Number(process.env.EMBEDDING_DIM??1024)).fill(0),semanticWeight:0,fullTextWeight:1,matchCount:32});
   const objects=await getObjectsByIds(supabaseAdmin(),orgId,[...new Set(chunks.map(c=>c.object_id).filter((id):id is string=>!!id))]);
   const eligible=chunks.filter(c=>!c.object_id||!!objects.get(c.object_id)&&eligibleKnowledge(objects.get(c.object_id)!));
-  const chosen:typeof chunks=[],counts=new Map<string,number>();let usedChars=0;const maxGuidanceChars=32000;
-  const add=(c:typeof chunks[number],max:number)=>{if(chosen.some(row=>row.id===c.id)||(counts.get(c.document_id)??0)>=max||chosen.length>=8||usedChars+c.content.length+256>maxGuidanceChars)return;usedChars+=c.content.length+256;chosen.push(c);counts.set(c.document_id,(counts.get(c.document_id)??0)+1);};
+  const chosen:typeof chunks=[],counts=new Map<string,number>();let usedChars=0;const maxGuidanceChars=options.shortAdvisory?14000:32000;const maxChunks=options.shortAdvisory?3:8;
+  const add=(c:typeof chunks[number],max:number)=>{if(chosen.some(row=>row.id===c.id)||(counts.get(c.document_id)??0)>=max||chosen.length>=maxChunks||usedChars+c.content.length+256>maxGuidanceChars)return;usedChars+=c.content.length+256;chosen.push(c);counts.set(c.document_id,(counts.get(c.document_id)??0)+1);};
   // Preserve both company reality and source teaching when the query finds both.
   for(const cls of ['business_reality','playbook']){const candidate=eligible.find(c=>c.intelligence_class===cls);if(candidate)add(candidate,1);}
   eligible.forEach(c=>add(c,1));eligible.forEach(c=>add(c,2));

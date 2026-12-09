@@ -19,3 +19,11 @@ it('bounds guidance context using complete source chunks without truncating thei
  expect(r.chunks.reduce((n,c)=>n+c.content.length,0)).toBeLessThan(33000);
  for(const c of r.chunks)expect(c.content).toContain(rows.find(x=>x.id===c.id)!.content);
 });
+
+it('scales complete guidance to a short advisory answer without truncating qualifications',async()=>{
+ const rows=Array.from({length:8},(_,i)=>({id:'short'+i,document_id:'doc'+i,source_type:'document',content:'Source '+i+' '+('x'.repeat(4200))+' CAVEAT: teaching, not tested proof.',object_id:null,intelligence_class:i===0?'business_reality':'playbook'}));
+ m.search.mockResolvedValue(rows);m.objects.mockResolvedValue(new Map());
+ const r=await taskGuidance('org','Coach Team Mike under 180 words',scope,{shortAdvisory:true});
+ expect(r.chunks.length).toBe(3);for(const c of r.chunks)expect(c.content).toContain(rows.find(x=>x.id===c.id)!.content);
+ expect(r.chunks.some(c=>c.id==='short0')).toBe(true);expect(r.chunks.some(c=>c.id==='short1')).toBe(true);
+});
