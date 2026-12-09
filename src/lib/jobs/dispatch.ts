@@ -22,7 +22,7 @@ export async function dispatchJob(
   job: { id: string; org_id: string; type?:string },
   opts: { budgetMs: number }
 ): Promise<{ runner: JobRunner; ref?: string }> {
-  if (process.env.TRIGGER_SECRET_KEY && job.type!=='historical_sales_analysis') {
+  if (process.env.TRIGGER_SECRET_KEY && !['historical_sales_analysis','call_research'].includes(job.type??'')) {
     try {
       // Dynamic import so the SDK never lands in the serverless route bundle when
       // Trigger.dev isn't in use.

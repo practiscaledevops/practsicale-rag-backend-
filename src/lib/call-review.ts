@@ -381,7 +381,7 @@ const NAME_STOPWORDS = new Set<string>([
   // Follow-up / conversational openers ("And David's?", "Now James's calls").
   "about", "also", "now", "then", "ok", "okay", "same", "plus", "or", "but", "so", "just", "again",
   "do", "did", "can", "could", "would", "should", "deep", "dive", "score", "scores", "grade", "compare",
-  "coach", "them", "these", "those", "both", "everyone", "everybody", "team", "whole",
+  "coach", "them", "these", "those", "both", "everyone", "everybody", "team", "whole", "using", "use", "based", "following",
   "last", "this", "next", "past", "previous", "recent", "current", "week", "month", "year",
   "low", "high", "ticket", "lt", "ht", "total", "count", "number", "closed", "pending", "not", "disqualified", "follow", "up", "closing", "closings",
   "give", "names", "name", "client", "clients", "customer", "customers", "deal", "deals", "won",

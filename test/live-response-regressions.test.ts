@@ -54,3 +54,8 @@ it('keeps the 30-call video brief and HT scope through two successive selection 
  expect(resolveReviewFilterWithHistory(q,[],{timeZone:'Asia/Karachi',referenceDate:'2026-12-09',knownConsultants:[]})).toMatchObject({latest:true,latestCount:30,verifiedTimesOnly:true,ticketCategory:'high_ticket'});
 });
 it('emits persisted choices including a custom-answer field for material clarification',()=>{expect(planCompanyRequest(original).clarification).toContain('options');expect(planCompanyRequest(original).clarification).toContain('[input] Consultant');});
+
+it.each(['Using','Use','Following'])('does not treat the writing instruction %s as part of the consultant name',prefix=>{
+ const q=prefix+" Kate Melody's latest closed call, write a script.";
+ expect(parseCallReviewFilter(q,{knownConsultants:['Kate Melody']})).toMatchObject({consultants:['Kate Melody'],latest:true,crmStatus:'closed'});
+});

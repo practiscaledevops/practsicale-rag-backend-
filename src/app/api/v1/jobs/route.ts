@@ -1,3 +1,6 @@
+import {needsCallResearchJob,planCompanyRequest} from '@/lib/request-plan';
+import {scopeFilters} from '@/lib/auth/scope';
+import {fetchCallsByFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis} from '@/lib/exhaustive-analysis';
 import {historicalRoster} from '@/lib/jobs/historical/handler';
 import {requireSourcePermission} from '@/lib/connectors/source-access';
@@ -86,6 +89,29 @@ export async function POST(req: Request) {
   }
   const body = parsed.data;
 
+  if(needsCallResearchJob(body.query)){
+   if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length)return Response.json({error:'This background workflow requires an unrestricted authorized call scope.'},{status:403});
+   try{
+    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(45000)]);
+    const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});
+    const plan=planCompanyRequest(body.query,body.history??[]);
+    if(plan.clarification)return Response.json({error:plan.clarification},{status:400});
+    const timeZone=resolveTimeZone(body.timeZone),names=await knownConsultants(supabaseAdmin(),ctx.orgId);
+    const filter=resolveReviewFilterWithHistory(body.query,body.history??[],{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone});
+    const roster=await fetchCallsByFilter(supabaseAdmin(),ctx.orgId,filter,{maxCalls:0,maxTokens:0,metadataOnly:true,timeZone,signal});
+    if(roster.complete!==true||!roster.documentIds?.length)throw Error('Complete call selection is unavailable. No paid analysis started.');
+    const ambiguous=filter.latest&&(roster.scorecard.length!==(filter.latestCount??1)||(!filter.verifiedTimesOnly&&(roster.undated??0)>0));
+    if(ambiguous)return Response.json({error:'Recording times do not establish the exact latest call set. Choose verified-time calls only or supply a date range.',selectionChoices:['Use the latest '+(filter.latestCount??1)+' calls with verified recording times only','Choose a date range'],query:body.query},{status:409});
+    if(body.action!=='start')return Response.json({preview:{workflow:'call_research',calls:roster.scorecard.length,note:'Every selected transcript is processed in saved segments, then your requested deliverable is composed and verified. Missing or failed segments stay visible.',selectionLimitation:filter.verifiedTimesOnly?'Only calls with verified recording times are selected; unknown-time calls are excluded.':null}});
+    if(!body.maxBudgetUsd||!body.requestId)return Response.json({error:'Provide a total model budget and requestId.'},{status:400});
+    const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('type','call_research').eq('params->>requestId',body.requestId).maybeSingle();
+    if(prior.error)throw Error('Request lookup unavailable');
+    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd)return Response.json({error:'Request ID already belongs to a different request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
+    const selectedCalls=roster.documentIds.map(documentId=>({documentId,card:roster.scorecardByDocument!.get(documentId)}));
+    const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,timeZone,scope:scopeFilters(ctx.key),selectedCalls,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation:filter.verifiedTimesOnly?'Only verified recording times; unknown-time calls excluded.':null},deadlineMinutes:7*24*60});
+    try{const count=await planJob(job);await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}catch(e){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw e;}
+   }catch{return Response.json({error:'Call research planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}
+  }
   if(needsExhaustiveAnalysis(body.query)){
    if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length||!ctx.key.capabilities.includes('chat'))return Response.json({error:'Full-corpus audit is outside this key scope.'},{status:403});
    try{

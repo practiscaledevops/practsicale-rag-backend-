@@ -1,3 +1,5 @@
+import {completedResearchReference,readCompletedResearch} from '@/lib/jobs/research-followup';
+import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
 import {planCompanyRequest} from '@/lib/request-plan';
@@ -418,6 +420,7 @@ export async function POST(req: Request) {
     deepAnalysis = true;
   }
 
+  const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
   const requestPlan=planCompanyRequest(query,callHistory);
   if(requestPlan.clarification){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
@@ -425,6 +428,11 @@ export async function POST(req: Request) {
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
+  if(needsCallResearchJob(query)&&!completedJobId)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+   stream.write(formatDataStreamPart('text','This request needs saved background analysis so every selected transcript can be processed without a chat timeout. Your original brief, call filters and requested deliverable are preserved. Open the background workflow to verify the selection and start; progress and the finished result remain available after leaving this chat.'));
+   stream.writeData({type:'research_job_offer',query,title:'Analyze calls and create requested deliverable'});
+   stream.writeData({type:'generation_receipt',model:'none',engine:'background request planner',mode:'background workflow',creative:false,faithfulness:'No source analysis or paid generation has started'});
+  }});
   // Exact business reports bypass prompt/model setup and all paid retrieval.
   const businessAllowed = payrollAccess(ctx.orgId, ctx.key.id) && gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off";
   if(isNicheCallLookup(lastUser?.content??'')){
@@ -738,10 +746,16 @@ export async function POST(req: Request) {
         } catch { requestSignal.throwIfAborted(); }
       }
 
+      let completedEvidence:Awaited<ReturnType<typeof readCompletedResearch>>|null=null;
+      if(completedJobId){
+       if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
+       const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
+       completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope);
+      }
       const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
       const requestedLatestCount=latestFilter.latestCount??1;
-      if(latestFilter.latest){
+      if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
           dataStream.write(formatDataStreamPart('text','The latest call is outside your current call-data access or source selection. No older call was substituted.'));return;
         }
@@ -751,7 +765,7 @@ export async function POST(req: Request) {
         latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
         if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||(!latestFilter.verifiedTimesOnly&&(latestEvidence.undated??0)>0)){
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
-          const latestText=latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated);
+          const latestText=latestEvidence.complete!==false&&latestEvidence.scorecard.length===0?'No calls match the requested consultant and filters in the authorized roster. No script or objections were inferred. Please check the name or change the filters.':latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated);
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
         }
@@ -908,12 +922,14 @@ export async function POST(req: Request) {
       const onStatus = (s: { stage: string; label: string; count?: number; mode?: string; lanes?: string[] }) =>
         dataStream.writeData({ type: "status", ...s });
 
+      const completedGuidance=completedEvidence?await taskGuidance(ctx.orgId,query,scope):null;
+      const structuredGuidance=!completedEvidence&&!latestEvidence&&livePlan&&!livePlan.unsupported&&synthesis&&payrollAggregateOnly(query)?await taskGuidance(ctx.orgId,query,scope):null;
       let out: OrchestrationOutput;
-      if(latestEvidence){
+      if(latestEvidence||structuredGuidance||completedEvidence){
         const intent=heuristicIntent(query),mode=normalizeMode(requestedMode)??intent.workMode;
-        const selectedContext=[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])];
+        const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\nEXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded')+'\n'+buildContext(selectedContext)+(selectedGuidance?.warning?'\nGUIDANCE LIMITATION: '+selectedGuidance.warning:''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'EXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,
@@ -947,7 +963,7 @@ export async function POST(req: Request) {
         dataStream.write(formatDataStreamPart('text',out.intent.clarification));
         dataStream.writeData({type:'generation_receipt',model:out.intent.via==='llm'?'request classifier':'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Clarification requested before factual answer generation'});return;
       }
-      const citedEarlierSources = latestEvidence ? null : await earlierSources;
+      const citedEarlierSources = latestEvidence||structuredGuidance||completedEvidence ? null : await earlierSources;
       const selectedIds = new Set(out.chunks.map(chunk => chunk.id));
       const reopened = (citedEarlierSources ?? []).filter(source => source.content.length <= 3_000 && !selectedIds.has(source.id));
       if (reopened.length) {

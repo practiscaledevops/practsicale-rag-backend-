@@ -60,3 +60,14 @@ Hybrid retrieval uses metadata filters and ranked evidence rather than assuming 
 The request-specific instruction and evidence roles keep company facts separate from source text and resolve conversational references before generation. [Microsoft RAG prompt engineering](https://learn.microsoft.com/azure/architecture/ai-ml/guide/rag/rag-prompt-engineering).
 
 Evaluation must distinguish retrieval relevance/completeness from generated-answer quality. Passing a routing test does not certify a fluent or accurate live model response. [Microsoft RAG evaluation](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/rag/rag-llm-evaluation-phase).
+
+
+## Durable call-grounded deliverables (2026-12-09)
+
+Large selected-call writing/coaching/analysis requests now offer a saved call_research job instead of forcing every transcript into a chat response. Preview checks exact source selection; missing recording times require an explicit verified-times-only choice or a different period. Starting snapshots IDs/cards and preserves the complete brief, source scope and total job budget. A unique request-ID index prevents duplicate paid starts.
+
+Each call reuses paginated full-transcript loading, segmented extraction, literal quote validation, verification, fingerprints and lease-aware checkpoints. A separate dependent task composes and verifies the requested deliverable after source tasks finish. Interrupted paid attempts are retained as uncertain rather than charged again automatically. Failed or missing segments make coverage partial. The final draft is presented in the saved progress card; per-call evidence remains downloadable.
+
+The synthesis context is bounded to 30 exact normalized concern-label groups and two quote excerpts per group. Counts include closed and non-closed fully reviewed calls, once per call. This is not automatic semantic synonym consolidation or proof of a universal most-common objection. Complete extraction remains saved separately. Existing Vercel queue cron runs every two minutes; no new worker service or 100x load certification is claimed.
+
+Payroll-only advice uses the current structured reader and indexed company guidance directly, avoiding redundant model classification and transcript search. Generation and factual verification remain. Production timings are reported from live tests, not inferred from mocked tests.

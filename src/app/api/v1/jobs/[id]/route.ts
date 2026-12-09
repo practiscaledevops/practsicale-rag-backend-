@@ -7,10 +7,10 @@ export async function GET(req:Request,ctx2:{params:Promise<{id:string}>}){
  let ctx;try{ctx=await resolveContext(req);}catch(e){const error=e as AuthError;return Response.json({error:error.message},{status:error.status??401});}
  const {id}=await ctx2.params;const download=new URL(req.url).searchParams.get('download');
  const data=await getJobWithTasks(id,ctx.orgId,download==='json');if(!data)return Response.json({error:'Not found'},{status:404});
- if(data.job.type==='historical_sales_analysis'){
+ if(['historical_sales_analysis','call_research'].includes(data.job.type)){
   try{const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',AbortSignal.timeout(8000),{adminOnly:true});if(data.job.params.requesterEmail!==email||data.job.params.apiKeyId!==ctx.key.id)throw Error('Denied');}catch{return Response.json({error:'Not found or access denied'},{status:403});}
  }
- if(download==='json'&&data.job.type==='historical_sales_analysis'){
+ if(download==='json'&&['historical_sales_analysis','call_research'].includes(data.job.type)){
   const encoder=new TextEncoder();let i=-1;
   return new Response(new ReadableStream({pull(controller){if(i===-1){controller.enqueue(encoder.encode(JSON.stringify({job:data.job})+'\n'));i++;return;}const task=data.tasks[i++];if(!task){controller.close();return;}controller.enqueue(encoder.encode(JSON.stringify({callId:task.input.documentId,state:task.status,result:task.result,error:task.error})+'\n'));}}),{headers:{'Content-Type':'application/x-ndjson','Content-Disposition':'attachment; filename="historical-sales-analysis.ndjson"','Cache-Control':'no-store'}});
  }

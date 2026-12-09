@@ -1,3 +1,4 @@
+import {needsExhaustiveAnalysis} from '@/lib/exhaustive-analysis';
 /** The requested deliverable and the source selection are separate decisions.
  * No provider calls, database reads or historical assistant claims enter this plan. */
 export type Deliverable='writing'|'coaching'|'analysis'|'report'|'build'|'general';
@@ -82,4 +83,12 @@ export function resolveCallClarificationReply(query:string,history:readonly {rol
   if(/^[a-z][a-z .'-]{1,70}[.! ]*$/i.test(query)&&!/^\s*(yes|no|okay|thanks)\b/i.test(query))return original.replace(/\bmy\b/gi,query.trim().replace(/[.!]+$/,'')+"'s");
  }
  return query;
+}
+
+/** Large call-grounded deliverables use saved tasks; ordinary writing stays in chat. */
+export function needsCallResearchJob(query:string):boolean {
+ const positive=query.replace(/\b(?:do not|don't|never)\s+(?:analy[sz]e|audit|classify|investigate)\b[^.!?\n]*/gi,'');
+ if(needsExhaustiveAnalysis(query)||(/\baudit\b/i.test(query)&&!['writing','coaching','build'].includes(requestedDeliverable(query))))return false;
+ return ['writing','coaching','analysis','build'].includes(requestedDeliverable(query))&&/\b(calls?|transcripts?)\b/i.test(positive)
+  && ((latestCallCount(positive)??0)>10||/\b(?:all|every|entire|whole|hundreds? of|thousands? of)\s+(?:(?:available|historical|sales|eligible|consultant|company|our)\s+){0,4}(?:calls?|transcripts?|call (?:library|corpus|database))\b/i.test(positive));
 }

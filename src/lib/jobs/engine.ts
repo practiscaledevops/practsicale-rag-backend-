@@ -152,7 +152,7 @@ async function runClaimedTask(task: JobTask,deadlineAt?:number): Promise<boolean
   if (task.status === "failed") { await bumpAndMaybeFinalize(job.id); return; }
   try {
     const result = await handlerFor(job.type).runTask(job, task,{deadlineAt});
-    if(job.type==='historical_sales_analysis'&&result&&typeof result==='object'&&'continuation' in result&&result.continuation===true){
+    if(['historical_sales_analysis','call_research'].includes(job.type)&&result&&typeof result==='object'&&'continuation' in result&&result.continuation===true){
       await db.from('job_tasks').update({status:'queued',result,attempts:0,lease_until:null,updated_at:new Date().toISOString()}).eq('id',task.id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString());return true;
     }
     await db
