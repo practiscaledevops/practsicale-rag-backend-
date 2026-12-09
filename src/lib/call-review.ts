@@ -144,7 +144,7 @@ export function isCallReportFilterFollowUp(query: string): boolean {
 
 /** Common mobile typing joins must not turn a live report into a semantic sample. */
 export function normalizeCallReportQuery(query: string): string {
-  return (query ?? "").replace(/\b(today|yesterday)(?:['’]?s)?(calls?)\b/gi, "$1 $2");
+  return (query ?? "").replace(/\b(?:Follow-up requested|Source requested|Client requested):/gi,"").replace(/\b(today|yesterday)(?:['’]?s)?(calls?)\b/gi, "$1 $2");
 }
 
 const MONTHS: Record<string, number> = {

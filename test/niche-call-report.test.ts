@@ -33,3 +33,9 @@ it('starts independent id batches concurrently without skipping pages',async()=>
  b.abortSignal.mockImplementation(()=>new Promise(resolve=>{active++;max=Math.max(max,active);release.push(()=>{active--;resolve({data:[],error:null});});if(release.length===3)release.forEach(done=>done());}));
  await nicheCallReport(db,'org',query,'UTC',new AbortController().signal);expect(max).toBe(3);expect(b.in.mock.calls.map((args:any[])=>args[1].length)).toEqual([100,100,1]);
 });
+
+it('uses indexed AND tokens as a superset candidate search, retaining exact source-text checks',async()=>{
+ roster();const {db,b}=database([[{id:'x',document_id:'d1',content:'We operate a mental-health practice.'}]]);
+ const result=await nicheCallReport(db,'org',query,'UTC',new AbortController().signal);
+ expect(b.textSearch.mock.calls[0][1]).toContain('(mental & health)');expect(b.textSearch.mock.calls[0][2]).toMatchObject({type:'raw'});expect(result).toContain('| Behavioral health | 1 |');
+});

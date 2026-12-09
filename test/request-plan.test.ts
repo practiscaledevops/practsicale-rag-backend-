@@ -32,3 +32,9 @@ it('does not confuse supporting examples with the requested parent deliverable',
  expect(requestedDeliverable('sales guidelines')).toBe('coaching');
  expect(requestedDeliverable('how in LT and HT earning by kate melody only?')).toBe('report');
 });
+
+it('does not interpret internal conversation labels as source outcome filters',()=>{
+ const q='Show the latest two not closed calls\nFollow-up requested: Write a VSL based on those calls';
+ const f=parseCallReviewFilter(q);expect(f).toMatchObject({latest:true,latestCount:2,crmStatus:'not_closed'});expect(f.originalOutcome).toBeUndefined();
+ expect(parseCallReviewFilter('Show Follow Up calls').originalOutcome).toBe('FOLLOW_UP');
+});
