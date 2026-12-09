@@ -1,3 +1,4 @@
+vi.mock('@/lib/connectors/shared-source-read',()=>({sharedSourceRead:(_key:string,signal:AbortSignal,work:(signal:AbortSignal)=>Promise<unknown>)=>work(signal)}));
 import {readFileSync} from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -58,7 +59,7 @@ vi.mock("@/lib/settings", async (orig) => {
 });
 
 vi.mock('@/lib/connectors/payroll-report',()=>({payrollAccess:()=>m.bridge}));
-vi.mock('@/lib/connectors/source-access',()=>({requireSourcePermission:m.requireSourcePermission,requireSourceIdentity:m.requireSourceIdentity}));
+vi.mock('@/lib/connectors/source-access',()=>({requireWorkerSourcePermission:vi.fn(async()=>{}),requireSourcePermission:m.requireSourcePermission,requireSourceIdentity:m.requireSourceIdentity}));
 vi.mock('@/lib/connectors/ghl-opportunity',async orig=>({...await orig<typeof import('@/lib/connectors/ghl-opportunity')>(),readGhlOpportunity:m.readGhlOpportunity}));
 vi.mock('@/lib/connectors/payroll-live',async orig=>({...await orig<typeof import('@/lib/connectors/payroll-live')>(),readLivePayroll:m.payroll}));
 vi.mock("@/lib/call-review", async orig => ({

@@ -1,7 +1,8 @@
+vi.mock('@/lib/connectors/shared-source-read',()=>({sharedSourceRead:(_key:string,signal:AbortSignal,work:(signal:AbortSignal)=>Promise<unknown>)=>work(signal)}));
 import {it,expect,vi,afterEach} from 'vitest';
-const m=vi.hoisted(()=>({identity:vi.fn(),read:vi.fn()}));
-vi.mock('@/lib/connectors/source-access',()=>({requireSourceIdentity:m.identity}));
-vi.mock('@/lib/connectors/payroll-live',()=>({readLivePayroll:m.read}));
+const m=vi.hoisted(()=>({identity:vi.fn(),read:vi.fn(),permission:vi.fn()}));
+vi.mock('@/lib/connectors/source-access',()=>({requireWorkerSourcePermission:m.permission,requireSourceIdentity:m.identity}));
+vi.mock('@/lib/connectors/payroll-live',()=>({readLivePayroll:m.read,sourcePermissions:{performance:'reporting.view',rules:'pay_rules.view'}}));
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
 const plan={reports:['performance','rules'] as ('performance'|'rules')[],from:'2026-11-01',through:'2026-11-17'};
 const signal=()=>new AbortController().signal;
@@ -25,4 +26,9 @@ it('never reads a report for invalid identity and preserves per-report permissio
 it('keeps cancellation and unsupported periods out of provider work',async()=>{
  const controller=new AbortController();controller.abort();m.identity.mockResolvedValue('verified@example.com');await expect(readAdvisoryReports('Payroll',plan,'token',controller.signal)).rejects.toThrow();expect(m.read).not.toHaveBeenCalled();
  expect(await readAdvisoryReports('Hourly',{...plan,unsupported:'day only'},'token',signal())).toEqual([]);
+});
+
+it('rechecks each live source permission before joining any shared report',async()=>{
+ m.identity.mockResolvedValue('verified@example.com');m.permission.mockImplementation(async(_email,permission)=>{if(permission==='pay_rules.view')throw Error('revoked');});m.read.mockResolvedValue({report:'performance',data:{value:127}});
+ const out=await readAdvisoryReports('Analyze Payroll',plan,'token',signal());expect(m.permission).toHaveBeenCalledTimes(2);expect(m.read).toHaveBeenCalledTimes(1);expect(out.map(r=>r.available)).toEqual([true,false]);
 });

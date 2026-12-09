@@ -1,5 +1,7 @@
-import {requireSourceIdentity} from './source-access';
-import {readLivePayroll, type planPayrollReports} from './payroll-live';
+import {createHash} from 'node:crypto';
+import {sharedSourceRead} from './shared-source-read';
+import {requireSourceIdentity,requireWorkerSourcePermission} from './source-access';
+import {readLivePayroll, sourcePermissions, type planPayrollReports} from './payroll-live';
 import {selectAdvisoryReport} from '@/lib/response-guidance';
 /** Request-local identity only. Every source report still checks its live permissions. No cross-request cache. */
 export async function readAdvisoryReports(query:string,plan:ReturnType<typeof planPayrollReports>,token:string|null,signal:AbortSignal){
@@ -9,9 +11,15 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
   try{
    const email=await identity;if(!email)throw new Error('Source identity unavailable');
    signal.throwIfAborted();
-   const result=selectAdvisoryReport(query,await readLivePayroll(report,email,plan.from,plan.through,signal));
-   if(JSON.stringify(result).length>Math.floor(90000/plan.reports.length))return {report,available:false,reason:'Report too large for an answer; narrow the question. No partial sample is a company total.'};
+   // Recheck this caller's current source role before joining another instance's read.
+   await requireWorkerSourcePermission(email,sourcePermissions[report],signal);
+   const key=createHash('sha256').update(JSON.stringify([process.env.PAYROLL_BRIDGE_KEY,email,report,plan.from,plan.through,query])).digest('hex');
+   const result=await sharedSourceRead(key,signal,async readSignal=>{
+    const selected=selectAdvisoryReport(query,await readLivePayroll(report,email,plan.from,plan.through,readSignal));
+    if(JSON.stringify(selected).length>Math.floor(90000/plan.reports.length))throw Error('Report too large for a complete answer');
+    return selected;
+   });
    return {report,available:true,result};
-  }catch{signal.throwIfAborted();return {report,available:false,reason:'Unavailable, unsupported scope or permission denied. This is not zero.'};}
+  }catch(error){signal.throwIfAborted();console.warn('[source-read] report unavailable',report,error instanceof Error?error.name:'unknown');return {report,available:false,reason:'Unavailable, unsupported scope or permission denied. This is not zero.'};}
  }));
 }
