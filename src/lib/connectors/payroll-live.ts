@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {inFlightRead} from './inflight-read';
 import { z } from 'zod';
 import { parseCallReviewFilter } from '@/lib/call-review';
 import { localDate, todayIn } from '@/lib/timezone';
@@ -83,8 +85,10 @@ export class UnsupportedPayrollTicketReportError extends Error {}
 export async function readLivePayroll(report: PayrollReport, email: string, from: string, through: string, signal: AbortSignal, person?: string) {
   const key = process.env.PAYROLL_BRIDGE_KEY;
   if (!key) throw new Error('Payroll live bridge not configured');
+  const readKey=createHash('sha256').update(JSON.stringify([key,email,report,from,through,person??null])).digest('hex');
+  return inFlightRead(readKey,signal,async()=>{
   const response = await fetch('https://payroll.practicescalingsystems.com/api/brain/reports', {
-    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000),
     headers: { Authorization: 'Bearer '+key, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, report, from, through, ...(person ? { person } : {}) }),
   });
@@ -95,6 +99,7 @@ export async function readLivePayroll(report: PayrollReport, email: string, from
   const result = envelope.parse(await response.json());
   if (result.report !== report || result.from !== from || result.through !== through) throw new Error('Unexpected report scope');
   return result;
+  });
 }
 
 /** Same current Payroll reader as its dashboard; do not duplicate its pay rules. */

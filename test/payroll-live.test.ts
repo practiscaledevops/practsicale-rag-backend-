@@ -23,3 +23,12 @@ it('uses current roster for setter headcount, not activity or closing participat
 it('routes show-ups to reviewed Payroll performance, not CRM status counts',()=>{expect(planPayrollReports('How many show-ups in November 2026?','Asia/Karachi')?.reports).toEqual(['performance']);});
 it('supports terse current consultant queries',()=>{expect(planPayrollReports('current consultants','Asia/Karachi')?.reports).toEqual(['people']);});
 it('routes ticket requests to attributable sales',()=>{expect(planPayrollReports('List HT closings in November 2026','Asia/Karachi')?.reports).toEqual(['performance']);});
+
+it('coalesces identical concurrent source reads while separating users, dates, person and key rotation',async()=>{
+ vi.stubEnv('PAYROLL_BRIDGE_KEY','bridge-a');
+ const f=vi.fn(async(_url:string,init:RequestInit)=>{await new Promise(r=>setTimeout(r,10));const body=JSON.parse(init.body as string);return Response.json({report:body.report,from:body.from,through:body.through,date_basis:'source',fetched_at:'now',source:'Sales Payroll',complete:true,warnings:[],data:[]});});vi.stubGlobal('fetch',f);
+ const read=(email='a@b.com',from='2026-11-01',person?:string)=>readLivePayroll('performance',email,from,'2026-11-30',new AbortController().signal,person);
+ await Promise.all([...Array.from({length:100},()=>read()),read('other@b.com'),read('a@b.com','2026-11-02'),read('a@b.com','2026-11-01','Kate Melody')]);expect(f).toHaveBeenCalledTimes(4);
+ await read();expect(f).toHaveBeenCalledTimes(5);
+ const a=read();vi.stubEnv('PAYROLL_BRIDGE_KEY','bridge-b');await Promise.all([a,read()]);expect(f).toHaveBeenCalledTimes(7);
+});
