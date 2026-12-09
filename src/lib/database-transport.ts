@@ -1,3 +1,8 @@
+import {Agent} from 'undici';
+// Reuse a bounded set of TLS connections. HTTP/2 is negotiated when supported;
+// HTTP/1.1 remains available without replaying failed writes. No global dispatcher
+// is changed, so provider and GHL transports retain their existing behavior.
+const databaseDispatcher = new Agent({connections:2,allowH2:true,maxConcurrentStreams:16,pipelining:1});
 /** Bound REST fan-out through complete response bodies, not just headers.
  * No data or credentials are cached. Storage streams bypass this JSON-only pool. */
 export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch {
@@ -21,7 +26,7 @@ export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch
   const signal=AbortSignal.any([AbortSignal.timeout(30000),...(original?[original]:[])]);
   const queuedAt=Date.now();const release=await acquire(signal);const acquiredAt=Date.now();let headersAt:number|undefined;let bodyAt:number|undefined;
   try{
-   const response=await (fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store'});
+   const response=await (fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store',dispatcher:databaseDispatcher} as RequestInit & {dispatcher:Agent});
    headersAt=Date.now();
    const bytes=await response.arrayBuffer();bodyAt=Date.now();const headers=new Headers(response.headers);
    // Native fetch has already decoded the wire representation.
