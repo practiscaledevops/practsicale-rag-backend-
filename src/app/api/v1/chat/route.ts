@@ -1,3 +1,4 @@
+import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
 import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
@@ -416,6 +417,19 @@ export async function POST(req: Request) {
 
   // Exact business reports bypass prompt/model setup and all paid retrieval.
   const businessAllowed = payrollAccess(ctx.orgId, ctx.key.id) && gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off";
+  if(isNicheCallLookup(lastUser?.content??'')){
+    return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+      let text='Call lookup requires access to Call Scoring in the selected source scope.',complete=false;
+      if(gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview!=='off'){
+        stream.writeData({type:'status',stage:'retrieval',label:'Finding requested niches in saved call text'});
+        try{text=await nicheCallReport(supabaseAdmin(),ctx.orgId,lastUser?.content??'',timeZone,AbortSignal.any([req.signal,AbortSignal.timeout(45000)]));complete=true;}
+        catch{text='The saved call-text lookup could not be completed. No niche list or zero count was substituted. Retry this call lookup; no Payroll or GHL report is needed.';stream.writeData({type:'report_error',retryable:true,label:'Call-text lookup unavailable'});}
+      }
+      stream.write(formatDataStreamPart('text',text));
+      stream.writeData({type:'generation_receipt',model:'none',engine:'niche call text lookup',mode:'call lookup',creative:false,faithfulness:complete?'Exact saved-text matches; prospect niche classification not inferred':'Complete lookup unavailable',warnings:complete?[]:['Call source unavailable']});
+      stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
+    }});
+  }
   if(needsExhaustiveAnalysis(lastUser?.content??'')){
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
       let text='The requested full-corpus analysis requires authorized access to call records. Check your selected sources and call-report permissions. No findings have been inferred.';

@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // POST /api/v1/chat — `capabilities` (the spoke user's resolved grants) can only
@@ -728,3 +729,18 @@ describe('latest call requests',()=>{
 });
 
 it('verifies a latest-call VSL prompt with a zero budget without contacting a paid provider',async()=>{const card={date:'2026-12-08',time:'01:07:16',startedAt:'2026-12-07T20:07:16.817Z',consultant:'Sherman Mathews',prospect:'Latest verified prospect',practice:'NEMT',outcome:'Not Closed'};m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[{id:'body',document_id:'doc',content:'Verified full transcript.',metadata:{is_summary:false}}]});const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(text).toContain('Latest verified prospect');expect(text).toContain('01:07:16');expect(text).toContain('no VSL was generated');expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();});
+
+describe('creative writing routing regression',()=>{
+ it('sends the actual 20k-character video brief to synthesis, not the historical inventory or Payroll',async()=>{
+   m.bridge=true;
+   const content=readFileSync(new URL('./fixtures/creative-video-brief.txt',import.meta.url),'utf8');
+   const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content}]});
+   expect(m.scoring).not.toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();
+   expect(m.orchestrate).toHaveBeenCalled();expect(m.streamText).toHaveBeenCalled();
+   expect(text).not.toContain('full call inventory');expect(text).not.toContain('company report could not');
+ });
+ it('enforces the selected source scope before a niche lookup',async()=>{
+   const {text}=await send(['document'],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Share the Pharmacy calls, November 2026'}]});
+   expect(text).toContain('requires access to Call Scoring');expect(m.payroll).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+ });
+});

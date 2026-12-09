@@ -1084,7 +1084,7 @@ export async function fetchCallsByFilter(
     );
     const totalMatched = orderedDocs.length;
     if (totalMatched === 0) {
-      return { chunks: [], callCount: 0, note: `No calls found for ${describeFilter(filter)} in the Brain.`, scorecard: [], totalMatched: 0, complete: true, undated };
+      return { chunks: [], callCount: 0, note: `No calls found for ${describeFilter(filter)} in the Brain.`, scorecard: [], totalMatched: 0, complete: true, undated, documentIds: [], scorecardByDocument: cardByDoc };
     }
     if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${scorecard.filter(r=>r.startedAt).length} selected call(s) have verified recording-start times. Missing times remain unresolved candidates; import and scheduled times are never used. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc,recordingTimes };
 
