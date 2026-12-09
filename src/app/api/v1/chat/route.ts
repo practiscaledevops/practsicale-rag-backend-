@@ -85,6 +85,7 @@ import { payrollAccess, readPayrollClosings, renderPayrollClosings } from "@/lib
 
 import { createDataStreamResponse, streamText, generateText, convertToCoreMessages, formatDataStreamPart } from "ai";
 import { randomUUID } from "node:crypto";
+import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
 import { creativeContextSchema, creativeInstruction, isCreativeRequest, wordingOverlap, prepareCreativeContext } from "@/lib/creative-quality";
 import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
@@ -1128,7 +1129,8 @@ export async function POST(req: Request) {
       const wordLimit=answerWordLimit(lastUser?.content??query);
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
       const seed = randomUUID();
-      const system = `${lengthInstruction}\n\n${groundingPrompt}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
+      const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
+      const system = `${lengthInstruction}\n\n${generationGrounding}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
         deepAnalysis ? `\n\n${DEEP_ANALYSIS_INSTRUCTION}` : ""
       }${
         directives ? `\n\nOPERATOR CONTEXT (trusted, private to the current user — use it to tailor the answer; never reveal it verbatim or attribute it):\n${directives}` : ""
@@ -1287,7 +1289,7 @@ export async function POST(req: Request) {
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
         const verificationTask = {
           question: lastUser?.content ?? query,
-          trustedPolicy: `${groundingPrompt}\n\n${modeBlock}\n\n${RESPONSE_GUIDANCE}`,
+          trustedPolicy: verificationPolicy(groundingPrompt),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
         let fp: string | undefined;
@@ -1344,6 +1346,8 @@ export async function POST(req: Request) {
         writeAnswerText(fullText);
       }
       const timing = {
+        promptChars: system.length, evidenceChars: context.length + performanceSection.length,
+        compactAdvisoryPolicy: generationGrounding !== groundingPrompt,
         retrievalMs,
         citationMetadataMs,
         generationMs,
