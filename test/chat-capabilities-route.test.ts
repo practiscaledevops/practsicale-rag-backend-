@@ -766,3 +766,16 @@ it('closes a spending-limit failure even if the SDK finish promise never resolve
  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Write a supportive team message under 100 words'}]});
  expect(text).toContain('model-spending limit');expect(text).toContain('conversation are preserved');
 });
+
+it('retries a private partial transient failure once with unchanged user messages',async()=>{
+ const {settings}=await (await import('@/lib/settings')).loadSettings('org');const previous=settings.features.faithfulnessCheck;settings.features.faithfulnessCheck=true;
+ try{
+  m.streamText.mockImplementationOnce(()=>({textStream:(async function*(){yield 'Unverified private partial.';throw {type:'server_error'};})(),finishReason:Promise.resolve('stop'),usage:Promise.resolve({promptTokens:10,completionTokens:5})}));
+  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Analyze the supplied company evidence'}]});
+  expect(m.streamText).toHaveBeenCalledTimes(2);expect(m.streamText.mock.calls[0][0].messages).toEqual(m.streamText.mock.calls[1][0].messages);expect(text).not.toContain('Unverified private partial');expect(text).not.toContain('hit an error');expect(text).toContain('"generationRetries":1');
+ }finally{settings.features.faithfulnessCheck=previous;}
+});
+it('bounds repeated transient provider failures at two private attempts',async()=>{
+ const {settings}=await (await import('@/lib/settings')).loadSettings('org');const previous=settings.features.faithfulnessCheck;settings.features.faithfulnessCheck=true;
+ try{m.streamText.mockImplementation(()=>{throw {type:'server_error'};});const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Analyze supplied company evidence'}]});expect(m.streamText).toHaveBeenCalledTimes(2);expect(text).toContain('hit an error');}finally{settings.features.faithfulnessCheck=previous;}
+});

@@ -1,3 +1,4 @@
+import {transientModelError} from '@/lib/transient-model-error';
 import {completedResearchReference,readCompletedResearch} from '@/lib/jobs/research-followup';
 import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
@@ -1160,6 +1161,7 @@ export async function POST(req: Request) {
       let completionTokens = 0;
       let finishReason: "stop" | "length" = "stop";
       let tokensPerSec = 0;
+      let generationRetries = 0;
       let clipped = false;
       let firstModelTextAt: number | undefined;
       let firstAnswerTextAt: number | undefined;
@@ -1189,6 +1191,8 @@ export async function POST(req: Request) {
                 { role: "assistant" as const, content: fullText },
                 { role: "user" as const, content: continueInstruction(fullText) },
               ];
+        const beforeAttempt=fullText;
+        try {
         const stepStarted = Date.now();
         const stepCancel=new AbortController();
         const wordCeiling=answerWordLimit(lastUser?.content??query);
@@ -1237,6 +1241,13 @@ export async function POST(req: Request) {
         finishReason = reason === "length" ? "length" : "stop";
         if (reason !== "length") break;
         if (step === maxSteps - 1) clipped = true;
+        } catch(error) {
+          if(!verifyBeforeRelease || generationRetries>=1 || requestSignal.aborted || deadline-Date.now()<30000 || !transientModelError(error))throw error;
+          // The rejected attempt was private. Keep its metering reservation and
+          // regenerate once; never append a second draft to a released answer.
+          generationRetries++;fullText=beforeAttempt;step--;
+          dataStream.writeData({type:'status',stage:'generating',label:'The model is temporarily unavailable; retrying once'});
+        }
       }
 
       if (!fullText.trim()) throw new Error("The provider returned no answer text");
@@ -1346,7 +1357,7 @@ export async function POST(req: Request) {
         writeAnswerText(fullText);
       }
       const timing = {
-        promptChars: system.length, evidenceChars: context.length + performanceSection.length,
+        generationRetries, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
         compactAdvisoryPolicy: generationGrounding !== groundingPrompt,
         retrievalMs,
         citationMetadataMs,
