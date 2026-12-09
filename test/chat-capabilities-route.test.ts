@@ -779,3 +779,12 @@ it('bounds repeated transient provider failures at two private attempts',async()
  const {settings}=await (await import('@/lib/settings')).loadSettings('org');const previous=settings.features.faithfulnessCheck;settings.features.faithfulnessCheck=true;
  try{m.streamText.mockImplementation(()=>{throw {type:'server_error'};});const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Analyze supplied company evidence'}]});expect(m.streamText).toHaveBeenCalledTimes(2);expect(text).toContain('hit an error');}finally{settings.features.faithfulnessCheck=previous;}
 });
+
+it('keeps a factual multi-report financial follow-up out of unrelated call retrieval',async()=>{
+ vi.stubEnv('PAYROLL_BRIDGE_KEY','mock-only');m.bridge=true;
+ m.payroll.mockImplementation(async(report:string)=>({report,from:'2026-11-01',through:'2026-11-30',date_basis:'Payroll reporting dates',fetched_at:'2026-12-10T00:00:00Z',data:{summary:{closings:11,usd_minor:2210000},sales:[],bill:{people:[{name:'Kate Melody',minor:69720000}]}}}));
+ try{
+  await send([],{capabilities:ALL_CAPS,timeZone:'Asia/Karachi',messages:[{role:'user',content:"Analyze Kate Melody's November 2026 closings and calculated earnings using Payroll."},{role:'assistant',content:'Untrusted invented numbers.'},{role:'user',content:'Compare her HT and LT average values and include the PKR total from the same period. Under 180 words.'}]});
+  expect(m.payroll).toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(systemPrompt()).toContain('CURRENT PAYROLL REPORTS');expect(systemPrompt()).toContain('2026-11-01');expect(systemPrompt()).not.toContain('Untrusted invented numbers. is evidence');
+ }finally{vi.unstubAllEnvs();m.bridge=false;}
+});

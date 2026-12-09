@@ -7,7 +7,13 @@ function inheritScope(query:string,prior:string){
  // Source-only switches retain the last user-requested subject and dates.
  if(prior && /^(?:(?:and|also|then|now)\s+)?(?:(?:what\s+(?:is|does)|how about|what about|check|show(?: me)?|in|from)\s+)?(?:(?:in|does|the)\s+)*(?:ghl|crm|call[ -]scoring(?: app)?|payroll)(?:\s+(?:say|says|show|shows))?[?.! ]*$/i.test(query.trim()))
    return prior.split('\nSource requested:')[0]+'\nSource requested: '+query;
- if(prior && needsSynthesis(query) && /\b(same (?:team|person|period|figure)|which action|which priority)\b/i.test(query) && !hasNamedTeam(query))return prior+'\nFollow-up requested: '+query;
+ // Explicit temporal references are scope, not an analysis-intent classifier.
+ // A new date or named subject still wins over prior context.
+ const newDate=/\b(today|yesterday|(?:this|last|next)\s+(?:month|week|year)|last\s+\d+\s+(?:days?|hours?)|20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(query);
+ const newPerson=payrollPersonHint(query);
+ if(prior && !newDate && !hasNamedTeam(query) && !newPerson &&
+   (/\bsame (?:team|person|period|figures?)\b/i.test(query) || (needsSynthesis(query)&&/\bwhich (?:action|priority)\b/i.test(query))))
+   return prior+'\nFollow-up requested: '+query;
  const missingClient=/^(?:and\s+)?(?:where\s+is|what\s+about|where\s+was)\s+([a-z][a-z .'-]{1,70})[?.! ]*$/i.exec(query.trim());
  if(prior && missingClient && /\b(closings?|closed|sales)\b/i.test(prior) && !/\b(team|ghl|crm|payroll|call scoring)\b/i.test(missingClient[1]))return prior.split('\nClient requested:')[0]+'\nClient requested: '+missingClient[1].trim();
  const priorPerson=payrollPersonHint(prior);

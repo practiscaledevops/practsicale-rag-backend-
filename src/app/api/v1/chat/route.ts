@@ -926,7 +926,9 @@ export async function POST(req: Request) {
         dataStream.writeData({ type: "status", ...s });
 
       const completedGuidance=completedEvidence?await taskGuidance(ctx.orgId,query,scope):null;
-      const structuredGuidance=!completedEvidence&&!latestEvidence&&livePlan&&!livePlan.unsupported&&synthesis&&payrollAggregateOnly(query)?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:!deepAnalysis && (answerWordLimit(lastUser?.content??query)??Infinity)<=300}):null;
+      const structuredGuidance=!completedEvidence&&!latestEvidence&&livePlan&&!livePlan.unsupported&&payrollAggregateOnly(query)
+        ? synthesis ? await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:!deepAnalysis && (answerWordLimit(lastUser?.content??query)??Infinity)<=300}) : {chunks:[],warning:undefined}
+        : null;
       let out: OrchestrationOutput;
       if(latestEvidence||structuredGuidance||completedEvidence){
         const intent=heuristicIntent(query);if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode='copywriter';intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;

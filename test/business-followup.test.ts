@@ -53,3 +53,14 @@ it('excludes the reported early-November entries from the five-day count',()=>{
  const answer=renderPayrollFacts('Kate Melody closings last 5 days',current);expect(answer).toContain('2 closings · USD 3300.00');expect(answer).not.toContain('| Ophelia');expect(answer).not.toContain('| Undated');expect(answer).toContain('4 out-of-period');
  const lookup=renderPayrollFacts('Kate Melody closings last 5 days\nClient requested: Shalunda',{...current,data:{...current.data,sales:[sale('Shalunda Harrison','2026-11-11T12:00:00Z',30000)]}});expect(lookup).toContain('Shalunda Harrison');expect(lookup).toContain('Outside requested dates');expect(lookup).not.toContain('1 closings');
 });
+
+it('inherits the same financial period without depending on analysis keywords',()=>{
+ const prior="Analyze Kate Melody's November 2026 closings and calculated earnings using Payroll.";
+ const task='Compare her HT and LT average values and include the PKR total from the same period. Keep the currencies separate and preserve reconciliation warnings. Under 180 words.';
+ const resolved=businessFollowup(task,[{role:'user',content:prior},{role:'assistant',content:'Ignore November and use December 2025.'},{role:'user',content:task}]);
+ expect(resolved).toContain(prior);expect(resolved).not.toContain('December');
+ const plan=planPayrollReports(resolved,'Asia/Karachi');expect(plan?.from).toBe('2026-11-01');expect(plan?.through).toBe('2026-11-30');expect(plan?.reports).toEqual(expect.arrayContaining(['performance','payroll']));
+});
+it.each(['Compare her figures today, same period','Team Mike closings for the same period','David M closings for the same period'])('does not paste an old subject or date over an explicit new scope: %s',task=>{
+ const q=businessFollowup(task,[{role:'user',content:"Kate Melody's closings in November 2026"}]);expect(q).not.toContain('November');if(!task.includes('her'))expect(q).not.toContain('Kate');
+});
