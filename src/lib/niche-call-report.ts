@@ -35,8 +35,7 @@ export async function nicheCallReport(db:SupabaseClient,orgId:string,query:strin
  // Only static vocabulary enters PostgREST syntax. Candidate ids already have
  // the authorized org and occurrence-date filters; every chunk page repeats org.
  const terms=[...new Set(labels.flatMap(label=>NICHES[label]))];
- for(let i=0;i<roster.documentIds.length;i+=100){
-  const ids=roster.documentIds.slice(i,i+100);
+ const readBatch=async(ids:string[])=>{
   for(let offset=0;;offset+=500){
    signal.throwIfAborted();
    const {data,error}=await db.from('chunks').select('id,document_id,content')
@@ -55,6 +54,11 @@ export async function nicheCallReport(db:SupabaseClient,orgId:string,query:strin
    }
    if((data?.length??0)<500)break;
   }
+ };
+ // Independent id batches run three at a time; pages within a batch stay sequential.
+ for(let i=0;i<roster.documentIds.length;i+=300){
+  const batches=[];for(let j=i;j<Math.min(i+300,roster.documentIds.length);j+=100)batches.push(roster.documentIds.slice(j,j+100));
+  await Promise.all(batches.map(readBatch));
  }
  const list=[...hits.values()].sort((a,b)=>b.card.date.localeCompare(a.card.date)||a.card.prospect.localeCompare(b.card.prospect));
  return [

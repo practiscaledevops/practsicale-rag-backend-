@@ -26,3 +26,10 @@ it('reads all chunk pages, deduplicates repeated chunks, and distinguishes menti
 it('rejects incomplete inventory instead of returning zero',async()=>{m.roster.mockResolvedValue({complete:false});const {db}=database([]);await expect(nicheCallReport(db,'org',query,'UTC',new AbortController().signal)).rejects.toThrow('inventory');expect(db.from).not.toHaveBeenCalled();});
 it('rejects a failed later page instead of returning partial matches',async()=>{roster();const {db,b}=database([]);b.abortSignal.mockResolvedValue({data:null,error:{message:'timeout'}});await expect(nicheCallReport(db,'org',query,'UTC',new AbortController().signal)).rejects.toThrow('incomplete');});
 it('does not match DME inside an unrelated word',async()=>{roster();const {db}=database([[{id:'x',document_id:'d1',content:'badmedication'}]]);expect(await nicheCallReport(db,'org','Share DME calls in November 2026','UTC',new AbortController().signal)).toContain('Found 0 call records');});
+
+it('starts independent id batches concurrently without skipping pages',async()=>{
+ m.roster.mockResolvedValue({complete:true,totalMatched:201,documentIds:Array.from({length:201},(_,i)=>'d'+i),scorecardByDocument:new Map()});
+ const {db,b}=database([]);let active=0,max=0;const release:Array<()=>void>=[];
+ b.abortSignal.mockImplementation(()=>new Promise(resolve=>{active++;max=Math.max(max,active);release.push(()=>{active--;resolve({data:[],error:null});});if(release.length===3)release.forEach(done=>done());}));
+ await nicheCallReport(db,'org',query,'UTC',new AbortController().signal);expect(max).toBe(3);expect(b.in.mock.calls.map((args:any[])=>args[1].length)).toEqual([100,100,1]);
+});
