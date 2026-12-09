@@ -57,3 +57,20 @@ export function boundModel(model: LanguageModelV1): LanguageModelV1 {
     },
   } });
 }
+
+/** Reject on cancellation even when an SDK promise fails to settle. */
+export function abortableModelWork<T>(work:PromiseLike<T>,signal:AbortSignal):Promise<T>{
+ if(signal.aborted)return Promise.reject(signal.reason??new Error('MODEL_REPLY_TIMEOUT'));
+ return new Promise<T>((resolve,reject)=>{
+  const abort=()=>{cleanup();reject(signal.reason??new Error('MODEL_REPLY_TIMEOUT'));};
+  const cleanup=()=>signal.removeEventListener('abort',abort);
+  signal.addEventListener('abort',abort,{once:true});
+  Promise.resolve(work).then(value=>{cleanup();resolve(value);},error=>{cleanup();reject(error);});
+  if(signal.aborted)abort();
+ });
+}
+export async function* boundedModelText<T>(source:AsyncIterable<T>,signal:AbortSignal):AsyncGenerator<T>{
+ const iterator=source[Symbol.asyncIterator]();let finished=false;
+ try{for(;;){signal.throwIfAborted();const next=await abortableModelWork(iterator.next(),signal);if(next.done){finished=true;return;}yield next.value;}}
+ finally{if(!finished&&iterator.return)void Promise.resolve(iterator.return()).catch(()=>{});}
+}

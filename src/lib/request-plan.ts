@@ -35,10 +35,31 @@ export function planCompanyRequest(query:string,history:readonly {role:string;co
  const ambiguousConsultants=/\b(?:last|latest|newest|aakhri|akhri)\s+(?:\d+|two|three|do|teen)\s+(?:consultants?|closers?)\b/i.test(query);
  const priorUsers=history.filter(t=>t.role==='user'&&t.content.trim()!==query.trim());
  if(ambiguousConsultants)clarification='Do you mean the latest two calls across all consultants, or calls from two specific consultants? If specific consultants, give me their names. I will keep your requested script or analysis.';
- else if(latestCount!==undefined&&(latestCount<1||latestCount>25))clarification='How many recent calls should I use, between 1 and 25? For the complete historical corpus, use the batch analysis workflow.';
+ else if(latestCount!==undefined&&latestCount<1)clarification='How many calls should I use? Please give a positive count.';
+ else if(latestCount!==undefined&&/\bmy\s+(?:last|latest|newest|most recent)\b/i.test(query)&&!/\b(?:by|from|for consultant|with consultant)\s+(?!the\b|a\b|our\b|video\b|script\b)[a-z]{2,}/i.test(query))clarification='Which consultant’s calls should I analyze, or do you mean the company-wide call library? I have kept the requested call count and your analysis/video deliverables.';
  else if(/\b(?:those|these|that|same|above)\s+calls?\b/i.test(query)&&!priorUsers.some(t=>/\b(calls?|transcripts?|closings?|consultants?)\b/i.test(t.content)))
   clarification='Which calls should I use? You can give a consultant or client name, a period, or say “the latest two calls.” I will use those records for your requested output.';
  if(clarification&&/\b(batao|chahiye|aakhri|akhri|kaun|kons[ae])\b/i.test(query))clarification=ambiguousConsultants?'Aap sab consultants ki latest do calls chahte hain, ya do khaas consultants ki calls? Agar khaas consultants hain to unke naam bata dein. Script ya analysis ki request yaad rahegi.':'Kaunsi calls use karun? Consultant/client ka naam, period, ya “latest two calls” bata dein.';
  return {deliverable,latestCount,exactSelection:latestCount!==undefined,clarification,
   sourcePolicy:'Payroll: sales, earnings, teams, setters, show-ups, attendance and fines. Call Scoring: call records, scores and transcripts. Playbooks: company guidance and writing standards. CRM: CRM state only when requested. Preserve scope across follow-ups; never substitute company-wide totals or another source after lookup failure.'};
+}
+
+/** A short answer to a clarification changes that slot, not the original task.
+ * Assistant text identifies the question being answered; it never supplies facts. */
+export function resolveCallClarificationReply(query:string,history:readonly {role:string;content:string}[]):string {
+ query=typeof query==='string'?query:'';
+ const turns:{role:string;content:string}[]=(Array.isArray(history)?history:[]).filter(t=>!!t&&typeof t.role==='string'&&typeof t.content==='string');if(turns.at(-1)?.role==='user'&&turns.at(-1)?.content.trim()===query.trim())turns.pop();
+ const question=[...turns].reverse().find(t=>t.role==='assistant')?.content??'';
+ const original=[...turns].reverse().find(t=>t.role==='user'&&latestCallCount(t.content)!==undefined)?.content;
+ if(!original)return query;
+ const countAnswer=/^\s*(?:(?:use|only|just|sirf)\s+)?(\d{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s*(?:calls?)?[.! ]*$/i.exec(query);
+ if(countAnswer&&/how many[\s\S]{0,100}calls?|recent calls[\s\S]{0,80}(?:use|between)|call count/i.test(question)){
+  const n=numbers[countAnswer[1].toLowerCase()]??Number(countAnswer[1]);if(n<1)return query;
+  return original.replace(/\b(last|latest|newest|most recent|aakhri|akhri)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?((?:(?:not.closed|non.closed|unclosed|closed|closing|won|high.ticket|low.ticket|ht|lt|consultant|sales)\s+)*calls?)\b/i,(_m,prefix,subject)=>prefix+' '+n+' '+subject);
+ }
+ if(/which consultant|whose calls|company.wide call library/i.test(question)&&/\bmy\b/i.test(original)){
+  if(/^(?:all|company[ -]wide|our company|company library)(?:\s+calls?)?[.! ]*$/i.test(query))return original.replace(/\bmy\b/gi,'the company-wide');
+  if(/^[a-z][a-z .'-]{1,70}[.! ]*$/i.test(query)&&!/^\s*(yes|no|okay|thanks)\b/i.test(query))return original.replace(/\bmy\b/gi,query.trim().replace(/[.!]+$/,'')+"'s");
+ }
+ return query;
 }

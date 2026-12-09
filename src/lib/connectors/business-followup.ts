@@ -1,3 +1,4 @@
+import {resolveCallClarificationReply} from '@/lib/request-plan';
 import {payrollPersonHint} from './payroll-person';
 import { needsSynthesis } from '@/lib/response-guidance';
 /** Resolve narrow drill-down follow-ups from user turns only. Never use assistant prose as evidence. */
@@ -42,6 +43,7 @@ function inheritScope(query:string,prior:string){
 
 export function businessFollowup(query:string,turns:{role:string;content:string}[]){
  const users=turns.filter(t=>t.role==='user');if(users.at(-1)?.content===query)users.pop();
+ query=resolveCallClarificationReply(query,turns);
  const normalize=(s:string)=>{
    const words:Record<string,string>={hw:'how',mch:'much',earnd:'earned',eraned:'earned',earnned:'earned',clsoed:'closed',clsoings:'closings',closngs:'closings',salry:'salary',commision:'commission',mnth:'month',montth:'month',dis:'this',consulant:'consultant',consulants:'consultants'};
    return s.replace(/\b[a-z]+\b/gi,w=>words[w.toLowerCase()]??w).replace(/\bhowmuch\b/gi,'how much');

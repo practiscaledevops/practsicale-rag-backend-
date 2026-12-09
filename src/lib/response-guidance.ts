@@ -1,3 +1,4 @@
+import {resolvePayrollPerson} from '@/lib/connectors/payroll-person';
 import {requestedDeliverable} from '@/lib/request-plan';
 /** Reporting can be exact; advice and writing need synthesis over authorized evidence. */
 export function needsSynthesis(query: string): boolean {
@@ -22,13 +23,27 @@ export function payrollAggregateOnly(query: string): boolean {
 
 /** Keep the complete requested team aggregate; do not send unrelated client rows as advice context. */
 export function selectAdvisoryReport<T extends {report:string;data?:unknown}>(query:string,source:T):T {
- if(source.report!=='performance'||!needsSynthesis(query)||!source.data||typeof source.data!=='object')return source;
- const d=source.data as Record<string,unknown>;
- if(!Array.isArray(d.teams))return source;
- const matches=d.teams.filter((t:any)=>typeof t?.label==='string'&&query.toLowerCase().includes(t.label.toLowerCase()));
- if(matches.length!==1||/\b(each|clients?|prospects?|all teams|compare|comparison|versus|vs)\b/i.test(query))return source;
- return {...source,data:{teams:matches,company_outcome_warning:(d.summary as any)?.absent_shows??null,metric_definitions:{showed:'Payroll-reviewed show-ups',happened:'Elapsed meeting contacts, including non-show outcomes; not all scheduled bookings. The difference happened minus showed is not necessarily confirmed no-shows: unresolved or unfiled outcomes may remain',not_marked_as_show:'Elapsed meeting contacts minus reviewed show-ups. This complement includes unresolved or unfiled outcomes and is not a confirmed no-show count.',show_rate:'Reviewed show-ups divided by elapsed meeting contacts. Multiply by 100 to express a percentage.',booked:'Separate booking count; do not substitute it for the show-rate denominator'},evidence_selection:'Complete aggregate for the named team only. Other teams, individual bookings and sales rows are not supplied; no cause or individual outcome can be inferred.'}};
+ if(!needsSynthesis(query)||!source.data||typeof source.data!=='object')return source;
+ const d=source.data as Record<string,any>;
+ const detailTask=query.replace(/\b(?:do not|don't|without|avoid|omit|no)\s+(?:[a-z]+\s+){0,5}(?:clients?|prospects?)\b/gi,'');
+ const individual=/\b(?:each|every|all|individual)\s+(?:clients?|prospects?|deals?|closings?|appointments?)\b|\b(?:list|name|show|include|give)\s+(?:[a-z]+\s+){0,4}(?:clients?|prospects?)\b/i.test(detailTask);
+ if(source.report==='payroll'&&Array.isArray(d.bill?.people)){
+   const person=resolvePayrollPerson(query,d.bill.people.map((p:any)=>p.name));
+   if(person.matches.length===1)return {...source,data:{scope_person:person.matches[0],bill:{run_status:d.bill.run_status,last_recalculated_at:d.bill.last_recalculated_at,composition_reconciles:d.bill.composition_reconciles,people:d.bill.people.filter((p:any)=>p.name===person.matches[0])},evidence_selection:'Complete recorded payslip entries for the named person only. Company payroll totals and other employees are not supplied. Calculated earnings are not confirmation of cash paid.'}};
+ }
+ if(source.report!=='performance')return source;
+ const definitions={showed:'Payroll-reviewed show-ups',happened:'Elapsed meeting contacts, including non-show outcomes; not all scheduled bookings. The difference happened minus showed is not necessarily confirmed no-shows: unresolved or unfiled outcomes may remain',not_marked_as_show:'Elapsed meeting contacts minus reviewed show-ups. This complement includes unresolved or unfiled outcomes and is not a confirmed no-show count.',show_rate:'Reviewed show-ups divided by elapsed meeting contacts. Multiply by 100 to express a percentage.',booked:'Separate booking count; do not substitute it for the show-rate denominator'};
+ if(!individual&&Array.isArray(d.teams)){
+   const matches=d.teams.filter((t:any)=>typeof t?.label==='string'&&query.toLowerCase().includes(t.label.toLowerCase()));
+   if(matches.length&&!/\ball teams|company.wide\b/i.test(query))return {...source,data:{teams:matches,company_outcome_warning:d.summary?.absent_shows??null,metric_definitions:definitions,evidence_selection:'Complete aggregates for the named teams only. Individual bookings and sales rows are not supplied; no cause or individual outcome can be inferred.'}};
+ }
+ if(Array.isArray(d.consultants)&&Array.isArray(d.sales)){
+   const person=resolvePayrollPerson(query,[...d.consultants.map((c:any)=>c.label),...d.sales.map((s:any)=>s.owner)]);
+   if(person.matches.length===1){const name=person.matches[0];return {...source,data:{scope_person:name,consultants:d.consultants.filter((c:any)=>c.label===name).map((c:any)=>({label:c.label,closings:c.closings,usd_minor:c.usd_minor})),sales:d.sales.filter((s:any)=>s.owner===name),metric_definitions:definitions,company_outcome_warning:d.summary?.absent_shows??null,evidence_selection:'Complete source sales rows and closing aggregates for the named consultant only. Do not infer consultant booking/show-up attribution from these sales rows.'}};}
+ }
+ return source;
 }
+
 
 /** Leave generous token room while honoring an explicit short-draft word ceiling. */
 export function requestedAnswerTokenLimit(task:string,configured:number):number {

@@ -756,3 +756,12 @@ describe('shared request-planning boundary',()=>{
   expect(text).toContain('Which audience');expect(m.streamText).not.toHaveBeenCalled();
  });
 });
+
+it('closes a spending-limit failure even if the SDK finish promise never resolves',async()=>{
+ m.streamText.mockImplementationOnce((options:any)=>{
+  queueMicrotask(()=>options.onError({error:new Error('Request model budget reached')}));
+  return {textStream:{[Symbol.asyncIterator]:()=>({next:()=>new Promise(()=>{})})},finishReason:new Promise(()=>{}),usage:new Promise(()=>{})};
+ });
+ const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Write a supportive team message under 100 words'}]});
+ expect(text).toContain('model-spending limit');expect(text).toContain('conversation are preserved');
+});

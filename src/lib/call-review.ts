@@ -1,4 +1,4 @@
-import {latestCallCount} from '@/lib/request-plan';
+import {latestCallCount,resolveCallClarificationReply} from '@/lib/request-plan';
 // Structured "call review" retrieval — the EXHAUSTIVE path for a request that
 // names a date, a consultant, and/or a practice type and is about reviewing
 // calls. Normal retrieval is SEMANTIC: it surfaces the most relevant few calls,
@@ -841,7 +841,7 @@ export function resolveReviewFilterWithHistory(
   opts: { referenceDate: string; knownConsultants: string[]; timeZone?: string }
 ): CallReviewFilter {
   const parseOpts: ParseOpts = { referenceDate: opts.referenceDate, knownConsultants: opts.knownConsultants ?? [], timeZone: opts.timeZone };
-  const q = (query ?? "").trim();
+  const q = resolveCallClarificationReply(query,history).trim();
   const turns = (Array.isArray(history) ? history : []).filter(
     (t): t is ReviewHistoryTurn => !!t && typeof t.role === "string" && typeof t.content === "string"
   );
