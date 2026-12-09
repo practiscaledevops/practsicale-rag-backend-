@@ -37,5 +37,5 @@ it('starts independent id batches concurrently without skipping pages',async()=>
 it('uses indexed AND tokens as a superset candidate search, retaining exact source-text checks',async()=>{
  roster();const {db,b}=database([[{id:'x',document_id:'d1',content:'We operate a mental-health practice.'}]]);
  const result=await nicheCallReport(db,'org',query,'UTC',new AbortController().signal);
- expect(b.textSearch.mock.calls[0][1]).toContain('(mental & health)');expect(b.textSearch.mock.calls[0][2]).toMatchObject({type:'raw'});expect(result).toContain('| Behavioral health | 1 |');
+ expect(b.textSearch.mock.calls[0][1]).toContain('(mental & health)');expect(b.textSearch.mock.calls[0][2]).toMatchObject({config:'english'});expect(b.textSearch.mock.calls[0][2].type).toBeUndefined();expect(result).toContain('| Behavioral health | 1 |');
 });

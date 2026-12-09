@@ -40,7 +40,7 @@ export async function nicheCallReport(db:SupabaseClient,orgId:string,query:strin
    signal.throwIfAborted();
    const {data,error}=await db.from('chunks').select('id,document_id,content')
     .eq('org_id',orgId).eq('source_type','transcript').in('document_id',ids)
-    .textSearch('fts',terms.map(term=>'('+(term.match(/[a-z0-9]+/gi)??[]).join(' & ')+')').join(' | '),{type:'raw',config:'english'})
+    .textSearch('fts',terms.map(term=>'('+(term.match(/[a-z0-9]+/gi)??[]).join(' & ')+')').join(' | '),{config:'english'})
     .order('id',{ascending:true}).range(offset,offset+499).abortSignal(signal);
    if(error)throw Error('Niche source-text lookup incomplete');
    for(const row of data??[]){
