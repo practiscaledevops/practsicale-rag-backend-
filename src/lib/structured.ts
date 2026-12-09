@@ -79,8 +79,10 @@ export async function structured<T>(opts: StructuredOptions<T>): Promise<Structu
     maxTokens: opts.maxTokens ?? 2048,
   });
 
-  // 1. Native structured output.
-  try {
+  const schemaJson=zodSchema(opts.schema).jsonSchema;
+  const nativeAllowed=!/^gpt-/i.test(m.modelId??'')||hasStrictRequiredFields(schemaJson);
+  // 1. Native output only when the provider accepts this exact schema.
+  if(nativeAllowed)try {
     const { object } = await generateObject({
       model: m,
       schema: opts.schema,

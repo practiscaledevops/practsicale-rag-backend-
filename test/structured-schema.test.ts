@@ -6,7 +6,7 @@ vi.mock('ai',async orig=>({...await orig<typeof import('ai')>(),generateObject:m
 vi.mock('@/lib/llm',()=>({getModel:async()=>({modelId:'gpt-6-luna'})}));
 vi.mock('@/lib/demo/mode',()=>({isDemo:()=>false}));
 import {structured,hasStrictRequiredFields} from '@/lib/structured';
-beforeEach(()=>vi.clearAllMocks());
+beforeEach(()=>vi.resetAllMocks());
 it('avoids a guaranteed provider HTTP 400 for optional/default fields, supplies the real schema, and retains Zod defaults',async()=>{
  const schema=z.object({mode:z.string(),entities:z.array(z.string()).default([])});
  m.text.mockResolvedValue({text:'{"mode":"analysis"}'});
