@@ -33,3 +33,17 @@ it('uses one fresh grant per request, checking every report without broadening d
  const out=await readAdvisoryReports('Analyze Payroll',plan,'token',signal());expect(m.identity).toHaveBeenCalledTimes(1);expect(m.read).toHaveBeenCalledTimes(1);expect(out.map(r=>r.available)).toEqual([true,false]);
  m.identity.mockResolvedValue({email:'verified@example.com',permissions:[]});const next=await readAdvisoryReports('Analyze Payroll',plan,'token',signal());expect(next.every(r=>!r.available)).toBe(true);expect(m.identity).toHaveBeenCalledTimes(2);expect(m.read).toHaveBeenCalledTimes(1);
 });
+
+it('recovers an authorized source failure once and rechecks grants before retrying',async()=>{
+ m.identity.mockResolvedValue({email:'verified@example.com',permissions:['reporting.view']});
+ m.read.mockRejectedValueOnce(Error('source timeout')).mockResolvedValue({report:'performance',data:{value:127}});
+ const retry=vi.fn(),only={...plan,reports:['performance'] as ['performance']};
+ const result=await readAdvisoryReports('Coach Team Mike',only,'token',signal(),retry);
+ expect(result[0].available).toBe(true);expect(m.identity).toHaveBeenCalledTimes(2);expect(m.read).toHaveBeenCalledTimes(2);expect(retry).toHaveBeenCalledWith('performance');
+});
+it('does not reread when permission is revoked during recovery',async()=>{
+ m.identity.mockResolvedValueOnce({email:'verified@example.com',permissions:['reporting.view']}).mockResolvedValueOnce({email:'verified@example.com',permissions:[]});
+ m.read.mockRejectedValueOnce(Error('source timeout'));
+ const result=await readAdvisoryReports('Coach Team Mike',{...plan,reports:['performance']},'token',signal());
+ expect(result[0].available).toBe(false);expect(m.read).toHaveBeenCalledTimes(1);
+});

@@ -21,11 +21,11 @@ export function createChatAccessBatcher(db:()=>ReturnType<typeof supabaseAdmin>=
   const ids=tickets.map(t=>t.id);
   try{
    let value:BatchResult=null;
-   for(let attempt=0;attempt<2;attempt++){
+   for(let attempt=0;attempt<3;attempt++){
     const result=await db().rpc('resolve_chat_access_batch',{p_prefix:group.prefix,p_hash:group.hash,p_request_ids:ids}).abortSignal(AbortSignal.timeout(7000));
     if(!result.error){value=result.data as BatchResult;break;}
     const transient=['PGRST003','57014','53300','08006'].includes(result.error.code??'')||/abort|timeout|timed out|fetch failed/i.test(result.error.message??'');
-    if(attempt||!transient)throw Error('Access checks unavailable');
+    if(attempt===2||!transient)throw Error('Access checks unavailable');
     // The IDs stay identical. The database rechecks the current key and reuses
     // only the original per-request rate decision, never stale key scopes.
     await new Promise(r=>setTimeout(r,100+Math.floor(Math.random()*150)));

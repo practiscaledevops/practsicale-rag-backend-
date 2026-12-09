@@ -716,6 +716,7 @@ export async function POST(req: Request) {
       if (error instanceof Error && error.message === 'RETRIEVAL_DEADLINE') return 'The knowledge lookup took too long. No answer was inferred from incomplete records. Please retry with a narrower question.';
       if(error instanceof Error&&/request model budget|request budget|daily model budget/i.test(error.message))return 'The reply reached its model-spending limit before a verified answer was ready. Your prompt and conversation are preserved; retry with a larger request budget.';
       if(error instanceof Error&&(error.name==='TimeoutError'||error.message==='MODEL_REPLY_TIMEOUT'))return 'The model reply timed out before verification completed. Your prompt and conversation are preserved. Retry the same request; no partial or guessed answer was substituted.';
+      if(error instanceof Error&&error.message==='Model budget service unavailable')return 'Model-usage verification is temporarily unavailable. Your prompt and conversation are preserved. Retry the same request; this does not mean your API credits are exhausted.';
       return "The assistant hit an error while generating the answer. Please try again.";
     },
     execute: (dataStream) => withRequestBudget(body.modelBudgetUsd, () => withModelRequest(requestSignal, async () => {
@@ -904,7 +905,7 @@ export async function POST(req: Request) {
       const verificationPromptPromise=settings.features.faithfulnessCheck
         ? getActivePrompt(ctx.orgId,'faithfulness').then(prompt=>({prompt})).catch(()=>({prompt:null}))
         : Promise.resolve({prompt:null});
-      const liveReportsPromise=readAdvisoryReports(query,livePlan,req.headers.get('x-chatbot-user-token'),requestSignal);
+      const liveReportsPromise=readAdvisoryReports(query,livePlan,req.headers.get('x-chatbot-user-token'),requestSignal,report=>dataStream.writeData({type:'status',stage:'retrieval',label:'Retrying the authorized Payroll '+report+' report'}));
       // Attach a handler immediately; cancellation can reject while retrieval is still running.
       liveReportsPromise.catch(()=>{});
       // Older citation IDs help find the original evidence. The same scoped
