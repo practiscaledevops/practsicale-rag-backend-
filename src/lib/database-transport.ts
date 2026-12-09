@@ -19,15 +19,16 @@ export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch
   if(!pathname.startsWith('/rest/v1/')&&pathname!=='/auth/v1/user')return (fetcher??globalThis.fetch)(input,init);
   const original=init?.signal??(input instanceof Request?input.signal:undefined);
   const signal=AbortSignal.any([AbortSignal.timeout(30000),...(original?[original]:[])]);
-  const release=await acquire(signal);
+  const queuedAt=Date.now();const release=await acquire(signal);const acquiredAt=Date.now();let headersAt:number|undefined;let bodyAt:number|undefined;
   try{
-   const response=await (fetcher??globalThis.fetch)(input,{...init,signal});
-   const bytes=await response.arrayBuffer();const headers=new Headers(response.headers);
+   const response=await (fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store'});
+   headersAt=Date.now();
+   const bytes=await response.arrayBuffer();bodyAt=Date.now();const headers=new Headers(response.headers);
    // Native fetch has already decoded the wire representation.
    headers.delete('content-encoding');headers.delete('content-length');headers.delete('transfer-encoding');
    const noBody=[204,205,304].includes(response.status)||(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase()==='HEAD';
    return new Response(noBody?null:bytes,{status:response.status,statusText:response.statusText,headers});
-  }finally{release();}
+  }finally{release();if(Date.now()-queuedAt>2000)console.info('[db-transport] '+JSON.stringify({path:pathname,queueMs:acquiredAt-queuedAt,headersMs:headersAt?headersAt-acquiredAt:null,bodyMs:bodyAt&&headersAt?bodyAt-headersAt:null,totalMs:Date.now()-queuedAt,active,queued:waiting.length}));}
  };
 }
 export const databaseFetch=createDatabaseFetch();

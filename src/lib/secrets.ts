@@ -1,3 +1,4 @@
+import {inFlightRead} from '@/lib/connectors/inflight-read';
 // Provider API-key store — lets a super-admin set/rotate OpenAI, Anthropic,
 // Cohere and Exa (link capture, see ingest-adapters/exa.ts) keys from the
 // dashboard instead of via env + redeploy.
@@ -72,10 +73,15 @@ interface CacheEntry {
   at: number;
 }
 const cache = new Map<Provider, CacheEntry>();
+const epochs=new Map<Provider,number>();
 const TTL_MS = 30_000; // short TTL so a UI key change takes effect promptly
 
 /** Resolve a provider's key: in-process cache → DB (decrypted) → env var. */
 export async function getProviderKey(provider: Provider): Promise<string | undefined> {
+ const epoch=epochs.get(provider)??0;
+ return inFlightRead('provider-key:'+provider+':'+epoch,new AbortController().signal,()=>readProviderKey(provider,epoch));
+}
+async function readProviderKey(provider:Provider,epoch:number):Promise<string|undefined>{
   const now = Date.now();
   const hit = cache.get(provider);
   if (hit && now - hit.at < TTL_MS) return hit.value ?? envKey(provider);
@@ -94,7 +100,7 @@ export async function getProviderKey(provider: Provider): Promise<string | undef
       /* fall through to env */
     }
   }
-  cache.set(provider, { value, at: now });
+  if((epochs.get(provider)??0)===epoch)cache.set(provider, { value, at: now });
   return value ?? envKey(provider);
 }
 

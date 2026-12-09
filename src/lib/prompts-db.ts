@@ -1,3 +1,4 @@
+import {inFlightRead} from '@/lib/connectors/inflight-read';
 import {withPromptContract} from '@/lib/prompt-contracts';
 // Server-only: load the ACTIVE prompt for a use-case from the DB, falling back
 // to the built-in default. This is what wires the Prompt Studio to the runtime —
@@ -14,7 +15,7 @@ import { defaultPromptFor } from "@/lib/prompts";
  * built-in default when no active version exists or on any error, so the
  * pipeline never breaks because a prompt row is missing.
  */
-export async function getActivePrompt(orgId: string, useCase: string): Promise<string> {
+async function readActivePrompt(orgId: string, useCase: string): Promise<string> {
   try {
     const { data } = await supabaseAdmin()
       .from("prompts")
@@ -61,3 +62,6 @@ export async function getActivePrompts(
   }
   return Object.fromEntries(Object.entries(out).map(([useCase,content])=>[useCase,withPromptContract(useCase,content)]));
 }
+
+/** New reads after settlement still consult the active Prompt Studio version. */
+export function getActivePrompt(orgId:string,useCase:string):Promise<string>{return inFlightRead(JSON.stringify(['prompt',orgId,useCase]),new AbortController().signal,()=>readActivePrompt(orgId,useCase));}

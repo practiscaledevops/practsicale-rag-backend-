@@ -1,3 +1,4 @@
+import {inFlightRead} from '@/lib/connectors/inflight-read';
 // RAG pipeline settings — the single source of truth for every tunable knob in
 // the Brain's retrieval + generation pipeline. Persisted per-org as
 // app_settings.data (jsonb) so the dashboard Settings page can change behaviour
@@ -220,7 +221,7 @@ export function mergeSettings(raw: unknown): RagSettings {
  * Load the org's RagSettings. Never throws — a missing row or read error
  * resolves to DEFAULT_SETTINGS so the pipeline always has a usable config.
  */
-export async function loadSettings(
+async function readSettings(
   orgId: string,
   db?: SupabaseClient
 ): Promise<{ settings: RagSettings; updatedAt: string | null }> {
@@ -263,4 +264,9 @@ export async function saveSettings(
   // running on the old settings.
   if (error) throw new Error(`settings save failed: ${error.message}`);
   return settings;
+}
+
+/** Share only an unfinished configuration read, never a completed settings snapshot. */
+export function loadSettings(orgId:string,db?:SupabaseClient):Promise<{settings:RagSettings;updatedAt:string|null}>{
+ return db?readSettings(orgId,db):inFlightRead('settings:'+orgId,new AbortController().signal,()=>readSettings(orgId));
 }

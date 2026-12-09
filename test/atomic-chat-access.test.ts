@@ -1,0 +1,10 @@
+import {it,expect,vi} from 'vitest';
+const m=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn()}));vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({rpc:m.rpc,from:m.from})}));
+import {resolveContext} from '@/lib/auth/context';import {requireCapability} from '@/lib/auth/scope';import {generateApiKey} from '@/lib/auth/keys';
+it('checks the secret hash and preserves scope and rate denial in one RPC without another usage write',async()=>{
+ const generated=generateApiKey('test');const key={id:'key',org_id:'org-a',key_hash:generated.hash,capabilities:[],source_types:['document'],data_source_ids:['source-a'],collection_ids:[],rate_limit_per_min:120,expires_at:null,revoked_at:null,request_count:10};
+ m.rpc.mockReturnValue({abortSignal:async()=>({data:{key,rateLimit:{ok:false,limit:120,remaining:0,retryAfter:60}},error:null})});const result=await resolveContext(new Request('https://brain.test/api/v1/chat',{headers:{authorization:'Bearer '+generated.secret}}),{takeRateSlot:true});
+ expect(result.orgId).toBe('org-a');expect(result.key.source_types).toEqual(['document']);expect(result.rateLimit?.ok).toBe(false);expect(m.from).not.toHaveBeenCalled();expect(()=>requireCapability(result.key,'chat')).toThrow();
+ m.rpc.mockReturnValue({abortSignal:async()=>({data:{key:{...key,key_hash:'0'.repeat(64)},rateLimit:{ok:true}},error:null})});await expect(resolveContext(new Request('https://brain.test',{headers:{authorization:'Bearer '+generated.secret}}),{takeRateSlot:true})).rejects.toThrow('Invalid API key');
+});
+it('fails closed for unavailable access service and revoked keys',async()=>{const key=generateApiKey('test');const req=()=>new Request('https://brain.test',{headers:{authorization:'Bearer '+key.secret}});m.rpc.mockReturnValue({abortSignal:async()=>({data:null,error:{code:'PGRST003'}})});await expect(resolveContext(req(),{takeRateSlot:true})).rejects.toMatchObject({status:503});m.rpc.mockReturnValue({abortSignal:async()=>({data:{key:{key_hash:key.hash,revoked_at:'2026-01-01'}},error:null})});await expect(resolveContext(req(),{takeRateSlot:true})).rejects.toMatchObject({status:403});});

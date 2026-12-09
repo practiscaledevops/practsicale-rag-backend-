@@ -233,14 +233,14 @@ export async function POST(req: Request) {
 
   let ctx;
   try {
-    ctx = await resolveContext(req);
+    ctx = await resolveContext(req,{takeRateSlot:true});
     requireCapability(ctx.key, "chat");
   } catch (e) {
     const err = e as AuthError;
     return Response.json({ error: err.message }, { status: err.status ?? 401 });
   }
 
-  const rl = await checkRateLimit(ctx.key.id, ctx.key.rate_limit_per_min);
+  const rl = ctx.rateLimit ?? await checkRateLimit(ctx.key.id, ctx.key.rate_limit_per_min);
   if (!rl.ok) {
     return Response.json(
       { error: "Rate limit exceeded. Try again shortly." },

@@ -1,3 +1,4 @@
+import type {RateLimitResult} from '@/lib/ratelimit';
 // Request authentication and org resolution.
 //
 // RULE (see CLAUDE.md): org_id is resolved HERE, server-side, from the API key
@@ -26,6 +27,7 @@ export interface ApiKeyRecord {
 }
 
 export interface RequestContext {
+  rateLimit?: RateLimitResult;
   orgId: string;
   key: ApiKeyRecord;
 }
@@ -53,12 +55,25 @@ function bearer(req: Request): string {
  * Looks the key up by its non-secret prefix, then compares the hash in constant
  * time. Rejects revoked or expired keys. Returns the org and the key's scope.
  */
-export async function resolveContext(req: Request): Promise<RequestContext> {
+export async function resolveContext(req: Request, options?:{takeRateSlot?:boolean}): Promise<RequestContext> {
   const secret = bearer(req);
   if (!secret.startsWith("psk_")) throw new AuthError("Invalid API key");
 
   const db = supabaseAdmin();
   const prefix = keyPrefix(secret);
+  if(options?.takeRateSlot){
+    const providedHash=hashApiKey(secret);
+    const {data,error}=await db.rpc('resolve_chat_access',{p_prefix:prefix,p_hash:providedHash}).abortSignal(AbortSignal.any([req.signal,AbortSignal.timeout(15000)]));
+    if(error)throw new AuthError('Access checks are temporarily unavailable. Please retry.',503);
+    const value=data as {key?:ApiKeyRecord;rateLimit?:RateLimitResult}|null;
+    const key=value?.key;
+    if(!key||!hashesEqual(key.key_hash,providedHash))throw new AuthError('Invalid API key');
+    if(key.revoked_at)throw new AuthError('API key has been revoked',403);
+    if(key.expires_at&&new Date(key.expires_at)<=new Date())throw new AuthError('API key has expired',403);
+    if(!value?.rateLimit||typeof value.rateLimit.ok!=='boolean')throw new AuthError('Access checks are temporarily unavailable. Please retry.',503);
+    return {orgId:key.org_id,key,rateLimit:value.rateLimit};
+  }
+
 
   const { data, error } = await db
     .from("api_keys")
