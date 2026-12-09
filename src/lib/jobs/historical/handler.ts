@@ -47,7 +47,7 @@ export const historicalAnalysisHandler:JobHandler={
  if(previous&&previous.fingerprint!==fingerprint)throw Error('Transcript changed after checkpoint; previous partial result retained, no mixed-version analysis');
  const result:CallAnalysis & {attempted:number[]}={documentId,card:task.input.card as CallAnalysis['card'],metadata:source.metadata,segments:previous?.segments??[],segmentCount:parts.length,missingTranscript:parts.length===0,fingerprint,attempted:previous?.attempted??[]};
  if(!parts.length)return result;
- const model=await getModel(job.type==='call_research'?'recommended':'fast');const total=Number(task.input.budgetUsd);if(!Number.isFinite(total)||total<=0||total>(job.type==='call_research'?1000:1))throw Error('Invalid audit task budget');
+ const model=await getModel('fast');const verificationModel=job.type==='call_research'?await getModel('recommended'):model;const total=Number(task.input.budgetUsd);if(!Number.isFinite(total)||total<=0||total>(job.type==='call_research'?1000:1))throw Error('Invalid audit task budget');
  for(let index=0;index<parts.length;index++){
   if(result.segments.some(s=>s.index===index))continue;
   if(context?.deadlineAt&&Date.now()>context.deadlineAt-110000){await checkpoint(task,result,true);return {...result,continuation:true};}
@@ -58,9 +58,9 @@ export const historicalAnalysisHandler:JobHandler={
   result.attempted.push(index);await checkpoint(task,result,true);
   try{
    const finding=await (job.type==='call_research'?withTaskBudget:withRequestBudget)(Math.floor(total/parts.length*1e8)/1e8,async()=>{
-    return verifiedSegment(model,{callId:documentId,card:result.card,sourceMetadata:source.metadata,segment:index+1,totalSegments:parts.length},evidenceChunks);
+    return verifiedSegment(model,{callId:documentId,card:result.card,sourceMetadata:source.metadata,segment:index+1,totalSegments:parts.length},evidenceChunks,verificationModel);
    });result.segments.push({index,finding});
-  }catch(error){result.segments.push({index,error:error instanceof Error&&/budget|Unsupported extraction/i.test(error.message)?error.message.slice(0,500):error instanceof Error&&/Evidence quote|Timestamp absent|Reporting judgment/.test(error.message)?'Literal source evidence could not be validated after repair. No findings accepted.':'Segment provider or evidence validation failed. No findings accepted.'});}
+  }catch(error){result.segments.push({index,error:error instanceof Error&&/budget|Unsupported extraction/i.test(error.message)?error.message.slice(0,500):error instanceof Error&&/Evidence quote|Timestamp absent|Reporting judgment/.test(error.message)?'Literal source evidence could not be validated after repair. No findings accepted.':'Segment provider or evidence validation failed ('+(error instanceof Error?error.name.replace(/[^a-z0-9]/gi,'').slice(0,48):'unknown')+'). No findings accepted.'});}
   await checkpoint(task,result,true);
  }
  return result;
