@@ -29,3 +29,10 @@ it('does not hijack general creative briefs or Reports A–H into generic call r
 });
 
 it('routes all calls within a named niche to saved research as well as an unqualified all-call request',()=>expect(needsCallResearchJob('Analyze all Assisted Living calls by Kate Melody on December 8, 2026 and create a video script')).toBe(true));
+
+it('enforces the entire requested word limit, including any evidence notes, before verifying and releasing a draft',async()=>{
+ m.readers=['a','b'].map(id=>({status:'completed',input:{documentId:id},result:call(id)}));
+ m.text.mockResolvedValueOnce({text:'word '.repeat(165),finishReason:'stop'}).mockResolvedValueOnce({text:'word '.repeat(120),finishReason:'stop'});
+ const r=await callResearchHandler.runTask({...job,params:{...job.params,query:job.params.query+' Under 160 words.'}},task) as any;
+ expect(r.verified).toBe(true);expect(r.answer.trim().split(/\s+/)).toHaveLength(120);expect(m.text).toHaveBeenCalledTimes(2);
+});

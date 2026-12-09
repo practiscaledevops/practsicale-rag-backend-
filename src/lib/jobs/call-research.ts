@@ -1,3 +1,4 @@
+import {answerWordLimit,answerWords} from '@/lib/answer-length';
 /** Durable map/reduce for a call-grounded deliverable, separate from Reports A–H. */
 import {generateText,generateObject} from 'ai';
 import {z} from 'zod';
@@ -47,14 +48,18 @@ export const callResearchHandler:JobHandler={
   const calls=readers.flatMap(t=>t.result&&typeof t.result==='object'&&'documentId' in t.result?[t.result as CallAnalysis]:[]);
   const evidence=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   if(!evidence.report.coverage.complete)return {error:'Some selected transcripts or segments are incomplete. Findings are saved with coverage; no complete-period claim or invented draft was substituted.'};
-  const query=String(job.params.query),scope=job.params.scope as ScopeFilters;
+  const query=String(job.params.query),wordLimit=answerWordLimit(query),scope=job.params.scope as ScopeFilters;
   const guidance=await taskGuidance(job.org_id,query,scope);
   await saveAttempt(task);
   return withTaskBudget(Number(task.input.budgetUsd),async()=>{
    const model=await getModel('recommended');
    const prompt=JSON.stringify({request:query,selectionLimitation:job.params.selectionLimitation,callEvidence:evidence.context,guidance:guidance.chunks.map(c=>({id:c.id,content:c.content})),guidanceWarning:guidance.warning});
-   const generated=await generateText({model,system:RESPONSE_GUIDANCE+' Deliver the requested analysis, coaching or finished writing, not Reports A–H. State any selection limitation outside public-facing copy. Cite supplied evidence IDs for factual analysis. Do not claim every unique concern was shown or semantically consolidated. A concern occurring most often in these exact label groups is not necessarily the most common real-world concern. Never put client identities or confidential figures in public-facing writing.',prompt,maxTokens:requestedAnswerTokenLimit(query,16000),maxRetries:0,abortSignal:AbortSignal.timeout(75000)});
+   let generated=await generateText({model,system:(wordLimit?'OUTPUT LIMIT: The ENTIRE answer, including headings, citations and evidence notes, must contain at most '+wordLimit+' whitespace-separated words. Aim for '+Math.floor(wordLimit*0.8)+'. ':'')+RESPONSE_GUIDANCE+' Deliver the requested analysis, coaching or finished writing, not Reports A–H. State any selection limitation outside public-facing copy. Cite supplied evidence IDs for factual analysis. Do not claim every unique concern was shown or semantically consolidated. A concern occurring most often in these exact label groups is not necessarily the most common real-world concern. Never put client identities or confidential figures in public-facing writing.',prompt,maxTokens:requestedAnswerTokenLimit(query,16000),maxRetries:0,abortSignal:AbortSignal.timeout(75000)});
    if(generated.finishReason==='length')return {error:'The requested draft exceeded its generation allowance. The incomplete draft is retained, not presented as a complete result.',partialDraft:generated.text};
+   if(wordLimit&&answerWords(generated.text)>wordLimit){
+    generated=await generateText({model,system:RESPONSE_GUIDANCE+' Shorten the draft without removing material qualifications. Entire output, including headings and notes, must be at most '+wordLimit+' whitespace-separated words. Aim for '+Math.floor(wordLimit*0.8)+'. Output the revised finished draft only.',prompt:JSON.stringify({evidence:JSON.parse(prompt),draft:generated.text,actualWords:answerWords(generated.text)}),maxTokens:requestedAnswerTokenLimit(query,4000),maxRetries:0,abortSignal:AbortSignal.timeout(30000)});
+    if(generated.finishReason==='length'||answerWords(generated.text)>wordLimit)return {error:'The draft could not meet the requested word limit after one correction. The incomplete draft is retained for review.',partialDraft:generated.text};
+   }
    const verified=await generateObject({model,schema:z.object({supported:z.boolean(),issues:z.array(z.string())}),system:'Verify the answer against supplied evidence. Reject invented facts, overclaimed coverage, unsupported company promises and leaked client identities in public-facing copy. Recommendations and creative wording are proposals, not factual claims requiring a transcript quote. Return specific issues.',prompt:JSON.stringify({evidence:JSON.parse(prompt),answer:generated.text}),maxTokens:1200,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});
    return verified.object.supported?{answer:generated.text,verified:true}:{error:'Generated claims did not pass source verification.',issues:verified.object.issues};
   });
