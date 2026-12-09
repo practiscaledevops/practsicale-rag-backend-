@@ -3,7 +3,7 @@ import {generateText,generateObject} from 'ai';
 import {z} from 'zod';
 import {supabaseAdmin} from '@/lib/supabase';
 import {getModel} from '@/lib/llm';
-import {withRequestBudget} from '@/lib/request-budget';
+import {withTaskBudget} from '@/lib/request-budget';
 import {taskGuidance} from '@/lib/task-guidance';
 import {RESPONSE_GUIDANCE,requestedAnswerTokenLimit} from '@/lib/response-guidance';
 import {requireWorkerSourcePermission} from '@/lib/connectors/source-access';
@@ -35,7 +35,7 @@ export const callResearchHandler:JobHandler={
   const selected=job.params.selectedCalls as {documentId:string;card:CallAnalysis['card']}[];
   const budget=Number(job.params.maxBudgetUsd);
   if(!selected?.length||!Number.isFinite(budget)||budget<=0)throw Error('Call selection and budget required');
-  return [...selected.map((r,i)=>({label:'Read call '+(i+1)+' of '+selected.length,input:{documentId:r.documentId,card:r.card,budgetUsd:Math.floor(Math.min(1,budget*0.8/selected.length)*1e8)/1e8}})),{label:'Compose and verify requested deliverable',input:{phase:'compose',budgetUsd:Math.min(1,budget*0.2)}}];
+  return [...selected.map((r,i)=>({label:'Read call '+(i+1)+' of '+selected.length,input:{documentId:r.documentId,card:r.card,budgetUsd:Math.floor(Math.min(1000,budget*0.8/selected.length)*1e8)/1e8}})),{label:'Compose and verify requested deliverable',input:{phase:'compose',budgetUsd:Math.min(1000,budget*0.2)}}];
  },
  async runTask(job,task,context){
   if(task.input.phase!=='compose')return historicalAnalysisHandler.runTask(job,task,context);
@@ -50,7 +50,7 @@ export const callResearchHandler:JobHandler={
   const query=String(job.params.query),scope=job.params.scope as ScopeFilters;
   const guidance=await taskGuidance(job.org_id,query,scope);
   await saveAttempt(task);
-  return withRequestBudget(Number(task.input.budgetUsd),async()=>{
+  return withTaskBudget(Number(task.input.budgetUsd),async()=>{
    const model=await getModel('recommended');
    const prompt=JSON.stringify({request:query,selectionLimitation:job.params.selectionLimitation,callEvidence:evidence.context,guidance:guidance.chunks.map(c=>({id:c.id,content:c.content})),guidanceWarning:guidance.warning});
    const generated=await generateText({model,system:RESPONSE_GUIDANCE+' Deliver the requested analysis, coaching or finished writing, not Reports A–H. State any selection limitation outside public-facing copy. Cite supplied evidence IDs for factual analysis. Do not claim every unique concern was shown or semantically consolidated. A concern occurring most often in these exact label groups is not necessarily the most common real-world concern. Never put client identities or confidential figures in public-facing writing.',prompt,maxTokens:requestedAnswerTokenLimit(query,16000),maxRetries:0,abortSignal:AbortSignal.timeout(75000)});
@@ -64,6 +64,6 @@ export const callResearchHandler:JobHandler={
   const research=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   const draft=tasks.find(t=>t.input.phase==='compose');
   const output=draft?.result as {answer?:string;verified?:boolean;error?:string;partialDraft?:string}|null;
-  return {status:research.report.coverage.complete&&output?.verified?'completed':'partial',result:{...research.report,researchContext:research.context,deliverable:output?.verified?output.answer:null,deliverableError:output?.error??draft?.error??null,partialDraft:output?.partialDraft??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,budget:{maxBudgetUsd:job.params.maxBudgetUsd,note:'80% allocated across transcript readers; 20% for composition and verification. Each task cap is at most USD 1; unused allocations are not re-spent.'}}};
+  return {status:research.report.coverage.complete&&output?.verified?'completed':'partial',result:{...research.report,researchContext:research.context,deliverable:output?.verified?output.answer:null,deliverableError:output?.error??draft?.error??null,partialDraft:output?.partialDraft??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,budget:{maxBudgetUsd:job.params.maxBudgetUsd,note:'80% allocated across transcript readers; 20% for composition and verification. Unused allocations are not re-spent; public chat request caps are unchanged.'}}};
  }
 };
