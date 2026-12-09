@@ -10,3 +10,9 @@ it('keeps requested earnings and prior facts for a rewrite or a combined metric 
  expect(planPayrollReports(prior+'\nFollow-up requested: Compare her HT and LT average values and earnings.','Asia/Karachi')?.reports).toContain('payroll');
  expect(planPayrollReports(prior,'Asia/Karachi')?.reports).toEqual(expect.arrayContaining(['payroll','performance']));
 });
+
+it('preserves requested currency and rough earnings wording when narrowing an average follow-up',()=>{
+ for(const task of ['Compare her HT and LT average values and include the PKR total.','Compare her HT and LT average values and her earnned amount.']){
+  expect(planPayrollReports(prior+'\nFollow-up requested: '+task,'Asia/Karachi')?.reports).toContain('payroll');
+ }
+});

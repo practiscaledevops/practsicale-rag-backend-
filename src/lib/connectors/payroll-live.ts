@@ -76,7 +76,7 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
   // cannot establish its denominator and is unnecessary unless pay is requested.
   const followup=query.includes('Follow-up requested:')?query.split('Follow-up requested:').at(-1)!:null;
   if(followup&&/\b(?:average|avg|mean)\b/i.test(followup)&&ticketType.test(followup)
-    &&!personalPay.test(followup)&&!/\b(?:fines?|bonuses?|attendance|setters?|show[ -]?rate)\b/i.test(followup)){
+    &&!personalPay.test(followup)&&!/\b(?:pkr|rupees?|currenc(?:y|ies)|earn\w*|commis\w*|fines?|bonuses?|attendance|setters?|show[ -]?rate)\b/i.test(followup)){
     reports.clear();reports.add('performance');
   }
   if (!reports.size) return null;
