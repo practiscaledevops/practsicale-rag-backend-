@@ -8,3 +8,21 @@ const row={type:'call_research',status:'completed',params:{apiKeyId:'key',reques
 function db(data:any){const q:any={select:()=>q,eq:()=>q,maybeSingle:async()=>({data,error:null})};return {from:()=>q} as any;}
 it('loads server-stored context under the same organization, key and source identity',async()=>{expect(await readCompletedResearch(db(row),'org','key','verified',id,scope)).toHaveProperty('completedDraft','Verified draft');});
 it.each([{key:'other',email:'verified',scope},{key:'key',email:'other',scope},{key:'key',email:'verified',scope:{...scope,sourceTypes:['transcript']}}])('denies changed identity or scope rather than leaking historical evidence: %j',async x=>{await expect(readCompletedResearch(db(row),'org',x.key,x.email,id,x.scope)).rejects.toThrow();});
+
+it('preserves saved canonical concern counts, memberships and source qualifications for edits',async()=>{
+ const semantic={groups:[{id:'canonical',label:'Unclear service scope',count:2,denominator:5,callIds:['a','b'],verifiedSemanticJudgment:true}],coverage:{rawGroups:3,processedGroups:3,verifiedGroups:2,separateFallbackGroups:1,complete:true},definition:'Bounded candidates do not prove global semantic equivalence.',receipts:[{warning:'One uncertain concern was retained separately.'}]};
+ const context={coverage:{complete:true},statistics:{department:{eligibleCalls:5}},limitations:['These are call records, not unique opportunities.']};
+ const stored={...row,result:{...row.result,researchContext:context,semanticConcerns:semantic,selectionLimitation:'Verified recording times only.'}};
+ const answer=await readCompletedResearch(db(stored),'org','key','verified',id,scope);
+ expect(answer.research.semanticConcerns).toEqual(semantic);
+ expect(answer.research.statistics).toEqual(context.statistics);
+ expect(answer.research.limitations).toEqual(context.limitations);
+ expect(answer.selectionLimitation).toBe('Verified recording times only.');
+ expect(answer.note).toContain('not a fresh call or CRM query');
+ expect(stored.result.researchContext).toEqual(context);
+});
+it('does not invent semantic classifications for an older saved result',async()=>{
+ const answer=await readCompletedResearch(db(row),'org','key','verified',id,scope);
+ expect(answer.research.semanticConcerns).toBeNull();
+ expect(answer.research.coverage).toEqual({complete:true});
+});

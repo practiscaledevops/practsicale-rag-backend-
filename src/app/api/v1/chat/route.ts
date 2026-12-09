@@ -1,3 +1,4 @@
+import {resolveVerificationModel} from '@/lib/verification-model';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
@@ -695,8 +696,9 @@ export async function POST(req: Request) {
   ]);
   const modelId = resolvedModel.modelId;
   const provider = modelId.startsWith("claude") ? "anthropic" : "openai";
-  // Keep verification on the selected model: do not silently upgrade economical OpenAI replies to an expensive tier.
-  const verifierModel = modelId;
+  // Resolve an independent judge once; the user-selected writer remains unchanged.
+  const resolvedVerifierModel = await resolveVerificationModel(modelId,resolvedModel);
+  const verifierModel = resolvedVerifierModel.modelId;
   const shouldDetectLearning = settings.features.learningDetection && gates.learning && looksLikeLearning(query);
   const backendSetupMs = Date.now() - startedAt;
 
@@ -1320,8 +1322,8 @@ export async function POST(req: Request) {
             fp ??= (await verificationPromptPromise).prompt ?? undefined;
             if(!fp)return null;
             return checkFaithfulness(context + performanceSection + (hasAttachments ? attachmentBlock : "") + recalledScopeContext, text, fp, verifierModel,
-              AbortSignal.timeout(verificationTimeoutMs(modelId,shortAnswer,deadline-Date.now()-5000)),
-              verificationTask, resolvedModel);
+              AbortSignal.timeout(verificationTimeoutMs(verifierModel,shortAnswer,deadline-Date.now()-5000)),
+              verificationTask, resolvedVerifierModel);
           },
           canRepair: () => Date.now() < deadline - 80_000,
           repair: async (text, unsupported, fabricated) => {

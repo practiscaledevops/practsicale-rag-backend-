@@ -12,5 +12,5 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
  const same=(a:unknown,b:string[])=>Array.isArray(a)&&JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
  const old=r.data.params.scope;
  if(!old||!same(old.sourceTypes,scope.sourceTypes)||!same(old.dataSourceIds,scope.dataSourceIds)||!same(old.collectionIds,scope.collectionIds))throw Error('Source scope changed; reopen the result under its authorized scope.');
- return {verifiedAt:r.data.finished_at,selectionLimitation:r.data.result.selectionLimitation,request:r.data.result.request,completedDraft:r.data.result.deliverable,research:r.data.result.researchContext,note:'Completed job evidence snapshot, not a fresh call or CRM query. Use for the requested edit; do not present it as current live data.'};
+ return {verifiedAt:r.data.finished_at,selectionLimitation:r.data.result.selectionLimitation,request:r.data.result.request,completedDraft:r.data.result.deliverable,research:{...r.data.result.researchContext,semanticConcerns:r.data.result.semanticConcerns??r.data.result.researchContext.semanticConcerns??null},note:'Completed job evidence snapshot, not a fresh call or CRM query. Use for the requested edit; do not present it as current live data.'};
 }

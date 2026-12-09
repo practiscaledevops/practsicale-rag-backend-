@@ -1,0 +1,12 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+const m=vi.hoisted(()=>({key:vi.fn(),model:vi.fn()}));
+vi.mock('@/lib/secrets',()=>({getProviderKey:m.key}));
+vi.mock('@/lib/llm',()=>({getModel:m.model}));
+import {resolveVerificationModel} from '@/lib/verification-model';
+const haiku={modelId:'claude-haiku-4-5'} as any,sol={modelId:'gpt-6.1-sol'} as any;
+beforeEach(()=>{vi.clearAllMocks();m.key.mockResolvedValue('fixture-configured-key');m.model.mockResolvedValue(sol);});
+it('independently checks Haiku answers without replacing the user-selected writer',async()=>{const judge=await resolveVerificationModel(haiku.modelId,haiku);expect(judge).toBe(sol);expect(haiku.modelId).toBe('claude-haiku-4-5');expect(m.key).toHaveBeenCalledWith('openai');expect(m.model).toHaveBeenCalledTimes(1);expect(m.model).toHaveBeenCalledWith('gpt-6.1-sol');});
+it.each(['gpt-6.1-sol','gpt-6-luna','claude-sonnet-4-6','claude-opus-5'])('does not introduce extra credentials or model changes for %s',async id=>{const selected={modelId:id} as any;expect(await resolveVerificationModel(id,selected)).toBe(selected);expect(m.key).not.toHaveBeenCalled();expect(m.model).not.toHaveBeenCalled();});
+it('retains the existing judge in Anthropic-only installations without assuming Sonnet access',async()=>{m.key.mockResolvedValue(undefined);expect(await resolveVerificationModel(haiku.modelId,haiku)).toBe(haiku);expect(m.model).not.toHaveBeenCalled();});
+it('does not turn unavailable credential metadata into unverified certification',async()=>{m.key.mockRejectedValue(Error('metadata unavailable'));expect(await resolveVerificationModel(haiku.modelId,haiku)).toBe(haiku);expect(m.model).not.toHaveBeenCalled();});
+it.each(['gpt-4o-mini','gpt-4o'])('uses the independent configured judge for the observed self-verification failure on %s',async id=>{const selected={modelId:id} as any;expect(await resolveVerificationModel(id,selected)).toBe(sol);expect(selected.modelId).toBe(id);expect(m.model).toHaveBeenCalledWith('gpt-6.1-sol');});

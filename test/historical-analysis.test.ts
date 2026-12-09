@@ -45,3 +45,17 @@ it('automatic usage can recover only the known local preflight refusal and prese
 
 it('retries one explicit provider overload and still independently verifies the recovered findings',async()=>{m.generate.mockRejectedValueOnce({statusCode:503,code:'server_is_overloaded'}).mockResolvedValueOnce({object:finding}).mockResolvedValueOnce({object:{supported:true,issues:[]}});const result=await historicalAnalysisHandler.runTask(job,task) as CallAnalysis;expect(result.segments[0].finding).toBeTruthy();expect(m.generate).toHaveBeenCalledTimes(3);});
 it('does not repeat a provider timeout with unknown paid outcome',async()=>{m.generate.mockRejectedValue(Object.assign(new Error('Timeout'),{name:'TimeoutError',statusCode:504}));const result=await historicalAnalysisHandler.runTask(job,task) as CallAnalysis;expect(result.segments[0].finding).toBeUndefined();expect(m.generate).toHaveBeenCalledTimes(1);});
+
+it('automatically requeues an incomplete segment, preserves successful siblings, and uses stronger extraction on recovery',async()=>{
+ const source=await loadHistoricalTranscript('org','call'),prior={...call('call'),metadata:source.metadata,fingerprint:digest(JSON.stringify(source)),segments:[{index:0,error:'Unsupported extraction after bounded repair: wrong speaker'}],attempted:[0],segmentAttempts:{0:1},failureHistory:[{index:0,attempt:1,error:'Unsupported extraction after bounded repair: wrong speaker',unknownPaidOutcome:false}]};
+ m.model.mockImplementation(async(tier:string)=>({modelId:tier}));m.generate.mockImplementation(async(options:any)=>({object:'supported' in options.schema.shape?{supported:true,issues:[]}:finding}));
+ const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research',params:{...job.params,budgetMode:'automatic'}},{...task,result:prior});
+ expect(result.segments[0].finding).toBeTruthy();expect(result.segmentAttempts[0]).toBe(2);expect(m.generate.mock.calls[0][0].model.modelId).toBe('recommended');expect(result.failureHistory).toHaveLength(1);
+});
+it('automatically yields a transient failed segment for recovery while retaining unknown paid reservations in history',async()=>{
+ m.generate.mockRejectedValue(Object.assign(new Error('provider timeout'),{name:'TimeoutError'}));const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research',params:{...job.params,budgetMode:'automatic'}},task);expect(result.continuation).toBe(true);expect(result.segmentAttempts[0]).toBe(1);expect(result.failureHistory[0].unknownPaidOutcome).toBe(true);
+});
+it('does not repeat a segment after the third automatic attempt',async()=>{
+ const source=await loadHistoricalTranscript('org','call'),prior={...call('call'),metadata:source.metadata,fingerprint:digest(JSON.stringify(source)),segments:[{index:0,error:'Unsupported extraction after bounded repair: wrong speaker'}],attempted:[0],segmentAttempts:{0:3}};
+ const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research',params:{...job.params,budgetMode:'automatic'}},{...task,result:prior});expect(result.continuation).not.toBe(true);expect(m.generate).not.toHaveBeenCalled();expect(result.segments[0].error).toContain('Unsupported extraction');
+});
