@@ -1,3 +1,4 @@
+import {clarificationWithOptions} from '@/lib/request-plan';
 import {requestedDeliverable} from '@/lib/request-plan';
 import {eligibleKnowledge} from '@/lib/knowledge-evidence';
 import { payrollAggregateOnly } from '@/lib/response-guidance';
@@ -111,6 +112,7 @@ const IntentSchema = z.object({
     .default({ reality: 1, learning: 0.6, playbook: 0.6, platform: 0.2, performance: 0.4 }),
   search_queries: z.array(z.string()).default([]),
   clarification_question:z.string().max(400).nullable().optional(),
+  clarification_options:z.array(z.string().max(160)).max(6).optional(),
 });
 
 const NUMBER_WORDS = /\b(rate|rates|how many|count|average|avg|trend|percent|%|score|scores|revenue|kpi|conversion|show[- ]?up|close|churn|numbers?)\b/i;
@@ -153,7 +155,7 @@ export async function classifyIntent(opts: {
     .join("\n");
   const res = await structured({
     tier: opts.tier,
-    system: opts.systemPrompt,
+    system: opts.systemPrompt+' When a material clarification is required, provide clarification_options with 2–4 distinct, relevant short answers. Use [input] followed by a label for an answer needing a name/date. Never invent facts in choices. Other free text is always available in the UI.',
     prompt: `${recent ? `Recent conversation:\n${recent}\n\n` : ""}Latest request:\n${opts.query}`,
     schema: IntentSchema,
     maxTokens: 700,
@@ -176,7 +178,7 @@ export async function classifyIntent(opts: {
     lanes: o.lanes,
     searchQueries: (o.search_queries ?? []).map((s) => s.trim()).filter((s) => s.length > 1 && s.length <= 200).slice(0, 3),
     via: "llm",
-    ...(o.clarification_question?.trim()?{clarification:o.clarification_question.trim()}:{}),
+    ...(o.clarification_question?.trim()?{clarification:clarificationWithOptions(o.clarification_question.trim(),o.clarification_options??[])}:{}),
   };
 }
 

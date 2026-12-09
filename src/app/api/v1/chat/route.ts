@@ -1,3 +1,4 @@
+import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
 import {planCompanyRequest} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
@@ -748,9 +749,9 @@ export async function POST(req: Request) {
         Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
         dataStream.writeData({type:'status',stage:'searching',label:'Selecting the requested calls by recording time'});
         latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
-        if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount){
+        if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||(!latestFilter.verifiedTimesOnly&&(latestEvidence.undated??0)>0)){
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
-          const latestText=prefix+renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,latestEvidence.complete!==false,latestEvidence.undated);
+          const latestText=latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated);
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
         }
@@ -762,6 +763,7 @@ export async function POST(req: Request) {
       }
 
       if(latestEvidence)dataStream.writeData({type:'status',stage:'searching',label:'Loading relevant company guidance'});
+      if(latestEvidence&&latestFilter.verifiedTimesOnly)latestEvidence.note=[latestEvidence.note,'Selection explicitly limited to calls with verified recording times. Calls without verified times are excluded, so this is not an exhaustive latest-call ranking of the entire library.'].filter(Boolean).join('\n');
       const selectedGuidance=latestEvidence?await taskGuidance(ctx.orgId,query,scope):null;
       if(latestEvidence&&body.modelBudgetUsd===0){
         const selected=latestEvidence.scorecard[0];
@@ -911,7 +913,7 @@ export async function POST(req: Request) {
         const intent=heuristicIntent(query),mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])];
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\nEXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\n'+buildContext(selectedContext)+(selectedGuidance?.warning?'\nGUIDANCE LIMITATION: '+selectedGuidance.warning:''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\nEXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded')+'\n'+buildContext(selectedContext)+(selectedGuidance?.warning?'\nGUIDANCE LIMITATION: '+selectedGuidance.warning:''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,

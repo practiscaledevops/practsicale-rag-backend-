@@ -11,7 +11,7 @@ const personalPay = /\b(earn(?:ed|s|ings?)?|commissions?|salary|salaries|payslip
 
 export function isPayrollTicketEarningsRequest(query: string): boolean {
   const task = query.split('Follow-up requested:').at(-1) ?? query;
-  return ticketType.test(task) && personalPay.test(task) && !/\b(top|best|highest|most|rank(?:ing)?|leading)\b/i.test(task);
+  return !/\b(closings?|closed|sales revenue|deal counts?)\b/i.test(task) && ticketType.test(task) && personalPay.test(task) && !/\b(top|best|highest|most|rank(?:ing)?|leading)\b/i.test(task);
 }
 
 type TicketEarningsContext = {

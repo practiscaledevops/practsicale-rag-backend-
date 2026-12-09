@@ -15,3 +15,9 @@ it('rejects a recording outside its possible source calendar day',async()=>{m.fe
 
 it('selects two newest actual instants and preserves a tie on the Nth boundary',async()=>{const t:Record<string,string>={a:'2026-12-07T20:00:00Z',b:'2026-12-07T19:00:00Z',c:'2026-12-07T19:00:00Z',d:'2026-12-07T18:00:00Z'};m.fetch.mockImplementation(async(url:string)=>({status:200,text:page({started_at:t[url.split('/').pop()!]}),truncated:false}));const out=await latestRecordingRows({} as any,'org',['a','b','c','d'].map(id=>row(id)),undefined,2);expect(out.rows.map(r=>r.document_id)).toEqual(['a','b','c']);});
 it('does not scan old years when the newest date has unresolved times',async()=>{m.fetch.mockResolvedValue({status:200,text:page(null),truncated:false});const out=await latestRecordingRows({} as any,'org',[row('new'),row('ancient','2020-01-01')],undefined,1);expect(out.rows.map(r=>r.document_id)).toEqual(['new']);expect(m.fetch).toHaveBeenCalledTimes(1);});
+
+it('excludes missing times only with explicit permission and expands dates to find enough verified calls',async()=>{
+ m.fetch.mockImplementation(async(url:string)=>({status:200,text:page(url.endsWith('/missing')?null:{started_at:url.endsWith('/new')?'2026-12-07T20:00:00Z':'2026-12-06T19:00:00Z'}),truncated:false}));
+ const out=await latestRecordingRows({} as any,'org',[row('missing'),row('new'),row('older','2026-12-06')],undefined,2,true);
+ expect(out.rows.map(r=>r.document_id)).toEqual(['new','older']);expect(m.fetch).toHaveBeenCalledTimes(3);
+});

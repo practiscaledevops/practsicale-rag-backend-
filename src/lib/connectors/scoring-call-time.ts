@@ -27,14 +27,14 @@ async function readTime(db:SupabaseClient,orgId:string,row:CallRecord):Promise<R
  return {...time,url:urls[0]};}catch{return null;}
 }
 /** Rank actual instants; retain unresolved calls whose date could still place them later. No import timestamps. */
-export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1){
+export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1,verifiedOnly=false){
  const dated=rows.filter(r=>recordedCallDate(r.metadata));
  const days=[...new Set(dated.map(r=>recordedCallDate(r.metadata)!))].sort().reverse();
  if(!days.length)return {rows:[],cache,selectionComplete:true};
  const times=new Map<string,RecordingTime|null>();
  const ranked=()=>[...times.values()].flatMap(t=>t?[Date.parse(t.startedAt)]:[]).sort((a,b)=>b-a);
  const orderedDates=dated.map(r=>recordedCallDate(r.metadata)!).sort().reverse();
- const lowerBound=Date.parse(orderedDates[Math.min(count,orderedDates.length)-1]+'T00:00:00Z')-14*3600000;
+ const lowerBound=verifiedOnly?-Infinity:Date.parse(orderedDates[Math.min(count,orderedDates.length)-1]+'T00:00:00Z')-14*3600000;
  const cutoff=()=>Math.max(lowerBound,ranked()[count-1]??-Infinity);
  let checked=0,selectionComplete=true;
  for(const day of days){
@@ -53,7 +53,7 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
  const selected=dated.filter(row=>{
   const time=times.get(row.document_id);
   if(time)return Date.parse(time.startedAt)>=threshold;
-  return Date.parse(recordedCallDate(row.metadata)!+'T00:00:00Z')+36*3600000>=threshold;
+  return !verifiedOnly&&Date.parse(recordedCallDate(row.metadata)!+'T00:00:00Z')+36*3600000>=threshold;
  });
  if(!selectionComplete)return {rows:[],cache,selectionComplete:false};
  return {rows:selected.map(row=>{const time=times.get(row.document_id);return time?{...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}}:row;}),cache,selectionComplete:true};

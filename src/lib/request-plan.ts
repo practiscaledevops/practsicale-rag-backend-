@@ -22,6 +22,15 @@ export function latestCallCount(query:string):number|undefined {
  if(!m)return undefined;
  return m[1]?(numbers[m[1].toLowerCase()]??Number(m[1])):1;
 }
+/** Persist choices in the answer so they survive reloads and normal chat saving. */
+export function clarificationWithOptions(question:string,options:readonly string[]):string {
+ const safe=[...new Set(options.map(o=>o.replace(/[\r\n\x60]/g,' ').trim()).filter(Boolean))].slice(0,8);
+ return safe.length?question+'\n\n'+String.fromCharCode(96).repeat(3)+'options\n'+safe.join('\n')+'\n'+String.fromCharCode(96).repeat(3):question;
+}
+export function latestSelectionChoices(query:string){return [
+ 'Use the latest '+(latestCallCount(query)??1)+' calls with verified recording times only',
+ '[input] Choose consultant, dates or call IDs',
+ ];}
 export interface CompanyRequestPlan {
  deliverable:Deliverable;
  exactSelection:boolean;
@@ -40,6 +49,7 @@ export function planCompanyRequest(query:string,history:readonly {role:string;co
  else if(/\b(?:those|these|that|same|above)\s+calls?\b/i.test(query)&&!priorUsers.some(t=>/\b(calls?|transcripts?|closings?|consultants?)\b/i.test(t.content)))
   clarification='Which calls should I use? You can give a consultant or client name, a period, or say “the latest two calls.” I will use those records for your requested output.';
  if(clarification&&/\b(batao|chahiye|aakhri|akhri|kaun|kons[ae])\b/i.test(query))clarification=ambiguousConsultants?'Aap sab consultants ki latest do calls chahte hain, ya do khaas consultants ki calls? Agar khaas consultants hain to unke naam bata dein. Script ya analysis ki request yaad rahegi.':'Kaunsi calls use karun? Consultant/client ka naam, period, ya “latest two calls” bata dein.';
+ if(clarification)clarification=clarificationWithOptions(clarification,ambiguousConsultants?['Latest two calls across all consultants','[input] Name the consultants']:latestCount!==undefined&&latestCount<1?['Use latest 5 calls','Use latest 30 calls','[input] Enter a call count']:['Company-wide calls','All high-ticket consultant calls','All low-ticket consultant calls','[input] Consultant name or period']);
  return {deliverable,latestCount,exactSelection:latestCount!==undefined,clarification,
   sourcePolicy:'Payroll: sales, earnings, teams, setters, show-ups, attendance and fines. Call Scoring: call records, scores and transcripts. Playbooks: company guidance and writing standards. CRM: CRM state only when requested. Preserve scope across follow-ups; never substitute company-wide totals or another source after lookup failure.'};
 }
@@ -50,8 +60,17 @@ export function resolveCallClarificationReply(query:string,history:readonly {rol
  query=typeof query==='string'?query:'';
  const turns:{role:string;content:string}[]=(Array.isArray(history)?history:[]).filter(t=>!!t&&typeof t.role==='string'&&typeof t.content==='string');if(turns.at(-1)?.role==='user'&&turns.at(-1)?.content.trim()===query.trim())turns.pop();
  const question=[...turns].reverse().find(t=>t.role==='assistant')?.content??'';
- const original=[...turns].reverse().find(t=>t.role==='user'&&latestCallCount(t.content)!==undefined)?.content;
+ let originIndex=-1;for(let i=turns.length-1;i>=0;i--)if(turns[i].role==='user'&&latestCallCount(turns[i].content)!==undefined){originIndex=i;break;}
+ let original=turns[originIndex]?.content;
+ if(original)for(let i=originIndex+1;i<turns.length;i++){
+  const previous=turns[i-1];
+  if(turns[i].role==='user'&&previous?.role==='assistant'&&/which consultant|whose calls|company.wide call library|how many[\s\S]{0,100}calls?/i.test(previous.content))original=resolveCallClarificationReply(turns[i].content,[{role:'user',content:original},{role:'assistant',content:previous.content}]);
+ }
  if(!original)return query;
+ if(/exact requested set|exact latest|verified recording times only/i.test(question)&&/^use the latest \d+ calls with verified recording times only[.! ]*$/i.test(query)){
+  const n=Number(query.match(/\d+/)![0]);
+  return original.replace(/\b(last|latest|newest|most recent)\s+\d+\s+/i,(_m,p)=>p+' '+n+' ')+'\nSelection policy: verified recording times only; exclude calls without verified recording times.';
+ }
  const countAnswer=/^\s*(?:(?:use|only|just|sirf)\s+)?(\d{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s*(?:calls?)?[.! ]*$/i.exec(query);
  if(countAnswer&&/how many[\s\S]{0,100}calls?|recent calls[\s\S]{0,80}(?:use|between)|call count/i.test(question)){
   const n=numbers[countAnswer[1].toLowerCase()]??Number(countAnswer[1]);if(n<1)return query;
@@ -59,6 +78,7 @@ export function resolveCallClarificationReply(query:string,history:readonly {rol
  }
  if(/which consultant|whose calls|company.wide call library/i.test(question)&&/\bmy\b/i.test(original)){
   if(/^(?:all|company[ -]wide|our company|company library)(?:\s+calls?)?[.! ]*$/i.test(query))return original.replace(/\bmy\b/gi,'the company-wide');
+  if(/^(?:(?:all|the)\s+)?(?:consultants?\s+(?:ht|lt)|(?:high[ -]ticket|low[ -]ticket|ht|lt)(?:\s+consultant)?(?:\s+calls)?)$/i.test(query)||/^all (?:high|low)[ -]ticket consultant calls$/i.test(query))return original.replace(/\bmy\b/gi,/\b(?:ht|high[ -]ticket)\b/i.test(query)?'the company-wide high-ticket':'the company-wide low-ticket');
   if(/^[a-z][a-z .'-]{1,70}[.! ]*$/i.test(query)&&!/^\s*(yes|no|okay|thanks)\b/i.test(query))return original.replace(/\bmy\b/gi,query.trim().replace(/[.!]+$/,'')+"'s");
  }
  return query;

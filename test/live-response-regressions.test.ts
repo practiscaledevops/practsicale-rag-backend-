@@ -33,3 +33,24 @@ it('stops an SDK iterator that never yields even when it ignores cancellation',a
  const work=(async()=>{for await(const _part of boundedModelText(source,signal)){};})();await expect(work).rejects.toHaveProperty('name','TimeoutError');
 });
 it('does not hang on a finish/usage promise after the provider stream errors',async()=>{const signal=AbortSignal.timeout(10);await expect(abortableModelWork(new Promise(()=>{}),signal)).rejects.toHaveProperty('name','TimeoutError');});
+
+import {planPayrollReports,isPayrollTicketEarningsRequest} from '@/lib/connectors/payroll-live';
+import {resolveReviewFilterWithHistory} from '@/lib/call-review';
+it('keeps Team Mike and November in a team-leader writing follow-up',()=>{
+ const q=businessFollowup('Turn that into a supportive message for its team leader. Keep the same November figures and denominator; do not name clients. Under 100 words.',[{role:'user',content:"Coach Team Mike using Payroll's November 2026 show rate. Under 180 words."}]);
+ expect(q).toContain('Team Mike');expect(planPayrollReports(q,'Asia/Karachi')?.reports).toContain('performance');
+});
+it('fetches performance AND payslip for combined closings and earnings rather than ticket commission only',()=>{
+ const q="Analyze Kate Melody's November 2026 closings and calculated earnings using Payroll. Keep sales revenue, deal counts, HT/LT and PKR payslip separate; mention any reconciliation warning.";
+ expect(isPayrollTicketEarningsRequest(q)).toBe(false);expect(planPayrollReports(q,'Asia/Karachi')?.reports.sort()).toEqual(['payroll','performance']);
+ expect(isPayrollTicketEarningsRequest('how in LT and HT earning by kate melody only?')).toBe(true);
+});
+it('keeps the 30-call video brief and HT scope through two successive selection questions',()=>{
+ const h=[{role:'user',content:original},{role:'assistant',content:planCompanyRequest(original).clarification!},{role:'user',content:'consultants ht'}];
+ const scoped=resolveCallClarificationReply('consultants ht',h);expect(scoped).toContain('company-wide high-ticket');expect(scoped).toContain('thumbnail');
+ h.push({role:'assistant',content:'I found 36 candidates and cannot establish the exact requested set. Which selection should I use?'});
+ const q=resolveCallClarificationReply('Use the latest 30 calls with verified recording times only',h);
+ expect(q).toContain('company-wide high-ticket');expect(q).toContain('5 mins video script');expect(q).toContain('Selection policy:');
+ expect(resolveReviewFilterWithHistory(q,[],{timeZone:'Asia/Karachi',referenceDate:'2026-12-09',knownConsultants:[]})).toMatchObject({latest:true,latestCount:30,verifiedTimesOnly:true,ticketCategory:'high_ticket'});
+});
+it('emits persisted choices including a custom-answer field for material clarification',()=>{expect(planCompanyRequest(original).clarification).toContain('options');expect(planCompanyRequest(original).clarification).toContain('[input] Consultant');});

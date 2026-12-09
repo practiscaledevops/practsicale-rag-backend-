@@ -2,11 +2,12 @@ import {resolveCallClarificationReply} from '@/lib/request-plan';
 import {payrollPersonHint} from './payroll-person';
 import { needsSynthesis } from '@/lib/response-guidance';
 /** Resolve narrow drill-down follow-ups from user turns only. Never use assistant prose as evidence. */
+function hasNamedTeam(query:string){return /\bteam\s+(?!(?:leader|lead|manager|members?|performance|period|figures?|denominator|and|or|with|without|that|this|its|our)\b)[a-z]+/i.test(query);}
 function inheritScope(query:string,prior:string){
  // Source-only switches retain the last user-requested subject and dates.
  if(prior && /^(?:(?:and|also|then|now)\s+)?(?:(?:what\s+(?:is|does)|how about|what about|check|show(?: me)?|in|from)\s+)?(?:(?:in|does|the)\s+)*(?:ghl|crm|call[ -]scoring(?: app)?|payroll)(?:\s+(?:say|says|show|shows))?[?.! ]*$/i.test(query.trim()))
    return prior.split('\nSource requested:')[0]+'\nSource requested: '+query;
- if(prior && needsSynthesis(query) && /\b(same (?:team|person|period|figure)|which action|which priority)\b/i.test(query) && !/\bteam\s+(?!and\b|or\b|period\b)[a-z]+/i.test(query))return prior+'\nFollow-up requested: '+query;
+ if(prior && needsSynthesis(query) && /\b(same (?:team|person|period|figure)|which action|which priority)\b/i.test(query) && !hasNamedTeam(query))return prior+'\nFollow-up requested: '+query;
  const missingClient=/^(?:and\s+)?(?:where\s+is|what\s+about|where\s+was)\s+([a-z][a-z .'-]{1,70})[?.! ]*$/i.exec(query.trim());
  if(prior && missingClient && /\b(closings?|closed|sales)\b/i.test(prior) && !/\b(team|ghl|crm|payroll|call scoring)\b/i.test(missingClient[1]))return prior.split('\nClient requested:')[0]+'\nClient requested: '+missingClient[1].trim();
  const priorPerson=payrollPersonHint(prior);
@@ -21,7 +22,7 @@ function inheritScope(query:string,prior:string){
 
  // Resolve short advisory/edit follow-ups from user intent, never assistant claims.
  if(prior && needsSynthesis(query) && /\b(it|this|that|these|those|them|we|our)\b/i.test(query)
-   && !/\bteam\s+[a-z]|\b(company.wide|all teams|today|yesterday|month|week|20\d{2})\b/i.test(query))
+   && !hasNamedTeam(query) && !/\b(company.wide|all teams|today|yesterday|month|week|20\d{2})\b/i.test(query))
    return prior+'\nFollow-up requested: '+query;
 
  const otherTeam=/^(?:(?:and|what about|how about|also|now|for)\s+)?(team\s+[a-z]+(?:\s+[a-z]+)?)[?.! ]*$/i.exec(query.trim());
@@ -33,7 +34,7 @@ function inheritScope(query:string,prior:string){
  const metricFollowup=/\b(show[ -]?rate)\b/i.test(query);
  if(!metricFollowup&&(!/\b(details?|breakdown|each|those|these|them)\b/i.test(query)||! /\b(closings?|sales|deals?|those|these|them)\b/i.test(query)))return query;
  // An explicit scope is a new request, not a reason to reuse another team's scope.
- if(/\bteam\s+[a-z]|\b(consultant|closer|setter)\s+[a-z]|\b(company.wide|all teams)\b/i.test(query))return query;
+ if(hasNamedTeam(query)||/\b(consultant|closer|setter)\s+[a-z]|\b(company.wide|all teams)\b/i.test(query))return query;
 
  if(!/\b(closed|closings?|sales|deals?|show[ -]?rate)\b/i.test(prior))return query;
  // Do not override a newly requested date or ticket filter with an old one.
