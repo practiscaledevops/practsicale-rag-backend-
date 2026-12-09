@@ -10,7 +10,10 @@ export function payrollMetricIssues(query:string,answer:string,reports:readonly 
    typeof d.show_rate==='string'&&/elapsed meeting contacts/i.test(d.show_rate);
  });
  if(!sources.length)return [];
- const text=answer.replace(/[*_`]/g,'').replace(/\[[^\]\n]+\]/g,'');
+ // Normalize negation only in the analysis copy; never rewrite the user's answer.
+ const text=answer.replace(/[*_`]/g,'').replace(/\[[^\]\n]+\]/g,'')
+  .replace(/\b(are|is|were|was|do|does|did|could|would|should|must|has|have|had)n['’]t\b/gi,'$1 not')
+  .replace(/\bcan['’]t\b/gi,'cannot').replace(/\bwon['’]t\b/gi,'will not');
  const isPayroll=(index:number)=>{
   if(!/\b(?:ghl|crm)\b/i.test(query))return true;
   const labels=[...text.slice(Math.max(0,index-240),index).matchAll(/\b(payroll|ghl|crm)\b/gi)];
@@ -36,8 +39,8 @@ export function payrollMetricIssues(query:string,answer:string,reports:readonly 
    const prefix=text.slice(Math.max(0,match.index!-70),match.index);
    const suffix=text.slice(match.index!+claim.length,match.index!+claim.length+55);
    // Explicit uncertainty and corrections are not positive classifications.
-   if(/\b(?:may|might|could|possibly|some|includes?|including|not|never|unknown|unclassified|incorrect|wrong)\b/i.test(claim)||/(?:not|never|incorrect|wrong|rather than|instead of)\b[^.;!?\n]{0,55}$/i.test(prefix)||/^\s*(?:is|are|was|were)?\s*(?:not|unknown|unconfirmed)\b/i.test(suffix))continue;
-   return ['The answer classifies the entire '+complement+'-contact difference as '+label+'. Payroll establishes only elapsed meeting contacts minus reviewed show-ups; its definition says this complement is not a confirmed no-show count and may include unresolved or unfiled outcomes. Keep that qualification; do not classify every remaining contact without a separate source count.'];
+   if(/\b(?:may|might|could|possibly|some|includes?|including|not|never|unknown|unclassified|incorrect|wrong|cannot)\b|n['’]t\b/i.test(claim)||/(?:not|never|incorrect|wrong|rather than|instead of|cannot|n['’]t)\b[^.;!?\n]{0,55}$/i.test(prefix)||/^\s*(?:(?:is|are|was|were)\s+)?(?:not|unknown|unconfirmed)\b|^\s*(?:isn|aren|wasn|weren)['’]t\b/i.test(suffix))continue;
+   return ['The answer classifies the entire '+complement+'-contact difference as '+label+'. Matched phrase: '+JSON.stringify(claim)+'. Payroll establishes only elapsed meeting contacts minus reviewed show-ups; its definition says this complement is not a confirmed no-show count and may include unresolved or unfiled outcomes. Keep that qualification; do not classify every remaining contact without a separate source count.'];
   }
  }
  const booked='(?:(?:all\\s+)?(?:booked|scheduled)\\s+(?:meetings?|appointments?|calls?|contacts?)|bookings?)';
