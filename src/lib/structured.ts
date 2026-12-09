@@ -5,7 +5,7 @@
 // gracefully (demo mode, no key, provider outage, a model that rejects the
 // schema). Never throws.
 
-import { generateObject, generateText } from "ai";
+import { generateObject, generateText, zodSchema } from "ai";
 import type { z } from "zod";
 import { getModel } from "@/lib/llm";
 import { generationParams } from "@/lib/models-catalog";
@@ -56,6 +56,15 @@ export function extractJson(text: string): unknown {
   }
 }
 
+/** OpenAI strict JSON requires all declared properties to be required. Do not
+ * force optional source facts to be invented merely to satisfy that contract. */
+export function hasStrictRequiredFields(value:unknown):boolean {
+ if(Array.isArray(value))return value.every(hasStrictRequiredFields);
+ if(!value||typeof value!=='object')return true;
+ const node=value as Record<string,any>;
+ if(node.properties&&typeof node.properties==='object'&&Object.keys(node.properties).some(k=>!Array.isArray(node.required)||!node.required.includes(k)))return false;
+ return Object.values(node).every(hasStrictRequiredFields);
+}
 export async function structured<T>(opts: StructuredOptions<T>): Promise<StructuredResult<T> | null> {
   if (isDemo()) return null;
   const started = Date.now();
@@ -90,7 +99,7 @@ export async function structured<T>(opts: StructuredOptions<T>): Promise<Structu
       model: m,
       system:
         `${opts.system}\n\nRespond with ONLY a single JSON value that matches the required schema exactly. ` +
-        `No prose before or after, no markdown code fences, no comments.`,
+        `No prose before or after, no markdown code fences, no comments. Required JSON schema: ${JSON.stringify(schemaJson)}`,
       prompt: opts.prompt,
       ...params,
     });
