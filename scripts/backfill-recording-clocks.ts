@@ -16,12 +16,12 @@ function option(name:string){const index=args.indexOf('--'+name);return index<0?
 const orgId=z.string().uuid().parse(option('org')),checkpoint=resolve(z.string().min(1).parse(option('checkpoint')));
 const maxRecords=Number(option('max-records')??300),concurrency=Number(option('concurrency')??4);
 if(!Number.isInteger(maxRecords)||maxRecords<1||maxRecords>10000||!Number.isInteger(concurrency)||concurrency<1||concurrency>8)throw Error('Use max-records 1–10000 and concurrency 1–8');
-const stateSchema=z.object({version:z.literal(1),orgId:z.string().uuid(),afterId:z.string().uuid().nullable(),scanned:z.number().int().nonnegative(),verified:z.number().int().nonnegative(),unresolvedIds:z.array(z.string().uuid()),updatedAt:z.string(),pendingIds:z.array(z.string().uuid()).optional(),retryAfter:z.string().optional()});
-let state:z.infer<typeof stateSchema>={version:1 as const,orgId,afterId:null as string|null,scanned:0,verified:0,unresolvedIds:[] as string[],updatedAt:new Date().toISOString()};
+const stateSchema=z.object({version:z.literal(1),orgId:z.string().uuid(),afterId:z.string().uuid().nullable(),scanned:z.number().int().nonnegative(),verified:z.number().int().nonnegative(),unresolvedIds:z.array(z.string().uuid()),unresolvedFingerprints:z.record(z.string().uuid(),z.string().regex(/^[a-f0-9]{64}$/)).default({}),updatedAt:z.string(),pendingIds:z.array(z.string().uuid()).optional(),retryAfter:z.string().optional()});
+let state:z.infer<typeof stateSchema>={version:1 as const,orgId,afterId:null as string|null,scanned:0,verified:0,unresolvedIds:[] as string[],unresolvedFingerprints:{},updatedAt:new Date().toISOString()};
 if(existsSync(checkpoint)&&!args.includes('--restart')){state=stateSchema.parse(JSON.parse(readFileSync(checkpoint,'utf8')));if(state.orgId!==orgId)throw Error('Checkpoint belongs to another organization');}
 const envFile=option('env-file')??'.env.local';if(existsSync(envFile))process.loadEnvFile(envFile);
 const {warmRecordingClock}=await import('../src/lib/connectors/scoring-call-time');
-const {preloadRecordingClocks,recordingSourceKey}=await import('../src/lib/connectors/recording-clock-cache');
+const {preloadRecordingClocks,recordingSourceKey,recordingSourceFingerprint}=await import('../src/lib/connectors/recording-clock-cache');
 const {recordedCallDate}=await import('../src/lib/call-dates');
 let rpcRequests=0,blockedUntil=state.retryAfter?Date.parse(state.retryAfter):0,rateLimited=0;
 const nativeFetch=globalThis.fetch;globalThis.fetch=async(input,init)=>{
@@ -42,7 +42,8 @@ if(args.includes('--latest-first')&&!state.pendingIds){
  if(!complete)throw Error('Latest priority snapshot limit reached');
  state.pendingIds=snapshot.sort((a,b)=>(recordedCallDate(b.metadata)??'').localeCompare(recordedCallDate(a.metadata)??'')||String(b.metadata.source_created_at??'').localeCompare(String(a.metadata.source_created_at??''))||b.id.localeCompare(a.id)).map(row=>row.id);save();
 }
-let processed=0,complete=false;
+const knownUnresolved=new Map<string,string>();const knownFile=option('known-unresolved');if(knownFile){const prior=z.object({orgId:z.string().uuid(),unresolvedFingerprints:z.record(z.string().uuid(),z.string().regex(/^[a-f0-9]{64}$/)).default({})}).passthrough().parse(JSON.parse(readFileSync(knownFile,'utf8')));if(prior.orgId!==orgId)throw Error('Unresolved history belongs to another organization');for(const [id,fingerprint] of Object.entries(prior.unresolvedFingerprints))knownUnresolved.set(id,fingerprint);}
+let processed=0,complete=false,previouslyUnresolvedSkipped=0;
 while(processed<maxRecords){
  if(blockedUntil>Date.now()){state.retryAfter=new Date(blockedUntil).toISOString();save();break;}
  const size=Math.min(100,maxRecords-processed);
@@ -56,18 +57,19 @@ while(processed<maxRecords){
  const outcomes=new Map<string,boolean>();
  for(let offset=0;offset<rows.length;offset+=concurrency){if(blockedUntil>Date.now())break;await Promise.all(rows.slice(offset,offset+concurrency).map(async row=>{
   if(cache.get(row.document_id)?.key===recordingSourceKey(row)&&cache.get(row.document_id)?.value){outcomes.set(row.document_id,true);return;}
+  if(knownUnresolved.get(row.document_id)===recordingSourceFingerprint(row)){outcomes.set(row.document_id,false);previouslyUnresolvedSkipped++;return;}
   try{outcomes.set(row.document_id,await warmRecordingClock(db,orgId,row,AbortSignal.timeout(6000)));}catch{outcomes.set(row.document_id,false);}
  }));}
  rows=rows.filter(row=>outcomes.has(row.document_id));
  if(!rows.length){if(blockedUntil>Date.now()){state.retryAfter=new Date(blockedUntil).toISOString();save();}break;}
- for(const row of rows){state.scanned++;if(outcomes.get(row.document_id)){state.verified++;state.unresolvedIds=state.unresolvedIds.filter(id=>id!==row.document_id);}else if(!state.unresolvedIds.includes(row.document_id))state.unresolvedIds.push(row.document_id);}
+ for(const row of rows){state.scanned++;if(outcomes.get(row.document_id)){state.verified++;state.unresolvedIds=state.unresolvedIds.filter(id=>id!==row.document_id);delete state.unresolvedFingerprints[row.document_id];}else{if(!state.unresolvedIds.includes(row.document_id))state.unresolvedIds.push(row.document_id);state.unresolvedFingerprints[row.document_id]=recordingSourceFingerprint(row);}}
  if(state.pendingIds){const consumed=new Set(rows.map(row=>row.document_id));state.pendingIds=state.pendingIds.filter(id=>!consumed.has(id));}
  state.afterId=rows.at(-1)!.document_id;state.updatedAt=new Date().toISOString();processed+=rows.length;
  if(blockedUntil>Date.now())state.retryAfter=new Date(blockedUntil).toISOString();else delete state.retryAfter;save();
- console.log(JSON.stringify({phase:'clock-backfill',processed,scanned:state.scanned,verified:state.verified,unresolved:state.unresolvedIds.length,checkpointSaved:true}));
+ console.log(JSON.stringify({phase:'clock-backfill',previouslyUnresolvedSkipped,processed,scanned:state.scanned,verified:state.verified,unresolved:state.unresolvedIds.length,checkpointSaved:true}));
  if(!state.pendingIds&&rows.length<size&&blockedUntil<=Date.now()){complete=true;break;}
 }
-console.log(JSON.stringify({complete,rateLimited,retryAfter:state.retryAfter,remaining:state.pendingIds?.length,processed,scanned:state.scanned,verified:state.verified,unresolved:state.unresolvedIds.length,note:'Unknown clock records are excluded from verified-time rankings. Use --restart to retry unresolved records; cached successes do not refetch Fathom.'}));
+console.log(JSON.stringify({complete,previouslyUnresolvedSkipped,rateLimited,retryAfter:state.retryAfter,remaining:state.pendingIds?.length,processed,scanned:state.scanned,verified:state.verified,unresolved:state.unresolvedIds.length,note:'Unknown clock records are excluded from verified-time rankings. Use --restart to retry unresolved records; cached successes do not refetch Fathom.'}));
 
 }
 main().catch(error=>{console.error('Recording clock backfill stopped: '+(error instanceof Error?error.name:'unknown')+'. Checkpoint retained; no unknown timestamp stored.');process.exitCode=1;});

@@ -1,3 +1,4 @@
+import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {payrollPersonHint,resolvePayrollPerson} from './payroll-person';
 import {isPayrollTicketEarningsRequest} from './payroll-live';
 import { z } from 'zod';
@@ -11,9 +12,12 @@ const recordedCommission = z.discriminatedUnion('status', [
     high_ticket_minor: commissionMinor, low_ticket_minor: commissionMinor, calculated_at: z.string().datetime({ offset: true }) }),
   z.object({ status: z.literal('unavailable'), reason: z.enum(['person_not_found','ambiguous_person','no_exact_payslip','unverified_split']) }),
 ]);
-export function renderPayrollFacts(query: string, source: {report:string;from:string;through:string;date_basis:string;fetched_at:string;data?:unknown}): string | null {
+type PayrollFactSource={report:string;from:string;through:string;date_basis:string;fetched_at:string;data?:unknown};
+type PayrollFactOptions={compact?:boolean;minimalDetails?:boolean;omitFooter?:boolean};
+export const payrollDetailsRequested=(query:string)=>/\b(names?|clients?|prospects?|details?|itemi[sz]ed|each (?:sale|closing|deal)|full list|complete list)\b/i.test(query.split('Follow-up requested:').at(-1)??query);
+function renderPayrollFactsBody(query:string,source:PayrollFactSource,options:PayrollFactOptions={}):string|null {
   if (advisory.test(query) && !(source.report === 'performance' && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(query))) return null;
-  const footer = '\n\nSource: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). '+source.date_basis+'. Checked '+source.fetched_at+'.';
+  const footer = options.omitFooter?'':'\n\nSource: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). '+source.date_basis+'. Checked '+source.fetched_at+'.';
   if (source.report === 'ticket_commissions') {
     const result = recordedCommission.parse(source.data);
     const period = '**Requested period: '+source.from+' to '+source.through+'**\n\n';
@@ -72,6 +76,20 @@ export function renderPayrollFacts(query: string, source: {report:string;from:st
     }
     const excluded=d.sales.filter(r=>!inPeriod(r)&&(!owners.length||owners.includes(r.owner))).length;
     const sales=d.sales.filter(r=>inPeriod(r)).filter(r=>(!owners.length||owners.includes(r.owner))&&(!ticket||r.ticket===ticket)&&(!mentionedTeams.length||mentionedTeams.some(t=>t.label===r.team)));
+    const groups=owners.length?d.consultants.filter(g=>owners.includes(g.label)):mentionedTeams.length?mentionedTeams:[];
+    const reportedCount=owners.length?(groups.length===owners.length?groups.reduce((n,g)=>n+g.closings,0):null):mentionedTeams.length?groups.reduce((n,g)=>n+g.closings,0):d.summary.closings;
+    const mismatch=!ticket&&reportedCount!==null&&reportedCount!==sales.length;
+    const countNote=reportedCount===null?'Payroll’s separate closing count is not supplied for this person.':ticket?'Payroll reports '+reportedCount+' closings across all ticket types.':'Payroll reports '+reportedCount+' closings'+(mismatch?'; this does not reconcile with the '+sales.length+' sales rows':'; the sales-row count matches')+'.';
+    const scopeLabel=(mentionedTeams.length?mentionedTeams.map(t=>t.label).join(', '):owners.length?owners.join(', '):'Company-wide')+(ticket?' · '+ticket.replace('_',' '):'');
+    const amount=(rows:typeof sales)=>(rows.reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2);
+    if(options.minimalDetails){
+      const includeTicket=/\b(ht|lt|ticket|tickets)\b/i.test(query),includeDate=/\b(?:dates?|when)\b/i.test(query);
+      return '**'+cell(scopeLabel)+' — '+source.from+' to '+source.through+'**\n\n'+sales.length+' sales rows; USD '+amount(sales)+'. '+countNote+' Rows are not necessarily unique clients.\n\n'+sales.map(r=>cell(r.client??'Not recorded')+': USD '+(r.usd_minor/100).toFixed(2)+(includeTicket?' · '+r.ticket.replace('_',' ')+(r.ticket_assumed?' (assumed by Payroll)':''):'')+(includeDate?' · '+(r.recorded_date??'Not recorded'):'')+(/\bsetters?\b/i.test(query)?' · Setter: '+cell(r.setter??'Not attributed'):'')+(/\bteams?\b/i.test(query)?' · Team: '+cell(r.team??'Not attributed'):'')+(/\bniches?\b/i.test(query)?' · Niche: '+cell(r.niche??'Not attributed'):'')).join('\n\n')+'\n\nSales dates: UTC. '+excluded+' outside-period/undated rows excluded. '+(sales.some(r=>!r.recorded_date)?'Undated entries are month-assigned; exact closing dates are unknown. ':'')+footer;
+    }
+    if(options.compact){
+      const high=sales.filter(r=>r.ticket==='high_ticket'),low=sales.filter(r=>r.ticket==='low_ticket'),undated=sales.filter(r=>!r.recorded_date).length,assumed=sales.filter(r=>r.ticket_assumed).length;
+      return '**'+cell(scopeLabel)+' — '+source.from+' to '+source.through+'**\n\n'+sales.length+' sales rows: USD '+amount(sales)+'. HT: '+high.length+' rows, USD '+amount(high)+'. LT: '+low.length+' rows, USD '+amount(low)+'. '+countNote+' Rows do not establish unique client counts. '+(excluded?excluded+' outside-period/undated rows excluded. ':'')+(undated?undated+' undated rows are month-assigned; exact closing dates remain unknown. ':'')+(assumed?assumed+' ticket classification(s) assumed by Payroll. ':'')+'Sales dates: UTC.'+footer;
+    }
     if(ticket||owners.length||mentionedTeams.length||/\b(names|clients|taxonomy|closing|closings|closed|sales)\b/i.test(query)) {
       const title=(mentionedTeams.length?mentionedTeams.map(t=>t.label).join(', '):owners.length?owners.join(', '):'Company-wide')+(ticket?' · '+ticket.replace('_',' '):'');
       if(/\b(taxonomy|niche)\b/i.test(query)) {
@@ -79,7 +97,7 @@ export function renderPayrollFacts(query: string, source: {report:string;from:st
         for(const r of sales){const key=r.owner+'\u0000'+(r.niche??'Not attributed');const g=groups.get(key)??{owner:r.owner,niche:r.niche??'Not attributed',count:0,minor:0};g.count++;g.minor+=r.usd_minor;groups.set(key,g);}
         return '**Consultant/closer sales by niche — '+source.from+' to '+source.through+'**\n\n'+table(['Consultant/closer','Niche','Closings','Closed USD'],[...groups.values()].sort((a,b)=>b.minor-a.minor).map(g=>[g.owner,g.niche,g.count,(g.minor/100).toFixed(2)]))+'\n\nRanked by closed USD; this does not establish coaching quality. Niche comes from the attributed booking and can be missing.'+footer;
       }
-      return '**'+cell(title)+' — '+sales.length+' closings · USD '+(sales.reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2)+'**\n\n'+'Period: '+source.from+' through '+source.through+'.\n\nHigh ticket: '+sales.filter(r=>r.ticket==='high_ticket').length+' closings · USD '+(sales.filter(r=>r.ticket==='high_ticket').reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2)+'. Low ticket: '+sales.filter(r=>r.ticket==='low_ticket').length+' closings · USD '+(sales.filter(r=>r.ticket==='low_ticket').reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2)+'.\n\n'+table(['Client','Closed by','Ticket','USD','Recorded date','Setter','Attributed team','Niche','Source'],sales.map(r=>[r.client,r.owner,r.ticket.replace('_',' ')+(r.ticket_assumed?' (assumed by Payroll)':''),(r.usd_minor/100).toFixed(2),r.recorded_date??'Not recorded',r.setter??'Not attributed',r.team??'Not attributed',r.niche??'Not attributed',r.origin==='entry'?'Admin entry':r.origin==='form'?'Form':'Not supplied']))+'\n\nOne row per closing, not per unique client. '+excluded+' out-of-period or undated source rows excluded. Payroll reporting dates use UTC. Undated entries are included only for month-to-date scopes starting on day one; no exact closing date is inferred.'+footer;
+      return '**'+cell(title)+' — '+sales.length+(mismatch?' sales rows':' closings')+' · USD '+(sales.reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2)+'**\n\n'+'Period: '+source.from+' through '+source.through+'.\n\nHigh ticket: '+sales.filter(r=>r.ticket==='high_ticket').length+' closings · USD '+(sales.filter(r=>r.ticket==='high_ticket').reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2)+'. Low ticket: '+sales.filter(r=>r.ticket==='low_ticket').length+' closings · USD '+(sales.filter(r=>r.ticket==='low_ticket').reduce((n,r)=>n+r.usd_minor,0)/100).toFixed(2)+'.\n\n'+table(['Client','Closed by','Ticket','USD','Recorded date','Setter','Attributed team','Niche','Source'],sales.map(r=>[r.client,r.owner,r.ticket.replace('_',' ')+(r.ticket_assumed?' (assumed by Payroll)':''),(r.usd_minor/100).toFixed(2),r.recorded_date??'Not recorded',r.setter??'Not attributed',r.team??'Not attributed',r.niche??'Not attributed',r.origin==='entry'?'Admin entry':r.origin==='form'?'Form':'Not supplied']))+'\n\n'+countNote+' One row per sales entry, not per unique client. '+excluded+' out-of-period or undated source rows excluded. Payroll reporting dates use UTC. Undated entries are included only for month-to-date scopes starting on day one; no exact closing date is inferred.'+footer;
     }
     const groupName=/\bteams?\b/i.test(query)?'teams':/\bniches?\b/i.test(query)?'niches':/\b(consultants?|closers?)\b/i.test(query)?'consultants':/\bsetters?\b/i.test(query)?'setters':null;
     let text='**Payroll performance — '+source.from+' to '+source.through+'**\n\n'+table(['Metric','Total'],[['Booked contacts',d.summary.booked],['Reviewed show-ups',d.summary.showed],['Reviewed/filed no-shows',d.summary.no_show],['Closings',d.summary.closings],['Closed value (USD)',(d.summary.usd_minor/100).toFixed(2)]]);
@@ -104,7 +122,7 @@ export function renderPayrollFacts(query: string, source: {report:string;from:st
     return '**Current Payroll rules**\n\n'+(d.active_criteria?'Version '+d.active_criteria.version+', effective '+d.active_criteria.effective_from+'\n\n'+d.active_criteria.criteria_text.replace(/[<>]/g,''):'No active criteria recorded.')+'\n\n'+table(['Operational rule','Enabled','Effective from'],d.operational_rules.map(r=>[r.rule_key,r.enabled?'Yes':'No',r.effective_from]))+'\n\nCurrent configuration does not prove how an old payslip was calculated. Person-specific overrides are not covered here.'+footer;
   }
   const ticketEarnings = isPayrollTicketEarningsRequest(query);
-  if(source.report==='payroll' && (ticketEarnings||payrollPersonHint(query)||/\b(earnings?|earned|commission)\b/i.test(query))) {
+  if(source.report==='payroll' && (ticketEarnings||payrollPersonHint(query)||/\b(earnings?|earned|commission|salary|payslips?|pay)\b/i.test(query))) {
     const d=z.object({bill:z.object({people:z.array(z.object({employee_id:z.string(),name:z.string(),role:z.string(),minor:z.number()})),run_status:z.string(),last_recalculated_at:z.string().nullable(),composition_reconciles:z.boolean()})}).parse(source.data);
     const person=resolvePayrollPerson(query,d.bill.people.map(p=>p.name), { strictHint: ticketEarnings });
     if (ticketEarnings) {
@@ -123,6 +141,8 @@ export function renderPayrollFacts(query: string, source: {report:string;from:st
     if(person.hint||person.matches.length){
       if(person.matches.length!==1)return (person.matches.length?'Which person do you mean: '+person.matches.map(cell).join(', ')+'?':'No matching payslip was returned for '+cell(person.hint)+' in this authorized Payroll run. This does not establish zero earnings.')+footer;
       const rows=d.bill.people.filter(p=>p.name===person.matches[0]);
+      if(options.compact)return '**'+cell(person.matches[0])+' — calculated payslip: PKR '+(rows.reduce((n,p)=>n+p.minor,0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'**\n\nMonth: '+source.from.slice(0,7)+'. Whole-month calculation, not daily-prorated earnings or confirmation of cash paid. Run: '+cell(d.bill.run_status)+'; recalculated '+cell(d.bill.last_recalculated_at)+'.'+(!d.bill.composition_reconciles?' Bill composition does not reconcile; this is the recorded payslip total.':'')+footer;
+
       return '**'+cell(person.matches[0])+' — calculated Payroll earnings: PKR '+(rows.reduce((n,p)=>n+p.minor,0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'**\n\nPayroll month: '+source.from.slice(0,7)+'. These are whole-month calculated payslip totals, not daily prorated earnings or confirmation of cash paid. Sales revenue is a separate measure. Run status: '+cell(d.bill.run_status)+'. Last recalculated: '+cell(d.bill.last_recalculated_at)+'.'+(!d.bill.composition_reconciles?' Payroll reports that its bill composition does not reconcile; this amount is the recorded payslip total.':'')+footer;
     }
   }
@@ -155,4 +175,14 @@ export function renderPayrollFacts(query: string, source: {report:string;from:st
     return table(['Current team','Leader','Members'],d.teams.map(t=>[t.name,t.leader?.name??'Not assigned',t.counts.members]))+footer;
   }
   return null;
+}
+
+export function renderPayrollFacts(query:string,source:PayrollFactSource,options:PayrollFactOptions={}):string|null{
+ const text=renderPayrollFactsBody(query,source,options),limit=answerWordLimit(query);
+ if(text===null||limit===null||answerWords(text)<=limit)return text;
+ const details=payrollDetailsRequested(query);
+ const compact=renderPayrollFactsBody(query,source,{...options,compact:!details,minimalDetails:details});
+ if(compact!==null&&answerWords(compact)<=limit)return compact;
+ const clarification='The complete requested records and required source qualifications exceed '+limit+' words. Would you prefer a totals summary or a higher word limit?';
+ return answerWords(clarification)<=limit?clarification:limit>=4?'Raise the word limit?':'Clarify?';
 }

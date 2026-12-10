@@ -1,5 +1,7 @@
+import {clarificationWithOptions} from '@/lib/request-plan';
+import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {routingIntentText} from '@/lib/routing-intent';
-import {renderPayrollFacts} from './payroll-facts';
+import {renderPayrollFacts,payrollDetailsRequested} from './payroll-facts';
 import {payrollPersonHint} from './payroll-person';
 import {z} from 'zod';
 import {isPayrollTicketEarningsRequest,readLivePayroll} from './payroll-live';
@@ -7,7 +9,8 @@ const safe=(v:unknown)=>String(v??'Not recorded').replace(/[|<>\r\n]/g,' ');
 const table=(h:string[],r:unknown[][])=>'| '+h.join(' | ')+' |\n| '+h.map(()=> '---').join(' | ')+' |\n'+r.map(x=>'| '+x.map(safe).join(' | ')+' |').join('\n');
 export function multipartNeeds(query:string){
  query=routingIntentText(query);
- const namedSalesAndPay=(!!payrollPersonHint(query)||/\b[a-z]+\s+[a-z]+\s+(?:earnings?|earning|salary)\b/i.test(query))&&/\b(closed|closings?|sales)\b/i.test(query)&&/\b(earning|earnings|earned|salary|pay|commission)\b/i.test(query)&&!/\b(top|best|rank|highest)\b/i.test(query);
+ const inheritedPerson=/\bsame (?:person|period)\b/i.test(query.split('Follow-up requested:').at(-1)??'')?payrollPersonHint(query.split('Follow-up requested:')[0]):null;
+ const namedSalesAndPay=(!!(payrollPersonHint(query)||inheritedPerson)||/\b[a-z]+\s+[a-z]+\s+(?:earnings?|earning|salary)\b/i.test(query))&&/\b(closed|closings?|sales)\b/i.test(query)&&/\b(earning|earnings|earned|salary|pay|commission)\b/i.test(query)&&!/\b(top|best|rank|highest)\b/i.test(query);
  const setters=/\bsetters?\b/i.test(query)&&/\b(top|best|rank|ranking|leaders?)\b/i.test(query);
  const high=/\b(ht|high[ -]ticket)\b/i.test(query),low=/\b(lt|low[ -]ticket)\b/i.test(query);
  const closingLeaders=/\b(top|most|highest)\b/i.test(query)&&/\bclosings?\b/i.test(query)&&! /\b(setters?|teams?)\b/i.test(query);
@@ -22,9 +25,14 @@ export function renderMultipart(query:string,from:string,through:string,sources:
   const section=(report:'performance'|'payroll')=>{
    const source=sources[report];
    if(!source)return 'The '+(report==='payroll'?'personal earnings':'sales closing')+' section is unavailable. This does not establish zero.';
-   return renderPayrollFacts(query,{...source,report,from,through,date_basis:'Payroll reporting dates (UTC)'})??'This section could not be resolved.';
+   return renderPayrollFacts(query,{...source,report,from,through,date_basis:'Payroll reporting dates (UTC)'},{compact:report==='payroll'||!payrollDetailsRequested(query),minimalDetails:payrollDetailsRequested(query)&&answerWordLimit(query)!==null,omitFooter:true})??'This section could not be resolved.';
   };
-  return '## Sales closings (USD)\n\n'+section('performance')+'\n\n## Personal Payroll earnings (PKR)\n\n'+section('payroll');
+  const text='## Sales entries (USD)\n\n'+section('performance')+'\n\n## Personal Payroll earnings (PKR)\n\n'+section('payroll')+'\n\nSource: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). Checked sales '+(sources.performance?.fetched_at??'unavailable')+'; payslip '+(sources.payroll?.fetched_at??'unavailable')+'.';
+  const limit=answerWordLimit(query);
+  if(limit===null||answerWords(text)<=limit)return text;
+  const clarification='The complete sales, payslip and reconciliation qualifications exceed '+limit+' words. Would you prefer a totals summary or a higher word limit?';
+  const choices=clarificationWithOptions(clarification,['For the same person and period, show totals under 180 words','[input] Higher word limit']);
+  return answerWords(choices)<=limit?choices:answerWords(clarification)<=limit?clarification:limit>=4?'Raise the word limit?':'Clarify?';
  }
  const blocks:string[]=[];const money=(v:number)=>(v/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
  const group=z.object({key:z.string(),label:z.string(),booked:z.number(),showed:z.number(),closings:z.number(),usd_minor:z.number()});

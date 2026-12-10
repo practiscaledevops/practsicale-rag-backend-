@@ -146,5 +146,95 @@ requires an explicit partial/error outcome.
 - `src/lib/jobs/worker-access.ts`: current worker authorization.
 - `src/lib/jobs/research-followup.ts`: authorized edits of completed snapshots.
 
-See [Agentic workflow](AGENTIC_WORKFLOW.md) for source boundaries and release
-acceptance checks.
+See the operational contracts below for source boundaries and release acceptance checks.
+
+
+## Interactive chat and research contracts
+
+The chatbot submits explicit preview/start protocol fields and its verified user
+session on every research request. The proxy must not decide whether to forward
+authorization, request IDs or history from a text classifier. Short clarification
+answers change the selected scope while retaining the original deliverable.
+A custom Other answer can replace the call count, consultant or period; it must
+not fall back to unrelated retrieved excerpts.
+
+Progress belongs to a user, chat and originating user turn. A global list of
+saved jobs is not an instruction to run or attach them in every chat. Reloading
+a completed or canceled run does not start it again. The job request ID is
+stable across transient startup recovery; database uniqueness prevents duplicate
+paid jobs. Completed answer references remain in saved message context, while
+internal UUID markers are hidden in the rendered answer.
+
+The authorized cancel endpoint is POST /api/v1/jobs/[id]/cancel. It changes the
+job's active state with a conditional update and preserves evidence and history.
+Workers check cancellation before later paid phases. An already in-flight
+provider request may finish and be charged. Queued task history can remain in
+the canceled job; it must not become eligible for a later claim.
+
+Progress reads use the thin status projection. Full research tables and saved
+evidence are loaded explicitly when opened/downloaded. Do not send the complete
+transcript/research payload on every polling request.
+
+## Current configuration and verified reuse
+
+Chat startup reads current organization settings, active chat policy and the
+selected encrypted provider credentials through current_chat_setup. Its database
+function is SECURITY INVOKER and executable by service_role only. The regional
+brain-chat-runtime-v1 gateway accepts a fixed operation and parameterized scope;
+its existing JWT and server-key checks remain enabled. No current source grant
+is inferred from configuration reuse. Completed configuration snapshots are not
+cached: concurrent identical reads may share in-flight work only. Unavailable
+current policy returns a retryable error instead of silently inventing defaults.
+
+The verified reader cache stores positive, independently checked extraction
+findings. A hit requires the same organization, current source/card fingerprint
+and extraction policy, after current permissions and fresh source validation.
+Partial/failed readers, stale revisions and unchecked findings are not cache
+hits. A new writing brief may reuse verified findings; its new composition and
+verification still run. Cache failure takes the normal reader path.
+
+Interactive verification retries at most one temporary availability failure
+using the identical draft, evidence and policy, within the request deadline.
+A local timeout, transient service failure or malformed verifier response is
+different from a checked unsupported verdict. Access/credit/rate-limit failures,
+cancellation and actual unsupported claims do not trigger this availability
+retry. Known usage is summed and unknown paid outcomes remain identified.
+
+## Recording clock index
+
+Only canonical Fathom recording.started_at establishes a recording clock.
+Scheduled, imported and CRM-update timestamps do not establish call occurrence.
+Positive facts in scoring_recording_times are bound to organization, document
+revision, recording URL, calendar metadata and policy. Source ingestion warms
+the clock best-effort; the resumable backfill CLI can warm historical records.
+Unresolved checkpoint entries can suppress repeated checks only for an identical
+source fingerprint; a changed source must be checked again.
+
+Verified-time-only latest selection can rank the current positive clock index
+without fetching every unresolved source on the interactive request. It keeps
+boundary ties and discloses index coverage, exclusions and clock evidence age.
+A valid verified recording clock can rank a record with no scoring calendar
+date; the original missing calendar metadata is preserved. This selection is
+not an exact global latest ranking including unverified records. Strict
+include-unknown requests retain their ambiguity checks. Date-filter semantics
+are separate and must not be changed by a latest-index optimization.
+
+Latest live-report revisions include the clock index as well as document
+revision. Otherwise a newly verified clock could change membership without
+refreshing an already-open report. Ordinary date reports do not need that
+extra clock-index read. A revision read failure is not an empty library.
+
+## Release acceptance
+
+Check source totals against their own database definitions, including distinct
+sales-entry, reported-deal, client, call-date and outcome-date measures. Preserve
+currency and period differences and reconciliation warnings. Verify actual
+coaching/writing answers, word limits and follow-ups, not HTTP status alone.
+A failed/withheld answer and a skipped follow-up remain a failed test attempt.
+
+Browser acceptance includes automatic startup, custom clarification choices,
+Stop, reload, switching unrelated chats, one attached completed result and an
+edit of that result. Scope load evidence explicitly: 100 conversations using
+one account are not 100 distinct users, and a 1,000-call preview is not 1,000
+fully analyzed transcripts. Retain failed attempts and report observed median
+and tail latency rather than a universal performance guarantee.
