@@ -73,3 +73,9 @@ it.each(['Using the completed 200-call saved Scoring analysis, what is the stron
  expect(out.research.sourceRoleRankings).toEqual(synthesis.callEvidence.sourceRoleRankings);expect(out.research.qualifications).toEqual(['Not buyer psychology']);expect(out.research).not.toHaveProperty('canonicalRanking');expect(out.projectionCoverage?.followupMode).toBe('focused_edit');
  if(!task.includes('video script'))expect(out.completedDraft).toBeUndefined();
 });
+
+it('does not load broad inventories for writing with an explicitly negated new-call filter',async()=>{
+ const synthesis={callEvidence:{coverage:{selectedCalls:200},focusConcerns:[{count:30}],sourceRoleRankings:{closingBlockers:{roleDenominator:48}},canonicalRanking:{unrelated:Array(100).fill('large inventory')}},projectionCoverage:{version:2,basis:'saved_scoring_reports'}};
+ const out=await readCompletedResearch(db({...row,result:{...row.result,synthesisEvidence:synthesis}}),'org','key','verified',id,scope,'Using that same saved Scoring analysis, write a 60-second public-facing video for home-care agency owners. This is the audience, not a new call filter.');
+ expect(out.research).not.toHaveProperty('canonicalRanking');expect(out.research.sourceRoleRankings).toEqual(synthesis.callEvidence.sourceRoleRankings);expect(out.completedDraft).toBe('Verified draft');
+});

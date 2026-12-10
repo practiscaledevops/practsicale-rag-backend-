@@ -6,8 +6,9 @@ import type {ScopeFilters} from '@/lib/auth/scope';
 
 const reference=/\[Completed research job: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/gi;
 const changedScope=/\b(today|yesterday|tomorrow|latest|fresh|refresh|current|new calls?|ghl|crm|payroll|attendance|fines?|appointments?|20\d{2})\b|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b|\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b[^.!?\n]{0,60}\binstead\b|\b(?:instead|different|another|new)\b[^.!?\n]{0,60}\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b/i;
+function researchScopeIntent(query:string){return routingIntentText(query).replace(/\b(?:no|not|never|without)\s+(?:(?:a|the|any)\s+)?(?:new|fresh|latest|current|different)\s+(?:calls?|data|records?|cohort|source|corpus)(?:\s+filter)?\b/gi,'');}
 function continuing(query:string):boolean{
- const scopeQuery=routingIntentText(query).replace(/\b(?:no|not|never|without)\s+(?:(?:a|the|any)\s+)?(?:new|fresh|latest|current|different)\s+(?:calls?|data|records?|cohort|source|corpus)(?:\s+filter)?\b/gi,'');
+ const scopeQuery=researchScopeIntent(query);
  const deliverable=requestedDeliverable(query);
  // A coaching delivery date does not change the historical source cohort.
  const plannedFuture=['coaching','writing','build'].includes(deliverable)&&/\bnext\s+(?:week|month)\b/i.test(query)&&/\b(?:plan|actions?|coaching|practice|role.play|training|review)\b/i.test(query)
@@ -70,7 +71,7 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
  const focusAnalysis=latestDeliverable==='analysis'&&!!latestTask&&/\b(leading|top|main|primary|strongest|recurring|most common|focus(?:ed)?)\b/i.test(latestTask);
  const focusInterpretation=!!latestTask&&/\b(?:does|is|are|correct|clarify|interpret)\b/i.test(latestTask)&&/\b(?:mean|means|denominator|percent|percentage|correct)\b|%/i.test(latestTask);
  const shortAdvisory=!!latestTask&&!needsWideContext&&(latestDeliverable==='coaching'||focusAnalysis||focusInterpretation)&&(answerWordLimit(latestTask)??Infinity)<=300;
- const focusedWriting=latestDeliverable==='writing'&&!needsWideContext&&!!latestTask&&!/\b(new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
+ const focusedWriting=latestDeliverable==='writing'&&!needsWideContext&&!!latestTask&&!/\b(new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(researchScopeIntent(latestTask));
  const focusedEdit=shortAdvisory||focusedWriting||!!latestTask&&/\b(rewrite|revise|shorten|translate|polish|warmer|tone|voice[ -]?note|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(latestTask)&&!/\b(analy[sz]e|analysis|compare|comparison|new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
  let research:Record<string,unknown>;
  if(projected&&focusedEdit){

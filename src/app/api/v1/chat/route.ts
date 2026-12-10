@@ -1,3 +1,4 @@
+import {dataStreamHeartbeat} from '@/lib/data-stream-heartbeat';
 import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
 import {loadLatestScoringEvidence,latestScoringInScope,LATEST_SAVED_SCORING_BASIS} from '@/lib/latest-scoring-evidence';
 import {researchEvidenceMode} from '@/lib/jobs/research-source-policy';
@@ -1534,7 +1535,7 @@ export async function POST(req: Request) {
       }
     })),
   });
-  return new Response(response.body ? cancellableBody(response.body, abort) : null, response);
+  return new Response(response.body ? cancellableBody(dataStreamHeartbeat(response.body,requestSignal), abort) : null, response);
 }
 
 // A whole turn (messages + attachments + directives + summary) may not exceed

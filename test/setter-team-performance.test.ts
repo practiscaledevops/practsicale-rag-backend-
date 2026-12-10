@@ -103,3 +103,30 @@ it('does not rank inconsistent rate denominators or duplicate performance identi
 it('leaves an explicit setter dial report on its existing activity path',()=>{
  expect(resolveSetterTeamRequest('How many setter dials this month and which team performs best?',[])).toBeNull();
 });
+
+it('preserves the finished setter-team source and period for metric-only and period-only follow-ups',()=>{
+ const h=[...seed];answer(h,question);answer(h,'Show-up rate');answer(h,'Other: November 2026');
+ const revenue=answer(h,'and revenue?')!;
+ expect(revenue.query).toContain('sales revenue (USD) for November 2026');expect(revenue.clarification).toBeUndefined();
+ expect(setterTeamReportPlan(revenue.query!)?.reports).toEqual(['performance','teams']);
+ const next=answer(h,'December2026')!;
+ expect(next.query).toContain('sales revenue (USD) for December 2026');expect(next.query).not.toContain('November');
+ const changed=answer(h,'and recognized closings in January 2027?')!;
+ expect(changed.query).toContain('recognized closings for January 2027');
+ expect(renderSetterTeamReport(changed.query!,[source('performance',perfData),source('teams',teamData)])).toContain('Leader by recognized closings: Team Fahad');
+});
+it('does not hide an explicit person, source or named-team change behind a metric follow-up',()=>{
+ const h=[...seed];answer(h,question);answer(h,'Show-up rate');answer(h,'Last month');
+ for(const query of ["and Kate Melody's revenue?",'and revenue in GHL?','and revenue using Call Scoring?','and revenue for Team Mike?']){
+  expect(resolveSetterTeamRequest(query,h)).toBeNull();
+ }
+});
+it('keeps a one-observation rate leader but explicitly qualifies sample sizes and overall quality',()=>{
+ const result=resolveSetterTeamRequest('Which setter team performs best by show-up rate in November2026?',[])!;
+ const tiny={summary:{absent_shows:null},teams:[{key:'leader-f',label:'Team Fahad',showed:1,happened:1,show_rate:1,closings:0,usd_minor:0},perfData.teams[1]]};
+ const text=renderSetterTeamReport(result.query!,[source('performance',tiny),source('teams',teamData)])!;
+ expect(text).toContain('Leader by show-up rate: Team Fahad — 100.0% (1/1)');
+ expect(text).toContain('Rates are unadjusted');expect(text).toContain('Sample sizes differ');
+ expect(text).toContain('One observation cannot establish best overall team performance');
+ expect(text).toContain('| Team Fahad | Fahad | 100.0% (1/1) |');
+});

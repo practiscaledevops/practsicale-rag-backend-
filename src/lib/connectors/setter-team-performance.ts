@@ -27,6 +27,18 @@ function reportingPeriod(q:string):string|null{
  const relative=/\b(this month|last month|this week|last week|today|yesterday)\b/i.exec(q);if(relative)return relative[1].toLowerCase();
  const days=/\b(?:last|past)\s*(\d+)\s*days?\b/i.exec(q);return days&&Number(days[1])>=1&&Number(days[1])<=366?'last '+Number(days[1])+' days':null;
 }
+function strictMetricOrPeriodFollowup(q:string){
+ if(!metrics(q).length&&!reportingPeriod(q))return false;
+ const remainder=q
+  .replace(/\b20\d{2}-\d{2}-\d{2}\b/g,' ')
+  .replace(new RegExp('\\b('+monthNames+')\\s*20\\d{2}\\b','gi'),' ')
+  .replace(/\b(?:this month|last month|this week|last week|today|yesterday)\b/gi,' ')
+  .replace(/\b(?:last|past)\s*\d+\s*days?\b/gi,' ')
+  .replace(/\bshow[ -]?up\s+rate\b|\bshow[ -]?rate\b|\b(?:recognized\s+)?closings?\b|\bclosed\s+deals?\b|\b(?:sales\s+)?revenue\b|\b(?:sales|closed)\s+value\b/gi,' ')
+  .replace(/\b(?:and|also|what|about|how|same|for|now|show|compare|in|from|through|to|until|please|USD)\b/gi,' ')
+  .replace(/[\s?.!,()—–-]/g,'');
+ return remainder.length===0;
+}
 const sanitizeAnswer=(q:string)=>q.trim().replace(/^(?:other|something else)\s*:\s*/i,'').trim();
 function question(work:Work):SetterTeamResolution{
  return !work.metrics.length?{clarification:{question:'Which metric should I use to compare the appointment setters’ teams? This report supports show-up rate, recognized closings or sales revenue; other metrics need a separate source definition.',options:metricOptions}}:{clarification:{question:'Which reporting period should I use for the appointment setters’ teams by '+work.metrics.map(m=>labels[m]).join(' and ')+'?',options:periodOptions}};
@@ -51,6 +63,10 @@ export function resolveSetterTeamRequest(query:string,turns:readonly Turn[]):Set
    matched=false;
    // A button affordance or unsupported value remains a clarification, never a guessed metric/date.
    const result=finished(work);pending=result.clarification;return result;
+  }
+  if(work&&!pending&&work.metrics.length&&work.period&&strictMetricOrPeriodFollowup(q)){
+   const found=metrics(q),period=reportingPeriod(q);if(found.length)work.metrics=found;if(period)work.period=period;
+   const result=finished(work);pending=result.clarification;matched=false;return result;
   }
   if(headcount(positive)){context=/\bactive\b/i.test(positive)?'current active appointment setters':'appointment setters';work=null;pending=undefined;matched=false;return null;}
   if(teamIntent(positive)&&(context||/\bsetters?\b/i.test(positive))){
@@ -105,6 +121,10 @@ export function renderSetterTeamReport(query:string,rows:readonly TeamSourceRow[
   const format=(r:typeof ranked[number])=>metric==='show_rate'?(r.show_rate!*100).toFixed(1)+'% ('+n(r.showed)+'/'+n(r.happened)+')':metric==='revenue'?usd(r.usd_minor):n(r.closings);
   const leaders=ranked.filter(r=>value(r)===value(ranked[0]));
   out.push('**Leader'+(leaders.length>1?'s':'')+' by '+labels[metric]+': '+leaders.map(r=>safe(r.label)).join(', ')+' — '+format(leaders[0])+'.**');
+  if(metric==='show_rate'){
+   out.push('Rates are unadjusted. '+(new Set(ranked.map(r=>r.happened)).size>1?'Sample sizes differ; compare the displayed denominators.':'Compare the displayed sample sizes before interpreting rate differences.'));
+   const one=leaders.filter(r=>r.happened===1);if(one.length)out.push(one.map(r=>safe(r.label)).join(', ')+' '+(one.length===1?'has':'have')+' only one elapsed meeting each. One observation cannot establish best overall team performance.');
+  }
   out.push('| Team | Current leader | '+labels[metric]+' |\n| --- | --- | --- |\n'+ranked.map(r=>'| '+safe(r.label)+' | '+safe(byLeader.get(r.key)![0].name)+' | '+format(r)+' |').join('\n'));
  }
  if(plan.metrics.includes('show_rate'))out.push('Show-up rate = reviewed show-ups / elapsed meeting contacts. Zero-denominator or unavailable rates are excluded, not treated as 0%.');
