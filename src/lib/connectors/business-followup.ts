@@ -63,17 +63,62 @@ function inheritScope(query:string,prior:string){
  return prior+'\nFollow-up requested: '+query;
 }
 
-export function businessFollowup(query:string,turns:{role:string;content:string}[]){
- const users=turns.filter(t=>t.role==='user');if(users.at(-1)?.content===query)users.pop();
- query=resolveCallClarificationReply(query,turns);
- query=resolvePayrollClarificationReply(query,turns)??query;
- const normalize=(s:string)=>{
-   const words:Record<string,string>={hw:'how',mch:'much',earnd:'earned',eraned:'earned',earnned:'earned',clsoed:'closed',clsoings:'closings',closngs:'closings',salry:'salary',commision:'commission',mnth:'month',montth:'month',dis:'this',consulant:'consultant',consulants:'consultants'};
-   return s.replace(/\b[a-z]+\b/gi,w=>words[w.toLowerCase()]??w).replace(/\bhowmuch\b/gi,'how much');
- };
- query=normalize(query);
- let previous='';for(const turn of users.slice(-40)){const history=turns.slice(0,turns.indexOf(turn));const resolved=resolvePayrollClarificationReply(turn.content,history)??resolveCallClarificationReply(turn.content,history);previous=inheritScope(normalize(resolved),previous).slice(-16000);}
- return inheritScope(query,previous);
+type ScopeTurn={role:string;content:string};
+type PendingScope={candidate:string;prior:string;pending:NonNullable<ReturnType<typeof resolvePayrollScopeFollowup>>['clarification'];matched:boolean};
+type ScopeReplay={prior:string;pending:PendingScope|null;lastAssistant:string;users:number};
+const recognizedFinancialQuestion=/^(?:Do you mean .{1,100} as a Payroll employee\/consultant or as a client\?|Which exact month and year do you mean by next month\?|Which reporting month and year should I use for the same subject and metrics\?)/i;
+const recognizedCallQuestion=/which consultant|whose calls|company.wide call library|how many[\s\S]{0,100}calls?|recent calls[\s\S]{0,80}(?:use|between)|call count|exact requested set|exact latest|verified recording times only/i;
+const financialChoiceReply=(query:string)=>/^(?:other|something else|enter exact month and year|keep previous period|Payroll employee or consultant|Client|(?:in|for)?\s*(?:january|february|march|april|may|june|july|august|september|october|november|december))\b/i.test(query.trim().replace(/^\[input\]\s*/i,''));
+function normalizeBusinessText(s:string){
+ const words:Record<string,string>={hw:'how',mch:'much',earnd:'earned',eraned:'earned',earnned:'earned',clsoed:'closed',clsoings:'closings',closngs:'closings',salry:'salary',commision:'commission',mnth:'month',montth:'month',dis:'this',consulant:'consultant',consulants:'consultants'};
+ return s.replace(/\b[a-z]+\b/gi,w=>words[w.toLowerCase()]??w).replace(/\bhowmuch\b/gi,'how much');
+}
+function historyBefore(query:string,turns:ScopeTurn[]){
+ const history=turns.slice(-81);if(history.at(-1)?.role==='user'&&history.at(-1)?.content===query)history.pop();
+ const bounded=history.slice(-80);let users=0,start=0;
+ for(let i=bounded.length-1;i>=0;i--)if(bounded[i].role==='user'&&++users===40){start=i;break;}
+ return bounded.slice(start);
+}
+/** One bounded pass. Assistant text only recognizes the pending local question;
+ * it never contributes a person, period, source metric or factual answer. */
+function replayBusinessScope(history:ScopeTurn[]):ScopeReplay{
+ const state:ScopeReplay={prior:'',pending:null,lastAssistant:'',users:0};
+ const previous:ScopeTurn[]=[];
+ for(const turn of history){
+  if(turn.role==='assistant'){
+   state.lastAssistant=turn.content;
+   // Reject ordinary answer prose before attempting any pending-question match.
+   if(!recognizedFinancialQuestion.test(turn.content.trim().replace(/^\*\*/,'')))state.pending=null;
+   else if(state.pending?.pending&&turn.content.includes(state.pending.pending.question))state.pending.matched=true;
+   else state.pending=null;
+  }else if(turn.role==='user'){
+   advanceBusinessUser(state,turn.content,previous);state.users++;
+  }
+  previous.push(turn);
+ }
+ return state;
+}
+function advanceBusinessUser(state:ScopeReplay,raw:string,history:ScopeTurn[]):string{
+ let query=raw;
+ if(state.pending?.matched){
+  const resolved=resolvePayrollScopeChoice(raw,state.pending.candidate,state.pending.prior);
+  if(resolved){query=resolved;state.pending=null;}
+  else if(financialChoiceReply(raw)){
+   state.pending.matched=false;state.lastAssistant='';return raw;
+  }else state.pending=null;
+ }
+ if(recognizedCallQuestion.test(state.lastAssistant))query=resolveCallClarificationReply(query,history);
+ query=normalizeBusinessText(query);
+ const pending=resolvePayrollScopeFollowup(query,state.prior)?.clarification;
+ const previous=state.prior;
+ state.prior=inheritScope(query,previous).slice(-16000);
+ state.pending=pending?{candidate:query,prior:previous,pending,matched:false}:null;
+ state.lastAssistant='';
+ return state.prior;
+}
+export function businessFollowup(query:string,turns:ScopeTurn[]){
+ const history=historyBefore(query,turns),state=replayBusinessScope(history);
+ return advanceBusinessUser(state,query,history);
 }
 
 /** Latest explicit source wins; earlier source-switch text is not the current request. */
@@ -85,32 +130,12 @@ export function requestedBusinessSource(query:string) {
  if(/\bpayroll\b/i.test(task))return 'payroll';
  return null;
 }
-
-type ScopeTurn={role:string;content:string};
-function pendingPayrollScope(query:string,turns:ScopeTurn[]){
- const history=[...turns].slice(-80);if(history.at(-1)?.role==='user'&&history.at(-1)?.content===query)history.pop();
- let assistantIndex=-1;for(let i=history.length-1;i>=0;i--)if(history[i].role==='assistant'){assistantIndex=i;break;}if(assistantIndex<0)return null;
- let candidateIndex=-1;for(let i=assistantIndex-1;i>=0;i--)if(history[i].role==='user'){candidateIndex=i;break;}if(candidateIndex<0)return null;
- const earlier=history.slice(0,candidateIndex),users=earlier.filter(t=>t.role==='user');
- if(!users.length)return null;
- const prior=businessFollowup(users.at(-1)!.content,earlier.slice(0,earlier.lastIndexOf(users.at(-1)!)));
- const candidate=history[candidateIndex].content,pending=resolvePayrollScopeFollowup(candidate,prior)?.clarification;
- // Assistant prose only proves which locally generated question is pending.
- if(!pending||!history[assistantIndex].content.includes(pending.question))return null;
- return{candidate,prior,pending};
-}
-function resolvePayrollClarificationReply(query:string,turns:ScopeTurn[]){
- const state=pendingPayrollScope(query,turns);return state?resolvePayrollScopeChoice(query,state.candidate,state.prior):null;
-}
-/** Optional early clarification with a complete option/Other reply round trip. */
+/** Optional early clarification with the same bounded iterative scope replay. */
 export function payrollScopeClarification(query:string,turns:ScopeTurn[]){
- const state=pendingPayrollScope(query,turns);
- if(state){
-  if(resolvePayrollScopeChoice(query,state.candidate,state.prior))return null;
-  if(/^(?:other|something else|enter exact month and year|keep previous period|Payroll employee or consultant|Client|(?:in|for)?\s*(?:january|february|march|april|may|june|july|august|september|october|november|december))\b/i.test(query.trim().replace(/^\[input\]\s*/i,'')))return state.pending;
+ const state=replayBusinessScope(historyBefore(query,turns));
+ if(state.pending?.matched){
+  if(resolvePayrollScopeChoice(query,state.pending.candidate,state.pending.prior))return null;
+  if(financialChoiceReply(query))return state.pending.pending??null;
  }
- const users=turns.filter(t=>t.role==='user').slice(-40);if(users.at(-1)?.content===query)users.pop();
- if(!users.length)return null;
- const prior=businessFollowup(users.at(-1)!.content,turns.slice(0,turns.lastIndexOf(users.at(-1)!)));
- return resolvePayrollScopeFollowup(query,prior)?.clarification??null;
+ return resolvePayrollScopeFollowup(query,state.prior)?.clarification??null;
 }

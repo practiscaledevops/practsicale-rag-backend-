@@ -3,6 +3,7 @@ import {routingIntentText} from '@/lib/routing-intent';
 
 const months='january|february|march|april|may|june|july|august|september|october|november|december';
 const financial=/\b(?:payroll|salespayroll|payslips?|salary|earnings?|commissions?|sales|closings?)\b/i;
+const personOf=(prior:string)=>payrollPersonHint(prior)??payrollPersonHint(prior.split('\nFollow-up requested:')[0]);
 const employeePurpose=/\b(?:payslips?|salary|salaries|earnings?|commissions?|employees?|consultants?|closers?|setters?)\b/i;
 const sourceSuffix=(prior:string)=>{
  const text=routingIntentText(prior).split('Source requested:').at(-1)!;
@@ -16,7 +17,7 @@ export type PayrollScopeResolution={query?:string;clarification?:{question:strin
 /** Resolve terse USER scope corrections. The source roster still verifies identities. */
 export function resolvePayrollScopeFollowup(query:string,prior:string):PayrollScopeResolution|null {
  if(!prior||!financial.test(routingIntentText(prior))||/\b(?:write|rewrite|script|video|email|hooks?|thumbnail|coach(?:ing)?|content)\b/i.test(routingIntentText(prior)))return null;
- const person=payrollPersonHint(prior),dates=periods(prior),date=dates.at(-1);
+ const person=personOf(prior),dates=periods(prior),date=dates.at(-1);
  const bare=query.trim().replace(/[?!.,]+$/,'').trim();
  if(delivery.test(bare))return{query:prior+'\nFollow-up requested: '+query};
  const month=new RegExp('^(?:(?:and|also|now|what about|how about|same for|in|for)\\s+)?('+months+')(?:\\s+(20\\d{2}))?$','i').exec(bare);
@@ -51,7 +52,7 @@ export function resolvePayrollScopeChoice(choice:string,candidate:string,prior:s
   const name=/^(?:and|also|what about|how about|same for)\s+([a-z][a-z .'-]{1,70})[?.!]*$/i.exec(candidate.trim())?.[1]?.trim();
   if(!name||payrollScopeNonNames.test(name))return null;
   if(/^Payroll employee or consultant$/i.test(answer)){
-   const person=payrollPersonHint(prior);return person?prior.replace(person,name):prior+'\nPayroll employee requested: '+name;
+   const person=personOf(prior);return person?prior.replace(person,name):prior+'\nPayroll employee requested: '+name;
   }
   if(/^Client$/i.test(answer))return prior.split('\nClient requested:')[0]+'\nClient requested: '+name;
  }
