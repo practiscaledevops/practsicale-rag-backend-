@@ -5,7 +5,7 @@ type ProgressJob=Pick<Job,'id'|'org_id'|'type'|'title'|'status'|'total_tasks'|'c
 // inventory, source roster, or raw transcript findings through either server.
 const fields=['coverage','deliverable','deliverableError','request','selectionLimitation','totalCalls','consultants'] as const;
 export const PROGRESS_COLUMNS=['id','org_id','type','title','status','total_tasks','completed_tasks','failed_tasks','finished_at',
- 'requesterEmail:params->>requesterEmail','apiKeyId:params->>apiKeyId',...fields.map(k=>'progress_'+k+':result->'+k)].join(',');
+ 'requesterEmail:params->>requesterEmail','apiKeyId:params->>apiKeyId','evidenceMode:params->>evidenceMode','selectedCallCount:params->selectedCallCount',...fields.map(k=>'progress_'+k+':result->'+k)].join(',');
 export async function getJobProgress(jobId:string,orgId:string){
  const r=await supabaseAdmin().from('jobs').select(PROGRESS_COLUMNS).eq('id',jobId).eq('org_id',orgId).maybeSingle();
  if(r.error)throw Error('Saved job progress is temporarily unavailable');

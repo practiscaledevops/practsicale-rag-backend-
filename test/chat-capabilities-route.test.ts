@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   bridge: false,
   payroll: vi.fn(),
   scoring: vi.fn(),
+  savedScoring: vi.fn(),
   resolveContext: vi.fn(),
   orchestrate: vi.fn(),
   insert: vi.fn(),
@@ -67,6 +68,7 @@ vi.mock("@/lib/call-review", async orig => ({
   ...(await orig<typeof import("@/lib/call-review")>()),
   fetchCallsByFilter: m.scoring, knownConsultants:async()=>[],
 }));
+vi.mock('@/lib/latest-scoring-evidence',async orig=>({...await orig<typeof import('@/lib/latest-scoring-evidence')>(),loadLatestScoringEvidence:m.savedScoring}));
 import { POST as chat } from "@/app/api/v1/chat/route";
 import { GET as readCitation } from "@/app/api/v1/citations/[id]/route";
 import { demoSavedAnswerSources as savedSources } from "@/lib/demo/stream";
@@ -728,10 +730,10 @@ describe('latest call requests',()=>{
  const card={date:'2026-12-07',time:null,consultant:'Kate',prospect:'Newest prospect',practice:'Home Care',outcome:'Not Closed',originalOutcome:'Follow Up',duration:20,score:30,band:null};
  it('does not send an ambiguous latest-call VSL request to a model or semantic search',async()=>{m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card,{...card,prospect:'Another newest prospect'}],undated:1,chunks:[],note:'Tied call dates'});const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(text).toContain('Choose a call');expect(text).toContain('Newest prospect');expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();});
  it('keeps the latest-call listing bounded to the selected newest-date roster',async()=>{m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],undated:1,chunks:[]});const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'give me the last call taken by consultants?'}]});expect(text).toContain('Newest prospect');expect(text).not.toContain('2642');expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();});
- it('grounds writing in the unique latest full transcript instead of semantic older calls',async()=>{m.readDocumentDates.mockResolvedValueOnce({data:[]});const chunk={id:'new-body',document_id:'new-doc',parent_id:null,source_type:'transcript',metadata:{is_summary:false},content:'NEWEST FULL TRANSCRIPT: I need clearer information about the service.'};m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[chunk]});await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(m.orchestrate).not.toHaveBeenCalled();expect(systemPrompt()).toContain('NEWEST FULL TRANSCRIPT');expect(systemPrompt()).not.toContain('Follow-up cadence notes');});
+ it('grounds writing in the unique latest full transcript instead of semantic older calls',async()=>{m.readDocumentDates.mockResolvedValueOnce({data:[]});const chunk={id:'new-body',document_id:'new-doc',parent_id:null,source_type:'transcript',metadata:{is_summary:false},content:'NEWEST FULL TRANSCRIPT: I need clearer information about the service.'};m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[chunk]});await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Perform an independent transcript audit. Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(m.orchestrate).not.toHaveBeenCalled();expect(systemPrompt()).toContain('NEWEST FULL TRANSCRIPT');expect(systemPrompt()).not.toContain('Follow-up cadence notes');});
 });
 
-it('verifies a latest-call VSL prompt with a zero budget without contacting a paid provider',async()=>{const card={date:'2026-12-08',time:'01:07:16',startedAt:'2026-12-07T20:07:16.817Z',consultant:'Sherman Mathews',prospect:'Latest verified prospect',practice:'NEMT',outcome:'Not Closed'};m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[{id:'body',document_id:'doc',content:'Verified full transcript.',metadata:{is_summary:false}}]});const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(text).toContain('Latest verified prospect');expect(text).toContain('01:07:16');expect(text).toContain('no VSL was generated');expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();});
+it('verifies a latest-call VSL prompt with a zero budget without contacting a paid provider',async()=>{const card={date:'2026-12-08',time:'01:07:16',startedAt:'2026-12-07T20:07:16.817Z',consultant:'Sherman Mathews',prospect:'Latest verified prospect',practice:'NEMT',outcome:'Not Closed'};m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[{id:'body',document_id:'doc',content:'Verified full transcript.',metadata:{is_summary:false}}]});const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Perform an independent transcript audit. Based on last call in the system which is not closed, write me 4mins of VSL.'}]});expect(text).toContain('Latest verified prospect');expect(text).toContain('01:07:16');expect(text).toContain('no VSL was generated');expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();});
 
 describe('creative writing routing regression',()=>{
  it('sends the actual 20k-character video brief to synthesis, not the historical inventory or Payroll',async()=>{
@@ -821,7 +823,7 @@ it('retains explicit negative instructions in the generated writing prompt',asyn
 it('routes the exact qualified latest-one VSL prompt to full source expansion, never generic top-k',async()=>{
  const card={date:'2026-12-10',time:'09:00:00',startedAt:'2026-12-10T04:00:00Z',consultant:'Kate Melody',prospect:'Verified newest',practice:'Home Care',outcome:'Not Closed'};
  m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[{id:'body',document_id:'doc',content:'The supported prospect concern.',metadata:{is_summary:false}}]});
- const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Using the latest 1 company-wide low-ticket call with verified recording times only and its complete transcript, write a 60-second video script answering one supported prospect concern. Anonymize the client, do not invent results or guarantees. Include a title, hook, spoken body and CTA. Under 180 words.'}]});
+ const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Perform an independent transcript audit. Using the latest 1 company-wide low-ticket call with verified recording times only and its complete transcript, write a 60-second video script answering one supported prospect concern. Anonymize the client, do not invent results or guarantees. Include a title, hook, spoken body and CTA. Under 180 words.'}]});
  expect(text).toContain('Verified newest');expect(m.scoring.mock.calls[0][2]).toMatchObject({latest:true,latestCount:1,verifiedTimesOnly:true,ticketCategory:'low_ticket'});expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
 });
 it('clarifies unparsed latest call selection before any source lookup or model',async()=>{
@@ -839,4 +841,33 @@ it('repair prioritizes the actual latest average follow-up rather than the earli
  const writer=vi.spyOn(await import('ai'),'generateText').mockResolvedValue({text:'HT average entry value is USD2475; LT is USD383.33. These entry values do not establish closing skill.',finishReason:'stop',usage:{promptTokens:20,completionTokens:5}} as any);
  const latest='Compare her HT and LT average entry values from the same period. Show the arithmetic and explain what this does and does not tell us about her skill. Under 120 words.';
  try{await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Analyze Kate Melody November2026 closings and calculated payroll earnings.'},{role:'assistant',content:'Payroll revenue and salary were supplied earlier.'},{role:'user',content:latest}]});expect(writer).toHaveBeenCalledOnce();const prompt=writer.mock.calls[0][0].messages?.at(-1)?.content;expect(prompt).toContain('LATEST USER REQUEST (data): '+JSON.stringify(latest));expect(prompt).toContain('not a request to repeat an older report');expect(prompt).toContain('missing sources or metrics that the latest request does not ask for');}finally{settings.features.faithfulnessCheck=old;judge.mockRestore();writer.mockRestore();}
+});
+
+describe('latest saved Scoring analysis is primary',()=>{
+ const card={date:'2026-12-10',time:'09:00:00',startedAt:'2026-12-10T04:00:00Z',consultant:'Kate',prospect:'Current prospect',practice:'Home Care',outcome:'Not Closed'};
+ const query='Using the latest 1 company-wide call, write a short video script answering one concern.';
+ const selected=()=>({complete:true,documentIds:['selected-transcript'],scorecard:[card],chunks:[]});
+ const saved=()=>({basis:'saved_scoring_reports',reportsRead:1,reportIds:['saved-report'],chunks:[{id:'saved-section',document_id:'saved-report',source_type:'call_score',parent_id:null,metadata:{source_basis:'saved_scoring_reports'},content:'SAVED QA ROOT CAUSE: the report recommends clarifying the process.'}]});
+ it('reads existing full QA after metadata selection without a raw transcript fetch',async()=>{
+  m.readDocumentDates.mockResolvedValueOnce({data:[]});
+  m.scoring.mockResolvedValueOnce(selected());m.savedScoring.mockResolvedValueOnce(saved());
+  await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:query}]});
+  expect(m.scoring).toHaveBeenCalledTimes(1);expect(m.scoring.mock.calls[0][3]).toMatchObject({metadataOnly:true});
+  expect(m.savedScoring).toHaveBeenCalledOnce();expect(m.orchestrate).not.toHaveBeenCalled();
+  expect(systemPrompt()).toContain('SAVED QA ROOT CAUSE');expect(systemPrompt()).toContain('not independently verified transcript');expect(systemPrompt()).toContain('not rescored');expect(m.streamText).toHaveBeenCalledOnce();
+ });
+ it('preflight declares saved-report evidence without paid generation',async()=>{
+  m.scoring.mockResolvedValueOnce(selected());m.savedScoring.mockResolvedValueOnce(saved());
+  const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:query}]});
+  expect(text).toContain('Scoring report sections loaded');expect(text).toContain('saved_scoring_reports');expect(text).not.toContain('source transcript chunks loaded');expect(m.streamText).not.toHaveBeenCalled();expect(m.scoring).toHaveBeenCalledTimes(1);
+ });
+ it('does not silently reanalyze if saved QA is unavailable',async()=>{
+  m.scoring.mockResolvedValueOnce(selected());m.savedScoring.mockRejectedValueOnce(Error('Saved report missing'));
+  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:query}]});
+  expect(text).toContain('complete current saved Scoring analysis is unavailable');expect(m.scoring).toHaveBeenCalledTimes(1);expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();
+ });
+ it('requires QA access in addition to transcript selection access',async()=>{
+  const {text}=await send(['transcript'],{capabilities:ALL_CAPS,messages:[{role:'user',content:query}]});
+  expect(text).toContain('Saved Scoring analysis is outside');expect(m.scoring).not.toHaveBeenCalled();expect(m.savedScoring).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+ });
 });

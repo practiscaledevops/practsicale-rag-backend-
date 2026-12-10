@@ -1,3 +1,5 @@
+import {loadLatestScoringEvidence,latestScoringInScope,LATEST_SAVED_SCORING_BASIS} from '@/lib/latest-scoring-evidence';
+import {researchEvidenceMode} from '@/lib/jobs/research-source-policy';
 import { factualRepairTaskMessage } from "@/lib/answer-verification";
 import {isSearchTimeout} from '@/lib/retrieval';
 import {verifyWithAvailabilityRecovery} from '@/lib/answer-verification';
@@ -7,7 +9,7 @@ import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
-import {completedResearchReference,readCompletedResearch} from '@/lib/jobs/research-followup';
+import {completedResearchReference,completedResearchMarker,readCompletedResearch} from '@/lib/jobs/research-followup';
 import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
@@ -431,7 +433,7 @@ export async function POST(req: Request) {
 
   const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
   const requestPlan=planCompanyRequest(query,callHistory);
-  if(requestPlan.clarification){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+  if(requestPlan.clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
     stream.write(formatDataStreamPart('text',requestPlan.clarification!));
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
@@ -622,7 +624,7 @@ export async function POST(req: Request) {
   const multipart = requestPlan.deliverable==='report' && businessAllowed && multipartNeeds(routingQuery).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(routingQuery);
   const directFact = requestPlan.deliverable==='report' && factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(routingQuery);
   const selectedCallTask=requestPlan.exactSelection||/\b(transcripts?|scorecards?|recordings?|call[ -]scoring)\b/i.test(routingQuery);
-  if (businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || multipart || directFact)) {
+  if (!completedJobId && businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || multipart || directFact)) {
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},execute:async stream=>{
     const progress=(label:string)=>stream.writeData({type:'status',stage:'business-report',label});
     progress('Checking your access to company records');
@@ -740,7 +742,7 @@ export async function POST(req: Request) {
       // Named people, daily ranges and richer questions use the current source reader.
       const simpleMonthlyTotal = /^(?:how much (?:have we |did we |we have )?closed|(?:give me |show me )?(?:total |all )?(?:sales|closings|closing total))(?: in| for)? (?:the month of )?(?:january|february|march|april|may|june|july|august|september|october|november|december)(?: 20\d{2})?[?.! ]*$/i.test(query.trim());
 
-      if (requestPlan.deliverable==='report' && !synthesis && livePlan && !livePlan.unsupported && livePlan.reports.length === 1 && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(livePlan.reports[0])) {
+      if (!completedJobId && requestPlan.deliverable==='report' && !synthesis && livePlan && !livePlan.unsupported && livePlan.reports.length === 1 && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(livePlan.reports[0])) {
         const report = livePlan.reports[0];
         try {
           const email = await requireSourcePermission(req.headers.get('x-chatbot-user-token'), sourcePermissions[report], requestSignal);
@@ -759,14 +761,19 @@ export async function POST(req: Request) {
       if(completedJobId){
        if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
        const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
-       completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query);
+       completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
       }
       const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
       const requestedLatestCount=latestFilter.latestCount??1;
+      const latestSourceMode=researchEvidenceMode(query);
+      let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
           dataStream.write(formatDataStreamPart('text','The latest call is outside your current call-data access or source selection. No older call was substituted.'));return;
+        }
+        if(latestSourceMode==='saved_scoring'&&!wantsStructuredCallReport(query,callHistory)&&!latestScoringInScope(scope)){
+          dataStream.write(formatDataStreamPart('text','Saved Scoring analysis is outside your current source selection. This request needs authorized Call Scoring report access; no transcript or older call was substituted.'));return;
         }
         const db=supabaseAdmin(),names=await knownConsultants(db,ctx.orgId);
         Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
@@ -778,10 +785,26 @@ export async function POST(req: Request) {
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
         }
+        if(latestSourceMode==='saved_scoring'){
+          const ids=latestEvidence.documentIds;
+          if(!ids||ids.length!==requestedLatestCount||new Set(ids).size!==ids.length){
+            dataStream.write(formatDataStreamPart('text','The selected calls were identified, but their complete linked Scoring identities are unavailable. No raw transcript or older report was substituted.'));return;
+          }
+          dataStream.writeData({type:'status',stage:'expanding',label:'Reading existing Scoring scores and saved analysis'});
+          try{
+            latestSavedEvidence=await loadLatestScoringEvidence({db,orgId:ctx.orgId,scope,calls:ids.map((documentId,index)=>({documentId,card:{...(latestEvidence!.scorecardByDocument?.get(documentId)??latestEvidence!.scorecard[index])}})),signal:requestSignal,maxTokens:140000});
+            latestEvidence={...latestEvidence,chunks:latestSavedEvidence.chunks};
+          }catch(error){
+            requestSignal.throwIfAborted();
+            const large=error instanceof Error&&error.message.includes('exceed the chat evidence allowance');
+            dataStream.write(formatDataStreamPart('text',large?'The complete saved Scoring reports exceed the chat evidence allowance. Use the saved background workflow; no report was truncated or rescored.':'The selected calls were identified, but their complete current saved Scoring analysis is unavailable. Your request is preserved. No raw transcript, older report or invented analysis was substituted.'));return;
+          }
+        }else{
         dataStream.writeData({type:'status',stage:'expanding',label:'Reading the selected call transcripts'});
         latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,timeZone,signal:requestSignal,recordingTimes:latestEvidence.recordingTimes});
         if(latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||!(latestEvidence.documentIds??[...new Set(latestEvidence.chunks.map(c=>c.document_id))]).every(id=>latestEvidence!.chunks.some(c=>c.document_id===id&&(c.metadata?.is_summary===false||c.metadata?.is_transcript_body===true)))){
           dataStream.write(formatDataStreamPart('text','The latest call was identified, but its complete transcript is unavailable or its selection changed during the lookup. I cannot ground a call-specific VSL in a scorecard alone. No older call was substituted.'));return;
+        }
         }
       }
 
@@ -790,8 +813,8 @@ export async function POST(req: Request) {
       const selectedGuidance=latestEvidence?await taskGuidance(ctx.orgId,query,scope):null;
       if(latestEvidence&&body.modelBudgetUsd===0){
         const selected=latestEvidence.scorecard[0];
-        dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+latestEvidence.scorecard.map(row=>row.consultant+' → '+row.prospect).join('; ')+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source transcript chunks loaded; '+(selectedGuidance?.chunks.length??0)+' company-guidance chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));
-        dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest-call VSL evidence preflight',mode:'writing preflight',creative:false,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:latestEvidence.chunks.length,faithfulness:'Source-selected full transcript; no paid generation'});return;
+        dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+latestEvidence.scorecard.map(row=>row.consultant+' → '+row.prospect).join('; ')+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source '+(latestSavedEvidence?'Scoring report sections':'transcript chunks')+' loaded; '+(selectedGuidance?.chunks.length??0)+' company-guidance chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest-call VSL evidence preflight',mode:'writing preflight',creative:false,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:latestEvidence.chunks.length,sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',faithfulness:latestSavedEvidence?'Source-selected saved Scoring reports; no rescoring or paid generation':'Source-selected full transcript; no paid generation'});return;
       }
       if(!latestEvidence&&body.modelBudgetUsd===0&&requestPlan.deliverable==='writing'){
         const guidance=await taskGuidance(ctx.orgId,query,scope);
@@ -801,7 +824,7 @@ export async function POST(req: Request) {
       }
       // A row-based report does not need semantic retrieval, transcript expansion
       // or an LLM to rewrite dates and arithmetic. Keep the same access gates.
-      if (!synthesis && wantsStructuredCallReport(query, callHistory) && (!livePlan || simpleMonthlyTotal)) {
+      if (!completedEvidence && !synthesis && wantsStructuredCallReport(query, callHistory) && (!livePlan || simpleMonthlyTotal)) {
         // An explicitly provisioned sales reporting key can read exact Payroll aggregates.
         // Keep this out of generic retrieval and out of model prompts.
         if (businessSource!=='call-scoring' && payrollAccess(ctx.orgId, ctx.key.id)) {
@@ -940,7 +963,7 @@ export async function POST(req: Request) {
         const intent=heuristicIntent(query);if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode='copywriter';intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'EXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'CALL SET SELECTED BY VERIFIED RECORDING TIMES. '+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         try{out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,
@@ -1390,6 +1413,7 @@ export async function POST(req: Request) {
         await sourcesReady;
         writeAnswerText(fullText);
       }
+      if(completedEvidence)writeAnswerText(completedResearchMarker(completedEvidence.fullSavedResearchJobId));
       const timing = {
         accessMs, backendSetupMs, generationRetries, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
         compactAdvisoryPolicy: generationGrounding !== groundingPrompt,
@@ -1416,6 +1440,7 @@ export async function POST(req: Request) {
         sourceReports: liveReports.flatMap(row=>row.available&&"result" in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]),
         unavailableReports: liveReports.filter(row=>!row.available).map(row=>row.report),
         sourceClarifications:[...new Set(metricLabelClarifications)],
+        ...(latestEvidence?{sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',savedScoringReportsRead:latestSavedEvidence?.reportsRead??0}:{}),
         verificationUsage: factualVerdict?.usage ?? null,
         verificationRecovery:factualVerdict?.availabilityRecovery??null,
         verificationIssues: factualVerdict?.unsupported?.slice(0,3) ?? [],

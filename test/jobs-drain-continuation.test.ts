@@ -19,3 +19,11 @@ it('lets other workers drain remaining calls after one task checkpoints a contin
 it('returns the continuing worker instead of creating a same-task hot loop',async()=>{
  m.queue=[m.queue[0]];m.run.mockResolvedValue({continuation:true});expect(await drainTasks({orgId:'org',concurrency:1})).toBe(1);expect(m.run).toHaveBeenCalledTimes(1);
 });
+
+it('claims newly unlocked composition after idle peers see no eligible task',async()=>{
+ const reader={id:'reader',job_id:'job',org_id:'org',status:'running',attempts:1,input:{phase:'saved_reports'}};
+ const composer={...reader,id:'composer',input:{phase:'compose'}};m.queue=[reader];
+ m.run.mockImplementation(async(_job:any,task:any)=>{if(task.id==='reader'){await new Promise(r=>setTimeout(r,15));m.queue.push(composer);}return {complete:true};});
+ expect(await drainTasks({orgId:'org',maxTasks:2,concurrency:2})).toBe(2);
+ expect(m.run.mock.calls.map(c=>c[1].id)).toEqual(['reader','composer']);
+});

@@ -1,3 +1,4 @@
+import {researchEvidenceMode} from '@/lib/jobs/research-source-policy';
 import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import {needsCallResearchJob,planCompanyRequest,clarificationWithOptions} from '@/lib/request-plan';
 import {scopeFilters} from '@/lib/auth/scope';
@@ -42,6 +43,7 @@ const JobBodySchema = z.object({
   action:z.enum(['preview','start']).default('preview'),
   requestId:z.string().uuid().optional(),
   conversationId:z.string().uuid().optional(),
+  evidenceMode:z.enum(['saved_scoring','transcript_audit']).optional(),
   originTurnId:z.string().trim().min(1).max(128).optional(),
   budgetMode:z.enum(['automatic']).optional(),
   maxBudgetUsd:z.number().finite().positive().max(1000).optional(),
@@ -94,7 +96,10 @@ export async function POST(req: Request) {
   const body = parsed.data;
   if(body.budgetMode==='automatic'&&body.maxBudgetUsd!==undefined)return Response.json({error:'Choose automatic usage or an explicit model cap, not both.'},{status:400});
 
-  if(needsCallResearchJob(body.query)){
+  const resolvedEvidenceMode=body.evidenceMode??researchEvidenceMode(body.query);
+  if(needsCallResearchJob(body.query)||(needsExhaustiveAnalysis(body.query)&&resolvedEvidenceMode==='saved_scoring')){
+   const evidenceMode=resolvedEvidenceMode;
+   if(evidenceMode==='saved_scoring'&&ctx.key.source_types?.length&&!ctx.key.source_types.includes('call_score'))return Response.json({error:'This key cannot read saved Scoring analysis.'},{status:403});
    if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length)return Response.json({error:'This background workflow requires an unrestricted authorized call scope.'},{status:403});
    let planningPhase='source_permission';
    try{
@@ -112,15 +117,15 @@ export async function POST(req: Request) {
     const selectionLimitation=filter.verifiedTimesOnly&&roster.selectionStats?.policy==='current_verified_index'?roster.scorecard.length+' selected of '+(filter.latestCount??1)+' requested. '+verifiedIndexCoverage(roster.selectionStats):filter.verifiedTimesOnly?'Latest verified recording-time calls only: '+roster.scorecard.length+' selected of '+(filter.latestCount??1)+' requested. '+(roster.selectionStats?roster.selectionStats.unknownTimesExcluded+' known unknown-time records excluded; '+roster.selectionStats.olderRecordsNotInspected+' older date records were not inspected once the verified cutoff was established. ':'Unknown-time calls are excluded. ')+'This is not an exact global ranking including records without recording times.':null;
     const ambiguous=filter.latest&&(roster.scorecard.length>(filter.latestCount??1)||(!filter.verifiedTimesOnly&&(roster.scorecard.length!==(filter.latestCount??1)||(roster.undated??0)>0)));
     if(ambiguous)return Response.json({error:clarificationWithOptions('Recording times do not establish the exact latest call set. Choose verified-time calls only or supply a date range.',['Use the latest '+(filter.latestCount??1)+' calls with verified recording times only','[input] Choose a date range or call IDs']),selectionChoices:['Use the latest '+(filter.latestCount??1)+' calls with verified recording times only','Choose a date range'],query:body.query},{status:409});
-    if(body.action!=='start')return Response.json({preview:{workflow:'call_research',calls:roster.scorecard.length,note:'Every selected transcript is processed in saved segments, then your requested deliverable is composed and verified. Missing or failed segments stay visible.',selectionLimitation,selection:roster.selectionStats}});
+    if(body.action!=='start')return Response.json({preview:{workflow:'call_research',calls:roster.scorecard.length,evidenceMode,note:evidenceMode==='saved_scoring'?'Existing Scoring reports and score breakdowns are read and reused. Calls are not scored again; the requested deliverable is composed and checked against saved analysis.':'Every selected transcript is processed in saved segments, then your requested deliverable is composed and verified. Missing or failed segments stay visible.',selectionLimitation,selection:roster.selectionStats}});
     if((body.budgetMode!=='automatic'&&!body.maxBudgetUsd)||!body.requestId)return Response.json({error:'Provide a total model budget and requestId.'},{status:400});
     planningPhase='request_lookup';
-    const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('type','call_research').eq('params->>requestId',body.requestId).maybeSingle();
+    const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('params->>requestId',body.requestId).maybeSingle();
     if(prior.error)throw Error('Request lookup unavailable');
-    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||(prior.data.params.requesterUserId!==undefined&&prior.data.params.requesterUserId!==identity.userId)||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode||prior.data.params.conversationId!==body.conversationId||prior.data.params.originTurnId!==body.originTurnId)return Response.json({error:'Request ID already belongs to a different request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
+    if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||(prior.data.params.requesterUserId!==undefined&&prior.data.params.requesterUserId!==identity.userId)||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode||prior.data.params.conversationId!==body.conversationId||prior.data.params.originTurnId!==body.originTurnId||(body.evidenceMode!==undefined&&body.evidenceMode!==(prior.data.params.evidenceMode??'transcript_audit')))return Response.json({error:'Request ID already belongs to a different request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
     planningPhase='job_create';
     const selectedCalls=roster.documentIds.map(documentId=>({documentId,card:roster.scorecardByDocument!.get(documentId)}));
-    const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,conversationId:body.conversationId,originTurnId:body.originTurnId,timeZone,scope:scopeFilters(ctx.key),selectedCalls,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requesterUserId:identity.userId,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation,selection:roster.selectionStats},deadlineMinutes:7*24*60});
+    const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,conversationId:body.conversationId,originTurnId:body.originTurnId,timeZone,scope:scopeFilters(ctx.key),selectedCalls,selectedCallCount:selectedCalls.length,evidenceMode,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requesterUserId:identity.userId,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation,selection:roster.selectionStats},deadlineMinutes:7*24*60});
     try{planningPhase='job_plan';const count=await planJob(job);planningPhase='job_dispatch';await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}catch(e){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw e;}
    }catch(error){const safe=error as {name?:unknown;code?:unknown};const token=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(v)?v:'unknown';console.warn('[research-planning] '+JSON.stringify({phase:planningPhase,errorName:token(safe?.name),errorCode:token(safe?.code)}));return Response.json({error:'Call research planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}
   }

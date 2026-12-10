@@ -44,6 +44,9 @@ export interface JobTask {
   result: unknown;
   error: string | null;
   attempts: number;
+  phase?: string;
+  callCount?: number;
+  reportsRead?: number;
 }
 
 export interface PlannedTask {
@@ -138,7 +141,7 @@ async function getJobRow(jobId: string): Promise<Job | null> {
 export async function allJobTasks(jobId:string,orgId:string,includeResults=true):Promise<JobTask[]>{
  const rows:JobTask[]=[];const seen=new Set<string>();
  for(let offset=0;;offset+=500){
-  const page=await supabaseAdmin().from('job_tasks').select(includeResults?TASK_COLUMNS:'id,job_id,org_id,idx,label,status').eq('job_id',jobId).eq('org_id',orgId).order('idx').range(offset,offset+499);
+  const page=await supabaseAdmin().from('job_tasks').select(includeResults?TASK_COLUMNS:'id,job_id,org_id,idx,label,status,phase:input->>phase,callCount:input->callCount,reportsRead:result->reportsRead').eq('job_id',jobId).eq('org_id',orgId).order('idx').range(offset,offset+499);
   if(page.error)throw Error('Complete job task listing unavailable');
   for(const row of (page.data??[]) as unknown as JobTask[]){if(seen.has(row.id))throw Error('Job task pagination repeated');seen.add(row.id);rows.push(row);}
   if((page.data?.length??0)<500)return rows;
@@ -235,7 +238,7 @@ export async function drainTasks(
       if (ran >= maxTasks) { done = true; break; }
       if (opts.deadlineAt && Date.now() > opts.deadlineAt) { done = true; break; }
       const task = await claimNextTask(opts.orgId);
-      if (!task) { done = true; break; } // queue drained
+      if (!task) return; // Idle peers must not stop workers whose completion can unlock dependent tasks.
       ran++;
       const continued=await runClaimedTask(task,opts.deadlineAt);
       // A checkpoint yields this worker only; unrelated readers must keep draining.

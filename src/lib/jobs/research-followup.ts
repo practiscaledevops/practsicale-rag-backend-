@@ -1,33 +1,65 @@
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {ScopeFilters} from '@/lib/auth/scope';
-/** An edit reopens server-stored evidence, not prior assistant claims. */
-export function completedResearchReference(query:string,history:readonly {role:string;content:string}[]):string|null {
- if(!/\b(rewrite|revise|shorten|expand|translate|polish|warmer|tone|turn (?:it|that|this)|make (?:it|that|this))\b/i.test(query)||/\b(today|yesterday|latest|new calls?|refresh|current|ghl|crm|payroll|20\d{2})\b/i.test(query))return null;
- const answer=[...history].reverse().find(t=>t.role==='assistant')?.content??'';
- return /\[Completed research job: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/i.exec(answer)?.[1]??null;
+
+const reference=/\[Completed research job: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/gi;
+const changedScope=/\b(today|yesterday|tomorrow|latest|fresh|refresh|current|new calls?|ghl|crm|payroll|attendance|fines?|appointments?|20\d{2})\b|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b|\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b[^.!?\n]{0,60}\binstead\b|\b(?:instead|different|another|new)\b[^.!?\n]{0,60}\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b/i;
+function continuing(query:string):boolean{
+ if(changedScope.test(query)||(/\b(compare|analy[sz]e|show|count|report|fetch|use|read)\b/i.test(query)&&/\b(?:last|this|past|previous|next)\s+(?:\d+\s+)?(?:days?|weeks?|months?|years?|hours?)\b/i.test(query)))return false;
+ const anchored=/\b(it|that|this|same|these|those|above|previous|earlier|completed|saved)\b/i.test(query);
+ const edit=/\b(rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
+ const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan)\b/i.test(query);
+ return anchored&&(edit||analysis)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
 }
-export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId:string,email:string,id:string,scope:ScopeFilters,latestTask?:string){
- const r=await db.from('jobs').select('type,status,params,result,finished_at').eq('id',id).eq('org_id',orgId).maybeSingle();
- if(r.error||!r.data||r.data.type!=='call_research'||r.data.status!=='completed'||r.data.params?.apiKeyId!==keyId||r.data.params?.requesterEmail!==email||!r.data.result?.deliverable||!r.data.result?.researchContext)throw Error('Completed research is unavailable or outside your current access.');
+
+/** Walk only a bounded, uninterrupted chain of genuine follow-ups in the
+ * supplied conversation. A new topic/source/period ends the chain. */
+export function completedResearchReference(query:string,history:readonly {role:string;content:string}[]):string|null{
+ if(!continuing(query))return null;
+ const turns=history.filter(turn=>turn.role==='user'||turn.role==='assistant').slice(-24);
+ if(turns.at(-1)?.role==='user'&&turns.at(-1)?.content.trim()===query.trim())turns.pop();
+ for(let i=turns.length-1;i>=0;i--){
+  const turn=turns[i];
+  if(turn.role==='user'){if(!continuing(turn.content))return null;continue;}
+  const matches=[...turn.content.matchAll(reference)];
+  if(matches.length)return matches.at(-1)![1];
+ }
+ return null;
+}
+
+/** Internal context reference only; it is excluded from visible word counts. */
+export function completedResearchMarker(id:string):string{
+ return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)?`\n\n[Completed research job: ${id}]`:'';
+}
+
+export const COMPLETED_RESEARCH_COLUMNS='type,status,finished_at,apiKeyId:params->>apiKeyId,requesterEmail:params->>requesterEmail,scope:params->scope,deliverable:result->>deliverable,synthesisEvidence:result->synthesisEvidence,request:result->>request,selectionLimitation:result->>selectionLimitation';
+const record=(value:unknown):Record<string,any>|null=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,any>:null;
+const sameScope=(old:Record<string,unknown>|null,scope:ScopeFilters)=>{
  const same=(a:unknown,b:string[])=>Array.isArray(a)&&JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
- const old=r.data.params.scope;
- if(!old||!same(old.sourceTypes,scope.sourceTypes)||!same(old.dataSourceIds,scope.dataSourceIds)||!same(old.collectionIds,scope.collectionIds))throw Error('Source scope changed; reopen the result under its authorized scope.');
- const record=(value:unknown):Record<string,unknown>|null=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
- const snapshot=record(r.data.result.synthesisEvidence),projected=record(snapshot?.callEvidence);
- if(r.data.result.synthesisEvidence!=null&&(!snapshot||!projected||JSON.stringify(snapshot).length>60000))throw Error('Saved bounded research evidence is unavailable or invalid.');
+ return !!old&&same(old.sourceTypes,scope.sourceTypes)&&same(old.dataSourceIds,scope.dataSourceIds)&&same(old.collectionIds,scope.collectionIds);
+};
+
+export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId:string,email:string,id:string,scope:ScopeFilters,latestTask?:string,signal:AbortSignal=AbortSignal.timeout(8000)){
+ const r=await db.from('jobs').select(COMPLETED_RESEARCH_COLUMNS).eq('id',id).eq('org_id',orgId).abortSignal(signal).maybeSingle();
+ const saved=record(r.data);
+ if(r.error||!saved||saved.type!=='call_research'||saved.status!=='completed'||saved.apiKeyId!==keyId||saved.requesterEmail!==email||typeof saved.deliverable!=='string'||!saved.deliverable)throw Error('Completed research is unavailable or outside your current access.');
+ if(!sameScope(record(saved.scope),scope))throw Error('Source scope changed; reopen the result under its authorized scope.');
+ const snapshot=record(saved.synthesisEvidence),projected=record(snapshot?.callEvidence);
+ if(saved.synthesisEvidence!=null&&(!snapshot||!projected||JSON.stringify(snapshot).length>60000))throw Error('Saved bounded research evidence is unavailable or invalid.');
+ let legacy:Record<string,any>|null=null;
+ if(!snapshot){
+  const old=await db.from('jobs').select('scope:params->scope,researchContext:result->researchContext,semanticConcerns:result->semanticConcerns').eq('id',id).eq('org_id',orgId).eq('type','call_research').eq('status','completed').eq('params->>apiKeyId',keyId).eq('params->>requesterEmail',email).abortSignal(signal).maybeSingle();
+  legacy=record(old.data);
+  if(old.error||!legacy||!sameScope(record(legacy.scope),scope)||!record(legacy.researchContext))throw Error('Legacy completed research is unavailable or outside your current access.');
+ }
  const focusedEdit=!!latestTask&&/\b(rewrite|revise|shorten|translate|polish|warmer|tone|voice[ -]?note|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(latestTask)&&!/\b(analy[sz]e|analysis|compare|comparison|new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
  let research:Record<string,unknown>;
  if(projected&&focusedEdit){
   research={};
-  // A rewrite needs the validated focus and its qualifications, not every
-  // canonical row or raw membership from the historical corpus.
-  for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
- }else research=projected??{...r.data.result.researchContext,semanticConcerns:r.data.result.semanticConcerns??r.data.result.researchContext.semanticConcerns??null};
- return {verifiedAt:r.data.finished_at,selectionLimitation:r.data.result.selectionLimitation,request:r.data.result.request,completedDraft:r.data.result.deliverable,research,
+  for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications','sourceReportJudgments','sourceBasis'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
+ }else research=projected??{...legacy!.researchContext,semanticConcerns:legacy!.semanticConcerns??legacy!.researchContext.semanticConcerns??null};
+ return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:saved.deliverable,research,
   ...(snapshot&&projected?{guidance:Array.isArray(snapshot.guidance)?snapshot.guidance:[],guidanceWarning:typeof snapshot.guidanceWarning==='string'?snapshot.guidanceWarning:null,
    projectionCoverage:{...(record(snapshot.projectionCoverage)??{}),followupMode:focusedEdit?'focused_edit':'bounded_analysis',omittedForEdit:focusedEdit?['canonicalRanking','fullCountDistribution','fullFrequencyBins','executionInventory']:[]},
    projectionNote:focusedEdit?'Focused edit of the verified saved draft. Aggregate ranking tables, distributions and raw inventories were omitted from this rewrite context; full source analysis remains in the referenced saved job. Focus counts, coverage, warnings, guidance and qualifications are retained.':'Uses the saved bounded synthesis evidence; full raw source analysis remains in the referenced job.'}:{followupMode:'legacy_snapshot',guidance:undefined,guidanceWarning:undefined,projectionCoverage:undefined,projectionNote:undefined}),
-  fullSavedResearchJobId:id,
-  note:'Completed job evidence snapshot, not a fresh call or CRM query. Use for the requested edit; do not present it as current live data.'};
-
+  fullSavedResearchJobId:id,note:'Completed job evidence snapshot, not a fresh call or CRM query. Use for the requested follow-up; do not present it as current live data.'};
 }

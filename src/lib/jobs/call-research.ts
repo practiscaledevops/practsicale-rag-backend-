@@ -1,3 +1,4 @@
+import {savedScoringResearchHandler} from './saved-scoring-research';
 import {stableEvidenceJson} from './stable-evidence';
 import {buildResearchSynthesis} from './research-synthesis';
 import {semanticConcernStep,semanticConcernContext,semanticProposalSchema,semanticVerificationSchemaForInput,recordSemanticProviderUsage,SEMANTIC_GROUPING_POLICY,SEMANTIC_VERIFY_POLICY,type SemanticCheckpoint} from './semantic-concerns';
@@ -30,12 +31,14 @@ async function saveComposition(task:JobTask,result:CompositionCheckpoint){
 }
 export const callResearchHandler:JobHandler={
  async plan(job){
+  if(job.params.evidenceMode==='saved_scoring')return savedScoringResearchHandler.plan(job);
   const selected=job.params.selectedCalls as {documentId:string;card:CallAnalysis['card']}[];
   const budget=Number(job.params.maxBudgetUsd);
   if(!selected?.length||(!automaticResearch(job.params)&&(!Number.isFinite(budget)||budget<=0)))throw Error('Call selection and budget required');
   return [...selected.map((r,i)=>({label:'Read call '+(i+1)+' of '+selected.length,input:{documentId:r.documentId,card:r.card,budgetUsd:automaticResearch(job.params)?null:Math.floor(Math.min(1000,budget*0.8/selected.length)*1e8)/1e8}})),{label:'Compose and verify requested deliverable',input:{phase:'compose',budgetUsd:automaticResearch(job.params)?null:Math.min(1000,budget*0.2)}}];
  },
  async runTask(job,task,context){
+  if(job.params.evidenceMode==='saved_scoring')return savedScoringResearchHandler.runTask(job,task,context);
   if(task.input.phase!=='compose')return historicalAnalysisHandler.runTask(job,task,context);
   await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));
   const tasks=await allJobTasks(job.id,job.org_id),readers=tasks.filter(t=>t.input.phase!=='compose');
@@ -134,6 +137,7 @@ export const callResearchHandler:JobHandler={
 
  },
  async finalize(job,tasks){
+  if(job.params.evidenceMode==='saved_scoring')return savedScoringResearchHandler.finalize(job,tasks);
   const readers=tasks.filter(t=>t.input.phase!=='compose'),calls=readers.flatMap(t=>t.result&&typeof t.result==='object'&&'documentId' in t.result?[t.result as CallAnalysis]:[]);
   const research=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   const draft=tasks.find(t=>t.input.phase==='compose');

@@ -44,3 +44,31 @@ it('previews1000 current-index calls with explicit membership/age limitations an
  expect(preview.calls).toBe(1000);expect(preview.selectionLimitation).toContain('Latest calls among currently verified recording times');expect(preview.selectionLimitation).toContain('1488 unverified records excluded');expect(preview.selectionLimitation).toContain('newer unverified calls may exist');
  expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();expect(m.access).toHaveBeenCalledOnce();
 });
+
+it('defaults new research to existing saved Scoring analysis without changing the selected cohort',async()=>{
+ const preview=await POST(request());expect((await preview.json()).preview.evidenceMode).toBe('saved_scoring');
+ await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));
+ expect(m.create.mock.calls[0][0].params).toMatchObject({evidenceMode:'saved_scoring',selectedCallCount:1,selectedCalls:[{documentId:'a'}]});
+});
+it('allows explicit independent transcript auditing rather than silently rescore by default',async()=>{
+ const r=await POST(request({action:'start',budgetMode:'automatic',evidenceMode:'transcript_audit',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(r.status).toBe(201);expect(m.create.mock.calls[0][0].params.evidenceMode).toBe('transcript_audit');
+});
+it('does not reuse a request ID to change the paid evidence mode',async()=>{
+ m.prior={id:'saved',params:{apiKeyId:'key',query,budgetMode:'automatic',requesterEmail:'verified@example.com',evidenceMode:'saved_scoring'}};
+ const r=await POST(request({action:'start',budgetMode:'automatic',evidenceMode:'transcript_audit',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(r.status).toBe(409);expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();
+});
+it('does not read saved Scoring reports outside the current key source-type scope',async()=>{
+ m.context.mockResolvedValue({orgId:'org',key:{id:'key',capabilities:['chat'],source_types:['transcript'],data_source_ids:[],collection_ids:[]}});
+ expect((await POST(request())).status).toBe(403);expect(m.roster).not.toHaveBeenCalled();
+});
+
+it('reuses saved Scoring analysis for exhaustive reports unless independent rescoring was requested',async()=>{
+ const query='Analyze all available historical sales calls and every available transcript in batches.';
+ const r=await POST(request({query,action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));
+ expect(r.status).toBe(201);expect(m.create.mock.calls[0][0]).toMatchObject({type:'call_research',params:{evidenceMode:'saved_scoring',selectedCallCount:1}});
+});
+it('returns an owned legacy audit on replay without making a second differently typed job',async()=>{
+ m.prior={id:'legacy-audit',type:'historical_sales_analysis',params:{apiKeyId:'key',query,budgetMode:'automatic',requesterEmail:'verified@example.com'}};
+ const r=await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));
+ expect((await r.json()).job.id).toBe('legacy-audit');expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();
+});
