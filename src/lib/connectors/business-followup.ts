@@ -1,3 +1,4 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {resolveCallClarificationReply} from '@/lib/request-plan';
 import {payrollPersonHint} from './payroll-person';
 import { needsSynthesis } from '@/lib/response-guidance';
@@ -69,6 +70,7 @@ export function businessFollowup(query:string,turns:{role:string;content:string}
 
 /** Latest explicit source wins; earlier source-switch text is not the current request. */
 export function requestedBusinessSource(query:string) {
+ query=routingIntentText(query);
  const task=(query.split('Follow-up requested:').at(-1)??query).split('Source requested:').at(-1)??query;
  if(/\b(ghl|crm)\b/i.test(task))return 'crm';
  if(/\bcall[ -]scoring\b/i.test(task))return 'call-scoring';

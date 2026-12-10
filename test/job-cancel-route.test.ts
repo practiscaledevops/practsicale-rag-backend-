@@ -1,0 +1,16 @@
+import {it,expect,vi,beforeEach} from 'vitest';
+const m=vi.hoisted(()=>({context:vi.fn(),identity:vi.fn(),worker:vi.fn(),job:null as any,updated:null as any,mutation:vi.fn(),error:null as any}));
+vi.mock('@/lib/auth/context',()=>({resolveContext:m.context,AuthError:class extends Error{status=401}}));
+vi.mock('@/lib/connectors/source-access',()=>({requireSourcePermissionIdentity:m.identity}));
+vi.mock('@/lib/jobs/worker-access',()=>({requireCurrentWorkerAccess:m.worker}));
+vi.mock('@/lib/supabase',()=>({supabaseAdmin:()=>({from:()=>{let update=false;const q:any={select:()=>q,eq:()=>q,in:()=>q,abortSignal:()=>q,update:(value:any)=>{update=true;m.mutation(value);return q;},maybeSingle:async()=>({data:update?m.updated:m.job,error:m.error})};return q;}})}));
+import {POST} from '@/app/api/v1/jobs/[id]/cancel/route';
+const id='00000000-0000-4000-8000-000000000001',ctx={params:Promise.resolve({id})};
+const req=()=>new Request('http://localhost/api/v1/jobs/'+id+'/cancel',{method:'POST',headers:{'x-chatbot-user-token':'session'}});
+beforeEach(()=>{vi.clearAllMocks();m.error=null;m.context.mockResolvedValue({orgId:'org',key:{id:'key',capabilities:['chat'],source_types:[],data_source_ids:[],collection_ids:[]}});m.identity.mockResolvedValue({email:'owner@example.com',userId:'owner'});m.worker.mockResolvedValue(undefined);m.job={id,org_id:'org',type:'call_research',title:'Research',status:'running',params:{requesterEmail:'owner@example.com',requesterUserId:'owner',apiKeyId:'key'}};m.updated={id,title:'Research',status:'canceled'};});
+it('cancels only the authorized running job without touching saved evidence/tasks',async()=>{const response=await POST(req(),ctx);expect(response.status).toBe(200);expect(await response.json()).toMatchObject({changed:true,job:{status:'canceled'}});expect(m.mutation).toHaveBeenCalledWith({status:'canceled',finished_at:expect.any(String)});expect(m.identity.mock.calls[0][0]).toBe('session');expect(m.worker).toHaveBeenCalledOnce();});
+it.each(['completed','partial','failed','canceled'])('terminal %s is idempotently retained',async status=>{m.job.status=status;const response=await POST(req(),ctx);expect(await response.json()).toMatchObject({changed:false,job:{status}});expect(m.mutation).not.toHaveBeenCalled();});
+it.each([{requesterEmail:'other@example.com'},{requesterUserId:'other'},{apiKeyId:'other'}])('denies another owner/key: %j',async patch=>{Object.assign(m.job.params,patch);expect((await POST(req(),ctx)).status).toBe(403);expect(m.mutation).not.toHaveBeenCalled();});
+it('denies revoked profile/source permissions before cancellation',async()=>{m.worker.mockRejectedValueOnce(Error('denied'));expect((await POST(req(),ctx)).status).toBe(403);expect(m.mutation).not.toHaveBeenCalled();});
+it('does not mutate unsupported or absent jobs',async()=>{m.job.type='deep_call_audit';expect((await POST(req(),ctx)).status).toBe(404);m.job=null;expect((await POST(req(),ctx)).status).toBe(404);expect(m.mutation).not.toHaveBeenCalled();});
+it('reports the actual terminal result if completion won the status-update race',async()=>{m.updated=null;m.job.status='running';m.mutation.mockImplementationOnce(()=>{m.job.status='completed';});const response=await POST(req(),ctx);expect(await response.json()).toMatchObject({changed:false,job:{status:'completed'}});});

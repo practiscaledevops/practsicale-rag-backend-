@@ -90,6 +90,12 @@ export function renderPayrollFacts(query: string, source: {report:string;from:st
     return text+'\n\nNo-shows are missed meetings, not missed phone calls. '+d.undated_entries+' admin entries have no exact closing date; they cannot be assigned to a day or hour. Booked contacts and paid appointments are different measures.'+footer;
   }
   if(source.report==='attendance') {
+    const range=z.object({units:z.literal('person_days'),days:z.number().int().positive(),daily:z.array(z.object({date:z.string(),counts:z.record(z.number()),unmeasurable:z.number()})),counts:z.record(z.number()),unmeasurable:z.number()}).safeParse(source.data);
+    if(range.success){
+      const d=range.data,states=[...new Set(d.daily.flatMap(day=>Object.keys(day.counts)))];
+      const details=/\b(daily|day.by.day|each day|every day|by date)\b/i.test(query);
+      return '**Attendance — '+source.from+' to '+source.through+'**\n\n'+table(['Recorded state','Person-days'],[...Object.entries(d.counts),['Unmeasurable person-days',d.unmeasurable]])+(details?'\n\n'+table(['Date',...states,'Unmeasurable person-days'],d.daily.map(day=>[day.date,...states.map(state=>day.counts[state]??'Not supplied'),day.unmeasurable])):'')+'\n\nAll '+d.days+' requested days were read. These sums count a person again on each day; they are not unique employee counts. Not scanned yet does not prove absence. Recorded states follow Payroll’s daily rules.'+footer;
+    }
     const d=z.object({date:z.string(),counts:z.record(z.number()),unmeasurable:z.number()}).parse(source.data);
     return '**Attendance — '+d.date+'**\n\n'+table(['Recorded state','People'],[...Object.entries(d.counts),['No measurable position',d.unmeasurable]])+'\n\nNot scanned yet does not prove absence. This is the recorded state, not an inferred attendance ruling.'+footer;
   }

@@ -1,6 +1,6 @@
 import {stableEvidenceJson} from './stable-evidence';
 import {buildResearchSynthesis} from './research-synthesis';
-import {semanticConcernStep,semanticConcernContext,semanticProposalSchema,semanticVerificationSchema,SEMANTIC_GROUPING_POLICY,SEMANTIC_VERIFY_POLICY,type SemanticCheckpoint} from './semantic-concerns';
+import {semanticConcernStep,semanticConcernContext,semanticProposalSchema,semanticVerificationSchemaForInput,recordSemanticProviderUsage,SEMANTIC_GROUPING_POLICY,SEMANTIC_VERIFY_POLICY,type SemanticCheckpoint} from './semantic-concerns';
 import {transientModelError} from '@/lib/transient-model-error';
 import {digest} from './historical/schema';
 import {costUsd} from '@/lib/pricing';
@@ -68,9 +68,9 @@ export const callResearchHandler:JobHandler={
    while((state.semantic?.cursor??0)<rawConcerns.length){
     if(context?.deadlineAt&&Date.now()>context.deadlineAt-85000)return {...state,continuation:true};
     state.semantic=await researchBudget(job.params,Number(task.input.budgetUsd)-Number(state.budgetSpentUsd??0),()=>semanticConcernStep(rawConcerns,state.semantic,{
-     save:async semantic=>{state.semantic=semantic;await saveComposition(task,state);},
-     classify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticProposalSchema,system:SEMANTIC_GROUPING_POLICY,prompt:JSON.stringify(input),maxTokens:3000,maxRetries:0,abortSignal:AbortSignal.timeout(40000)});account(result);return result.object;},
-     verify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticVerificationSchema,system:SEMANTIC_VERIFY_POLICY,prompt:JSON.stringify(input),maxTokens:2500,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});account(result);return result.object;},
+     save:async semantic=>{state.semantic=semantic;await saveComposition(task,state);},beforeProvider:()=>requireCurrentWorkerAccess(job,AbortSignal.timeout(10000)),modelId:model.modelId,
+     classify:async input=>{const result=await generateObject({model,schema:semanticProposalSchema,system:SEMANTIC_GROUPING_POLICY,prompt:JSON.stringify(input),maxTokens:3000,maxRetries:0,abortSignal:AbortSignal.timeout(40000)});account(result);recordSemanticProviderUsage(state.semantic!,'classification',model.modelId,result.usage);return result.object;},
+     verify:async input=>{const result=await generateObject({model,schema:semanticVerificationSchemaForInput(input),system:SEMANTIC_VERIFY_POLICY,prompt:JSON.stringify(input),maxTokens:2500,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});account(result);recordSemanticProviderUsage(state.semantic!,'verification',model.modelId,result.usage);return result.object;},
     }));
    }
   }

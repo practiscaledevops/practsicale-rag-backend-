@@ -1,3 +1,5 @@
+import {requireRunningJob,isJobStoppedError} from '@/lib/jobs/job-stop';
+import {readVerifiedReaderCache,writeVerifiedReaderCache,verifiedReaderPolicyFingerprint,type ReaderCacheContext} from '../verified-reader-cache';
 import {advanceAdaptiveReader,readerHasRecoverableWork,type AdaptiveRecovery} from './adaptive-reader';
 import {verifiedSegment} from './verified-segment';
 import {requireCurrentWorkerAccess} from '../worker-access';
@@ -56,10 +58,10 @@ export const historicalAnalysisHandler:JobHandler={
   source=await loadHistoricalTranscript(job.org_id,documentId);
  }
  const parts=splitTranscript(source.chunks);
- const fingerprint=digest(JSON.stringify(source));let previous=task.result as (CallAnalysis & {attempted?:number[]} & SegmentRecovery & AdaptiveRecovery)|null;
+ const fingerprint=digest(JSON.stringify(source));let previous=task.result as (CallAnalysis & {attempted?:number[];verificationPolicyFingerprint?:string} & SegmentRecovery & AdaptiveRecovery)|null;
  if(previous&&automaticResearch(job.params))previous=recoverBudgetDeniedSegments(previous);
  if(previous&&previous.fingerprint!==fingerprint){if(automaticResearch(job.params)&&!previous.segments.length&&!previous.attempted?.length)previous=null;else throw Error('Transcript changed after checkpoint; previous partial result retained, no mixed-version analysis');}
- const result:CallAnalysis & {attempted:number[]} & SegmentRecovery & AdaptiveRecovery={documentId,card:task.input.card as CallAnalysis['card'],metadata:source.metadata,segments:previous?.segments??[],segmentCount:parts.length,missingTranscript:parts.length===0,fingerprint,attempted:previous?.attempted??[],segmentAttempts:{...(previous?.segmentAttempts??{})},failureHistory:[...(previous?.failureHistory??[])],adaptiveSegments:{...(previous?.adaptiveSegments??{})}};
+ const result:CallAnalysis & {attempted:number[];verificationPolicyFingerprint?:string} & SegmentRecovery & AdaptiveRecovery={documentId,card:task.input.card as CallAnalysis['card'],metadata:source.metadata,segments:previous?.segments??[],segmentCount:parts.length,missingTranscript:parts.length===0,fingerprint,attempted:previous?.attempted??[],segmentAttempts:{...(previous?.segmentAttempts??{})},failureHistory:[...(previous?.failureHistory??[])],adaptiveSegments:{...(previous?.adaptiveSegments??{})}};
  if(automaticResearch(job.params)){
   for(const segment of [...result.segments])if(!segment.finding&&segment.error&&recoverableSegmentError(segment.error)){
    const count=result.segmentAttempts![segment.index]??1;result.segmentAttempts![segment.index]=count;
@@ -68,13 +70,23 @@ export const historicalAnalysisHandler:JobHandler={
  }
  if(!parts.length)return result;
  const model=await getModel('fast');const verificationModel=job.type==='call_research'?await getModel('recommended'):model;const total=Number(task.input.budgetUsd);if(!automaticResearch(job.params)&&(!Number.isFinite(total)||total<=0||total>(job.type==='call_research'?1000:1)))throw Error('Invalid audit task budget');
+ const policyFingerprint=typeof model.modelId==='string'&&typeof verificationModel.modelId==='string'?verifiedReaderPolicyFingerprint({extractorModelId:model.modelId,verificationModelId:verificationModel.modelId,readerKind:job.type}):null;
+ const existingFindings=result.segments.some(segment=>!!segment.finding)||Object.values(result.adaptiveSegments??{}).some(state=>state.parts.some(part=>!!part.finding));
+ const cacheContext=policyFingerprint?{job,documentId,source,card:result.card,policyFingerprint,signal:AbortSignal.timeout(15000)} satisfies ReaderCacheContext:null;
+ if(cacheContext&&!existingFindings){
+  const cached=await readVerifiedReaderCache(cacheContext);
+  if(cached){await checkpoint(task,cached,true);return cached;}
+ }
+ // Capture the policy BEFORE the first provider call. A partial legacy or
+ // changed-policy checkpoint with accepted findings must never be relabelled.
+ if(policyFingerprint&&(!existingFindings||previous?.verificationPolicyFingerprint===policyFingerprint))result.verificationPolicyFingerprint=policyFingerprint;
  for(let index=0;index<parts.length;index++){
   const existing=result.segments.find(s=>s.index===index);
   if(existing?.finding)continue;
   if(automaticResearch(job.params)&&existing?.error&&recoverableSegmentError(existing.error)&&(result.segmentAttempts![index]??1)>=3){
    const adaptive=await advanceAdaptiveReader({chunks:parts[index],metadata:source.metadata,payload:{callId:documentId,card:result.card,sourceMetadata:source.metadata,segment:index+1,totalSegments:parts.length},state:result.adaptiveSegments![index],hasTime:()=>!context?.deadlineAt||Date.now()<context.deadlineAt-110000,
     save:async state=>{result.adaptiveSegments![index]=state;await checkpoint(task,result,true);},
-    extract:async(payload,chunks)=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));return verifiedSegment(verificationModel,payload,chunks,verificationModel);},
+    extract:async(payload,chunks)=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));return verifiedSegment(verificationModel,payload,chunks,verificationModel,()=>requireRunningJob(job,AbortSignal.timeout(5000)));},
    });
    result.adaptiveSegments![index]=adaptive.state;
    if(adaptive.continuation)return {...result,continuation:true};
@@ -96,14 +108,15 @@ export const historicalAnalysisHandler:JobHandler={
   result.segmentAttempts![index]=(result.segmentAttempts![index]??0)+1;result.attempted.push(index);await checkpoint(task,result,true);
   try{
    const finding=await researchBudget(job.params,Math.floor(total/parts.length*1e8)/1e8,async()=>{
-    return verifiedSegment(automaticResearch(job.params)&&(result.segmentAttempts![index]??1)>1?verificationModel:model,{callId:documentId,card:result.card,sourceMetadata:source.metadata,segment:index+1,totalSegments:parts.length},evidenceChunks,verificationModel);
+    return verifiedSegment(automaticResearch(job.params)&&(result.segmentAttempts![index]??1)>1?verificationModel:model,{callId:documentId,card:result.card,sourceMetadata:source.metadata,segment:index+1,totalSegments:parts.length},evidenceChunks,verificationModel,()=>requireRunningJob(job,AbortSignal.timeout(5000)));
    },job.type==='call_research');result.segments.push({index,finding});
-  }catch(error){result.segments.push({index,error:error instanceof Error&&/budget|Unsupported extraction/i.test(error.message)?error.message.slice(0,500):error instanceof Error&&/Evidence quote|Timestamp absent|Reporting judgment/.test(error.message)?'Literal source evidence could not be validated after repair. No findings accepted.':'Segment provider or evidence validation failed ('+(error instanceof Error?error.name.replace(/[^a-z0-9]/gi,'').slice(0,48):'unknown')+'). No findings accepted.'});}
+  }catch(error){if(isJobStoppedError(error))throw error;result.segments.push({index,error:error instanceof Error&&/budget|Unsupported extraction/i.test(error.message)?error.message.slice(0,500):error instanceof Error&&/Evidence quote|Timestamp absent|Reporting judgment/.test(error.message)?'Literal source evidence could not be validated after repair. No findings accepted.':'Segment provider or evidence validation failed ('+(error instanceof Error?error.name.replace(/[^a-z0-9]/gi,'').slice(0,48):'unknown')+'). No findings accepted.'});}
   const failed=result.segments.find(s=>s.index===index&&s.error);
   if(failed?.error)result.failureHistory!.push({index,attempt:result.segmentAttempts![index]??1,error:failed.error,unknownPaidOutcome:/Timeout|Abort|Interrupted|provider or evidence validation failed/.test(failed.error)});
   await checkpoint(task,result,true);
  }
  if(automaticResearch(job.params)&&readerHasRecoverableWork(result))return {...result,continuation:true};
+ if(cacheContext&&result.verificationPolicyFingerprint===policyFingerprint)await writeVerifiedReaderCache({...cacheContext,signal:AbortSignal.timeout(15000)},result,task.id);
  return result;
  },
  async finalize(job,tasks){

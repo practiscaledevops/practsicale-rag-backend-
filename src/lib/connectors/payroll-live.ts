@@ -1,3 +1,5 @@
+import {readAttendanceRange} from './attendance-range';
+import {routingIntentText} from '@/lib/routing-intent';
 import {createHash} from 'node:crypto';
 import {inFlightRead} from './inflight-read';
 import { z } from 'zod';
@@ -12,6 +14,7 @@ const ticketType = /\b(ht|lt|high[ -]ticket|low[ -]ticket)\b/i;
 const personalPay = /\b(earn(?:ed|s|ings?)?|commissions?|salary|salaries|payslips?|pay|paid)\b/i;
 
 export function isPayrollTicketEarningsRequest(query: string): boolean {
+  query=routingIntentText(query);
   const task = query.split('Follow-up requested:').at(-1) ?? query;
   return !/\b(closings?|closed|sales revenue|deal counts?)\b/i.test(task) && ticketType.test(task) && personalPay.test(task) && !/\b(top|best|highest|most|rank(?:ing)?|leading)\b/i.test(task);
 }
@@ -51,16 +54,17 @@ function ticketEarningsDates(query: string, timeZone: string, context?: TicketEa
 }
 
 export function planPayrollReports(query: string, timeZone: string, earningsContext?: TicketEarningsContext): { reports: PayrollReport[]; from: string; through: string; unsupported?: string } | null {
+  query=routingIntentText(query);
   if (isPayrollTicketEarningsRequest(query)) {
     return { reports: ['payroll'], ...ticketEarningsDates(query, timeZone, earningsContext) };
   }
   const reports = new Set<PayrollReport>();
-  const headcount = !/\b(top|best|highest|ranking|rank|leading)\b/i.test(query) && /\b(how many|number of|count|list|names|who|current|active)\b/i.test(query) && /\b(setters?|consultants?|closers?|employees?|people|staff)\b/i.test(query) && !/\b(closed|closings|sales|appointments|show[ -]?rate|show[ -]?ups?|calls|dials)\b/i.test(query);
+  const headcount = !/\b(top|best|highest|ranking|rank|leading)\b/i.test(query) && /\b(how many|number of|count|list|names|who|current|active)\b/i.test(query) && /\b(setters?|consultants?|closers?|employees?|people|staff)\b/i.test(query) && !/\b(closed|closings|sales|appointments|show[ -]?rate|show[ -]?ups?|calls|dials|attendance|absent|lateness)\b/i.test(query);
   if (headcount) reports.add('people');
   if (/\b(fines?|deductions?|penalt(?:y|ies))\b/i.test(query)) reports.add('fines');
   if (/\b(bonuses|bonus)\b/i.test(query)) reports.add('bonuses');
   if (/\b(pay rules?|payroll rules?|commission rules?|current rules?|pay policy)\b/i.test(query)) reports.add('rules');
-  if (/\b(people|employees?|headcount|roster|positions?)\b/i.test(query)) reports.add('people');
+  if (/\b(people|employees?|headcount|roster|positions?)\b/i.test(query)&&(!/\b(attendance|absent|lateness)\b/i.test(query)||/\b(roster|headcount|positions?|employee list|people directory)\b/i.test(query))) reports.add('people');
   if (/\bteams?\b/i.test(query)) reports.add('teams');
   if (/\b(attendance|absent|lateness)\b/i.test(query)) reports.add('attendance');
   if (/\b(payroll cost|salaries|salary|payslips?|payroll report|earnings?|earning|earned|earns|commission)\b/i.test(query)) reports.add('payroll');
@@ -88,13 +92,15 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
   return { reports: [...reports], from, through, unsupported };
 }
 const envelope = z.object({ report: z.string(), from: z.string(), through: z.string(), date_basis: z.string(), fetched_at: z.string(), source: z.literal('Sales Payroll'), complete: z.literal(true), warnings: z.array(z.string()), data: z.unknown() });
+export type LivePayrollReport=z.infer<typeof envelope>;
 export class UnsupportedPayrollTicketReportError extends Error {}
 
-export async function readLivePayroll(report: PayrollReport, email: string, from: string, through: string, signal: AbortSignal, person?: string) {
+export async function readLivePayroll(report: PayrollReport, email: string, from: string, through: string, signal: AbortSignal, person?: string):Promise<LivePayrollReport> {
   const key = process.env.PAYROLL_BRIDGE_KEY;
   if (!key) throw new Error('Payroll live bridge not configured');
   const readKey=createHash('sha256').update(JSON.stringify([key,email,report,from,through,person??null])).digest('hex');
   return inFlightRead(readKey,signal,async()=>{
+  if(report==='attendance'&&from!==through)return readAttendanceRange(from,through,(day,daySignal)=>readLivePayroll('attendance',email,day,day,daySignal),AbortSignal.timeout(45000));
   const response = await fetch('https://payroll.practicescalingsystems.com/api/brain/reports', {
     method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000),
     headers: { Authorization: 'Bearer '+key, 'Content-Type': 'application/json' },

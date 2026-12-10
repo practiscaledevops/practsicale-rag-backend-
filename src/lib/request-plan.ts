@@ -1,9 +1,10 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {needsExhaustiveAnalysis} from '@/lib/exhaustive-analysis';
 /** The requested deliverable and the source selection are separate decisions.
  * No provider calls, database reads or historical assistant claims enter this plan. */
 export type Deliverable='writing'|'coaching'|'analysis'|'report'|'build'|'general';
 export function requestedDeliverable(query:string):Deliverable {
- const q=query.split('Follow-up requested:').at(-1)??query;
+ const q=routingIntentText(query).split('Follow-up requested:').at(-1)??routingIntentText(query);
  if(/^\s*(?:please\s+)?(?:create|generate|write|build)\s+(?:(?:a|the|full|complete|daily|weekly|monthly)\s+){0,4}(?:call|calls|payroll|sales)\s+report\b/i.test(q))return 'report';
  if(/\b(?:build|create|develop|design)\s+(?:(?:a|an|the|our|full|complete|new|sales|team)\s+){0,4}(?:training|course|curriculum|sop|workflow|reporting system)\b/i.test(q))return 'build';
  const artifact=/\b(scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i;
@@ -19,10 +20,16 @@ export function requestedDeliverable(query:string):Deliverable {
 }
 const numbers:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,do:2,teen:3};
 export function latestCallCount(query:string):number|undefined {
- const m=/\b(?:last|latest|newest|most recent|aakhri|akhri)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?(?:(?:not.closed|non.closed|unclosed|closed|closing|won|high.ticket|low.ticket|ht|lt|consultant|sales)\s+)*calls?\b/i.exec(query);
- if(!m)return undefined;
+ const q=routingIntentText(query);
+ const m=/\b(?:last|latest|newest|most recent|recent|aakhri|akhri)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?((?:[a-z][a-z-]*\s+){0,8})calls?\b/i.exec(q);
+ if(!m||!m[1]&&/^(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|hundred|several|few|many|all)\b/i.test(m[2])||/\b(?:days?|weeks?|months?|years?|hours?|minutes?|yesterday|today|consultants?|closers?)\b/i.test(m[2]))return undefined;
  return m[1]?(numbers[m[1].toLowerCase()]??Number(m[1])):1;
 }
+export function unresolvedLatestCallIntent(query:string):boolean {
+ const q=routingIntentText(query);
+ return /\b(?:latest|newest|most recent|recent|last|aakhri|akhri)\b[^.!?\n]{0,140}\bcalls?\b/i.test(q)&& !/\b(?:last|recent)\s+(?:\d+\s+)?(?:days?|weeks?|months?|years?|hours?|minutes?)\b/i.test(q)&&latestCallCount(q)===undefined;
+}
+export function includeUnknownCallTimes(query:string):boolean {return /\b(?:include|including|keep|with)\s+(?:all\s+)?(?:unknown|missing|unverified)[ -](?:recording[ -])?times?\b|\b(?:exact|absolute)\s+(?:global|entire[ -]library)\s+latest\b/i.test(query);}
 /** Persist choices in the answer so they survive reloads and normal chat saving. */
 export function clarificationWithOptions(question:string,options:readonly string[]):string {
  const safe=[...new Set(options.map(o=>o.replace(/[\r\n\x60]/g,' ').trim()).filter(Boolean))].slice(0,8);
@@ -40,11 +47,13 @@ export interface CompanyRequestPlan {
  sourcePolicy:string;
 }
 export function planCompanyRequest(query:string,history:readonly {role:string;content:string}[]=[]):CompanyRequestPlan {
+ query=routingIntentText(query);
  const deliverable=requestedDeliverable(query),latestCount=latestCallCount(query);
  let clarification:string|undefined;
  const ambiguousConsultants=/\b(?:last|latest|newest|aakhri|akhri)\s+(?:\d+|two|three|do|teen)\s+(?:consultants?|closers?)\b/i.test(query);
  const priorUsers=history.filter(t=>t.role==='user'&&t.content.trim()!==query.trim());
  if(ambiguousConsultants)clarification='Do you mean the latest two calls across all consultants, or calls from two specific consultants? If specific consultants, give me their names. I will keep your requested script or analysis.';
+ else if(unresolvedLatestCallIntent(query))clarification='Which recent calls should I use? Give a call count and optionally a consultant, ticket type or period. I will preserve your analysis and writing brief.';
  else if(latestCount!==undefined&&latestCount<1)clarification='How many calls should I use? Please give a positive count.';
  else if(latestCount!==undefined&&/\bmy\s+(?:last|latest|newest|most recent)\b/i.test(query)&&!/\b(?:by|from|for consultant|with consultant)\s+(?!the\b|a\b|our\b|video\b|script\b)[a-z]{2,}/i.test(query))clarification='Which consultant’s calls should I analyze, or do you mean the company-wide call library? I have kept the requested call count and your analysis/video deliverables.';
  else if(/\b(?:those|these|that|same|above)\s+calls?\b/i.test(query)&&!priorUsers.some(t=>/\b(calls?|transcripts?|closings?|consultants?)\b/i.test(t.content)))
@@ -87,6 +96,7 @@ export function resolveCallClarificationReply(query:string,history:readonly {rol
 
 /** Large call-grounded deliverables use saved tasks; ordinary writing stays in chat. */
 export function needsCallResearchJob(query:string):boolean {
+ query=routingIntentText(query);
  const positive=query.replace(/\b(?:do not|don't|never)\s+(?:analy[sz]e|audit|classify|investigate)\b[^.!?\n]*/gi,'');
  if(needsExhaustiveAnalysis(query)||(/\baudit\b/i.test(query)&&!['writing','coaching','build'].includes(requestedDeliverable(query))))return false;
  return ['writing','coaching','analysis','build'].includes(requestedDeliverable(query))&&/\b(calls?|transcripts?)\b/i.test(positive)

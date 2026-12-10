@@ -1,3 +1,4 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {requestedDeliverable} from '@/lib/request-plan';
 // Decide which data source(s) to search for a given query.
 //
@@ -20,7 +21,7 @@ const KNOWN: Exclude<SourceType, null>[] = ["transcript", "call_score", "coachin
 
 /** Fast keyword router. Returns a single best-guess source_type, or null (all). */
 export function routeQuery(query: string): SourceType {
-  const q = query.toLowerCase();
+  const q = routingIntentText(query).toLowerCase();
   if (q.includes("score") || q.includes("rating")) return "call_score";
   if (q.includes("coach") || q.includes("recommend")) return "coaching";
   if (q.includes("transcript") || q.includes("said") || q.includes("call")) return "transcript";
@@ -30,6 +31,7 @@ export function routeQuery(query: string): SourceType {
 /** Mixed tasks need factual evidence and guidance, even when the first source guess
  * picked only one of them. The caller still intersects this with access scope. */
 export function evidenceSourcesForTask(query:string,picked:readonly string[]):string[]{
+ query=routingIntentText(query);
  const task=requestedDeliverable(query),out=new Set(picked);
  if(task==='writing'||task==='coaching')out.add('document');
  if(/\b(calls?|transcripts?|consultants?|closers?)\b/i.test(query)){
@@ -48,6 +50,7 @@ export async function routeQueryLLM(
   systemPrompt: string,
   tier: "fast" | "recommended" | "max" = "fast"
 ): Promise<string[]> {
+  query=routingIntentText(query);
   const keywordGuess = routeQuery(query);
   if (isDemo() || !query.trim()) return evidenceSourcesForTask(query,keywordGuess ? [keywordGuess] : []);
 

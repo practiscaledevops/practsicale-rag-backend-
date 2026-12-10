@@ -1,3 +1,4 @@
+import {includeUnknownCallTimes} from '@/lib/request-plan';
 import {latestCallCount,resolveCallClarificationReply} from '@/lib/request-plan';
 // Structured "call review" retrieval — the EXHAUSTIVE path for a request that
 // names a date, a consultant, and/or a practice type and is about reviewing
@@ -500,7 +501,7 @@ export function parseCallReviewFilter(
   const isReview = latest || (hasFilter && looksLikeReview(q) && (!GENERATION_RE.test(q) || isCallReportCreationRequest(q)));
 
   const filter: CallReviewFilter = { isReview };
-  if(latest){filter.latest=true;filter.latestCount=latestCallCount(q);if(/Selection policy: verified recording times only/i.test(q))filter.verifiedTimesOnly=true;}
+  if(latest){filter.latest=true;filter.latestCount=latestCallCount(q);filter.verifiedTimesOnly=!includeUnknownCallTimes(q);}
   if (isMonthlyClosingAmountQuestion(q)) {
     filter.dateBasis = "outcome";
     filter.closingCountOnly = true;
@@ -1040,7 +1041,7 @@ export async function fetchCallsByFilter(
   orgId: string,
   filter: CallReviewFilter,
   opts: { maxCalls: number; maxTokens: number; timeZone?: string; metadataOnly?: boolean; signal?: AbortSignal; recordingTimes?:RecordingCache }
-): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow>;recordingTimes?:RecordingCache }> {
+): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow>;recordingTimes?:RecordingCache;selectionStats?:{requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number} }> {
   const timeZone = resolveTimeZone(opts.timeZone);
 
 
@@ -1069,9 +1070,10 @@ export async function fetchCallsByFilter(
     }
     if (!complete) return { chunks: [], callCount: 0, note: "The call roster exceeded the report limit. Narrow the date range; this is not a complete count.", scorecard: [], totalMatched: 0, complete: false };
     let recordingTimes=opts.recordingTimes;
+    let selectionStats:{requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number}|undefined;
     if(filter.latest){
       undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
-      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;
+      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;
     }
     const orderedDocs: string[] = [];
     const cardByDoc = new Map<string, ScorecardRow>();
@@ -1087,7 +1089,7 @@ export async function fetchCallsByFilter(
     if (totalMatched === 0) {
       return { chunks: [], callCount: 0, note: `No calls found for ${describeFilter(filter)} in the Brain.`, scorecard: [], totalMatched: 0, complete: true, undated, documentIds: [], scorecardByDocument: cardByDoc };
     }
-    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${scorecard.filter(r=>r.startedAt).length} selected call(s) have verified recording-start times. Missing times remain unresolved candidates; import and scheduled times are never used. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc,recordingTimes };
+    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${scorecard.filter(r=>r.startedAt).length} selected call(s) have verified recording-start times. Missing times remain unresolved candidates; import and scheduled times are never used. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc,recordingTimes,selectionStats };
 
     // 2) Full chunks for the chosen calls only, in reading order (created_at ASC
     //    = summary → body by timestamp). Select just the pipeline's fields — never

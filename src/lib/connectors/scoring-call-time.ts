@@ -60,5 +60,5 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
   return !verifiedOnly&&Date.parse(recordedCallDate(row.metadata)!+'T00:00:00Z')+36*3600000>=threshold;
  });
  if(!selectionComplete)return {rows:[],cache,selectionComplete:false};
- return {rows:selected.map(row=>{const time=times.get(row.document_id);return time?{...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}}:row;}),cache,selectionComplete:true};
+ return {selectionStats:{requested:count,checkedRecordingTimes:times.size,unknownTimesExcluded:rows.length-dated.length+[...times.values()].filter(t=>!t).length,olderRecordsNotInspected:dated.length-times.size},rows:selected.map(row=>{const time=times.get(row.document_id);return time?{...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}}:row;}),cache,selectionComplete:true};
 }

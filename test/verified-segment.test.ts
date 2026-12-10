@@ -10,3 +10,17 @@ it('retains supported client concerns when a separate reporting judgment fails, 
  const r=await verifiedSegment({} as any,{},[{id:'chunk',content:'What is the total price?',metadata:{}}]);
  expect(r.clientStated).toEqual([evidence]);expect(r.reportingAccuracy).toBe('unverifiable');expect(r.reportingEvidence).toEqual([]);expect((r as any).verificationWarnings[0]).toContain('reportingAccuracy');expect(m.generate).toHaveBeenCalledTimes(3);
 });
+
+it('stops before the verifier provider phase when the saved job is canceled',async()=>{
+ m.generate.mockReset();m.generate.mockResolvedValueOnce({object:finding});
+ const {JobStoppedError}=await import('@/lib/jobs/job-stop-error');
+ let phase=0;const before=vi.fn(async()=>{if(++phase===2)throw new JobStoppedError();});
+ await expect(verifiedSegment({} as any,{},[{id:'chunk',content:'What is the total price?',metadata:{}}],{} as any,before)).rejects.toThrow('no longer running');
+ expect(m.generate).toHaveBeenCalledTimes(1);expect(before).toHaveBeenCalledTimes(2);
+});
+it('does not retry a provider after cancellation is observed at the retry boundary',async()=>{
+ m.generate.mockReset();m.generate.mockRejectedValueOnce(Object.assign(Error('overloaded'),{statusCode:503,isRetryable:true}));
+ const {JobStoppedError}=await import('@/lib/jobs/job-stop-error');
+ let phase=0;await expect(verifiedSegment({} as any,{},[],{} as any,async()=>{if(++phase===2)throw new JobStoppedError();})).rejects.toThrow();
+ expect(m.generate).toHaveBeenCalledTimes(1);
+});

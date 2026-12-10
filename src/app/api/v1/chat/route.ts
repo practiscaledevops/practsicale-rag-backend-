@@ -1,3 +1,4 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {resolveVerificationModel} from '@/lib/verification-model';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
@@ -402,6 +403,7 @@ export async function POST(req: Request) {
     ? `\n\nEarlier scope chosen by the user (conversation context only): ${recalledScope.team}, ${formatReportRange(recalledScope.range)}, ${reportSourceLabels[recalledScope.source]}. Attribute these choices to the user. This does not establish that the reporting source was queried.`
     : "";
   const query: string = businessFollowup(lastUser?.content ?? "", [...olderUserTurns, ...messages]);
+  const routingQuery=routingIntentText(query);
   // What the orchestrator sees: the recent window plus the summary as a leading
   // pseudo-turn, so call-review follow-ups ("audit them") keep the filter the
   // conversation had before it was compacted. Its classifier / rewriter read
@@ -420,7 +422,7 @@ export async function POST(req: Request) {
   let effectiveTier: string | undefined = typeof tier === "string" ? tier : undefined;
   let deepAnalysis = false;
   if (requestedSel === "smart" || requestedSel === "auto") {
-    effectiveTier = routeTier(query);
+    effectiveTier = routeTier(routingQuery);
   } else if (requestedSel === "deep") {
     effectiveTier = "max";
     deepAnalysis = true;
@@ -441,7 +443,7 @@ export async function POST(req: Request) {
   }});
   // Exact business reports bypass prompt/model setup and all paid retrieval.
   const businessAllowed = payrollAccess(ctx.orgId, ctx.key.id) && gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off";
-  if(isNicheCallLookup(lastUser?.content??'')){
+  if(isNicheCallLookup(routingIntentText(lastUser?.content??''))){
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
       let text='Call lookup requires access to Call Scoring in the selected source scope.',complete=false;
       if(gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview!=='off'){
@@ -512,7 +514,7 @@ export async function POST(req: Request) {
     });
   }
   const synthesis = needsSynthesis(query);
-  const crmMatch = query.match(/\b(?:ghl|crm|gohighlevel)\s+opportunity\s+([A-Za-z0-9_-]{15,100})(?![A-Za-z0-9_-])/i);
+  const crmMatch = routingQuery.match(/\b(?:ghl|crm|gohighlevel)\s+opportunity\s+([A-Za-z0-9_-]{15,100})(?![A-Za-z0-9_-])/i);
   if (crmMatch && !synthesis) {
     return createDataStreamResponse({
       headers: { ...rateLimitHeaders(rl), "x-model": "none", "x-provider": "none" },
@@ -605,8 +607,8 @@ export async function POST(req: Request) {
   }
 
   const businessSource=requestedBusinessSource(query);
-  const comparison = /\b(payroll)\b/i.test(query) && /\b(ghl|crm)\b/i.test(query) && /\b(compare|comparison|versus|vs|conflict|difference|reconcile|match)\b/i.test(query);
-  const hourly = /\b(calls?|dials?|activity|sales|closed|closings?|appointments?|meetings?|show[ -]?ups?|no[ -]?shows?|fines?|bonuses?|attendance|payroll)\b/i.test(query) && /\b(hours?|minutes?)\b|\b\d{1,2}:\d{2}\b/i.test(query);
+  const comparison = /\b(payroll)\b/i.test(routingQuery) && /\b(ghl|crm)\b/i.test(routingQuery) && /\b(compare|comparison|versus|vs|conflict|difference|reconcile|match)\b/i.test(routingQuery);
+  const hourly = /\b(calls?|dials?|activity|sales|closed|closings?|appointments?|meetings?|show[ -]?ups?|no[ -]?shows?|fines?|bonuses?|attendance|payroll)\b/i.test(routingQuery) && /\b(hours?|minutes?)\b|\b\d{1,2}:\d{2}\b/i.test(routingQuery);
   const crmReport=businessSource==='crm'&&!comparison&&!hourly&&!crmMatch;
   const userTurns = recentTurns.filter(turn => turn.role === 'user');
   const directPlan = businessAllowed && businessSource!=='call-scoring'
@@ -616,9 +618,9 @@ export async function POST(req: Request) {
     })
     : null;
   const factReport = directPlan?.reports.length === 1 && !directPlan.unsupported ? directPlan.reports[0] : null;
-  const multipart = requestPlan.deliverable==='report' && businessAllowed && multipartNeeds(query).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(query);
-  const directFact = requestPlan.deliverable==='report' && factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(query);
-  const selectedCallTask=requestPlan.exactSelection||/\b(transcripts?|scorecards?|recordings?|call[ -]scoring)\b/i.test(query);
+  const multipart = requestPlan.deliverable==='report' && businessAllowed && multipartNeeds(routingQuery).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(routingQuery);
+  const directFact = requestPlan.deliverable==='report' && factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(routingQuery);
+  const selectedCallTask=requestPlan.exactSelection||/\b(transcripts?|scorecards?|recordings?|call[ -]scoring)\b/i.test(routingQuery);
   if (businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || multipart || directFact)) {
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},execute:async stream=>{
     const progress=(label:string)=>stream.writeData({type:'status',stage:'business-report',label});

@@ -802,3 +802,28 @@ it('uses the configured stronger repair writer and reports its actual identity',
   expect(text).toContain('Supported proposed coaching.');
  }finally{settings.features.faithfulnessCheck=previous;selection.mockRestore();judge.mockRestore();writer.mockRestore();}
 });
+it.each(['Do not substitute bookings, call scores or closings.','Do not use GHL, Call Scoring or scorecards.'])('answers actual active-setter headcount without full RAG when constraints say %s',async constraint=>{
+ vi.stubEnv('PAYROLL_BRIDGE_KEY','mock-only');m.bridge=true;
+ m.payroll.mockResolvedValue({report:'people',from:'2026-12-01',through:'2026-12-10',date_basis:'Current Payroll sales roles',fetched_at:'2026-12-10T08:00:00Z',data:{active:4,people:[{name:'Setter Alpha',role:'setter',status:'active'},{name:'Setter Beta',role:'setter',status:'active'},{name:'Former Setter',role:'setter',status:'inactive'},{name:'Consultant Gamma',role:'consultant',status:'active'}]}});
+ try{
+  const question='How many current active setters do we have in PractiScale according to Payroll? Give the count, names and any source classification limitations. '+constraint;
+  const {res,text}=await send([],{capabilities:ALL_CAPS,timeZone:'Asia/Karachi',messages:[{role:'user',content:question}]});
+  expect(res.status).toBe(200);expect(m.payroll).toHaveBeenCalledTimes(1);expect(m.payroll.mock.calls[0][0]).toBe('people');expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(text).toContain('Setter Alpha');expect(text).toContain('Setter Beta');expect(text).not.toContain('Former Setter');expect(text).not.toContain('Consultant Gamma');expect(text).toContain('Positions can differ'.toLowerCase().replace('positions','job positions'));
+ }finally{vi.unstubAllEnvs();m.bridge=false;}
+});
+it('retains explicit negative instructions in the generated writing prompt',async()=>{
+ const original='Write three founder video hooks using company guidance. No call analysis needed. Do not invent results or name clients.';
+ await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:original}]});
+ expect(m.streamText).toHaveBeenCalled();expect(JSON.stringify(m.streamText.mock.calls[0][0].messages)).toContain(original);
+});
+
+it('routes the exact qualified latest-one VSL prompt to full source expansion, never generic top-k',async()=>{
+ const card={date:'2026-12-10',time:'09:00:00',startedAt:'2026-12-10T04:00:00Z',consultant:'Kate Melody',prospect:'Verified newest',practice:'Home Care',outcome:'Not Closed'};
+ m.scoring.mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[]}).mockResolvedValueOnce({complete:true,scorecard:[card],chunks:[{id:'body',document_id:'doc',content:'The supported prospect concern.',metadata:{is_summary:false}}]});
+ const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Using the latest 1 company-wide low-ticket call with verified recording times only and its complete transcript, write a 60-second video script answering one supported prospect concern. Anonymize the client, do not invent results or guarantees. Include a title, hook, spoken body and CTA. Under 180 words.'}]});
+ expect(text).toContain('Verified newest');expect(m.scoring.mock.calls[0][2]).toMatchObject({latest:true,latestCount:1,verifiedTimesOnly:true,ticketCategory:'low_ticket'});expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+});
+it('clarifies unparsed latest call selection before any source lookup or model',async()=>{
+ const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Write a video using the latest thirty company-wide calls'}]});
+ expect(text).toContain('Which recent calls');expect(text).toContain('options');expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+});

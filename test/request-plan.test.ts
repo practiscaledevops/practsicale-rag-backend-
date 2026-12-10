@@ -38,3 +38,17 @@ it('does not interpret internal conversation labels as source outcome filters',(
  const f=parseCallReviewFilter(q);expect(f).toMatchObject({latest:true,latestCount:2,crmStatus:'not_closed'});expect(f.originalOutcome).toBeUndefined();
  expect(parseCallReviewFilter('Show Follow Up calls').originalOutcome).toBe('FOLLOW_UP');
 });
+
+it('selects the company-wide low-ticket VSL source instead of generic RAG',()=>{
+ const q='Using the latest 1 company-wide low-ticket call with verified recording times only and its complete transcript, write a 60-second video script answering one supported prospect concern. Anonymize the client, do not invent results or guarantees. Include a title, hook, spoken body and CTA. Under 180 words.';
+ expect(planCompanyRequest(q)).toMatchObject({latestCount:1,exactSelection:true,deliverable:'writing'});
+ expect(planCompanyRequest(q).clarification).toBeUndefined();
+ expect(parseCallReviewFilter(q)).toMatchObject({latest:true,latestCount:1,verifiedTimesOnly:true,ticketCategory:'low_ticket'});
+});
+it.each(['latest 3 company-wide low-ticket calls','recent 3 recorded sales calls','aakhri teen company-wide calls'])('accepts natural qualifiers: %s',q=>expect(latestCallCount(q)).toBe(3));
+it.each(['last 5 days calls','last week calls','last 2 consultants calls'])('does not turn period/consultant count into call count: %s',q=>expect(latestCallCount(q)).toBeUndefined());
+it('clarifies unparsed latest intent',()=>expect(planCompanyRequest('Write from the latest thirty company-wide calls').clarification).toContain('Which recent calls'));
+it('defaults verified timestamps, preserving strict unknown-time selection',()=>{
+ expect(parseCallReviewFilter('latest 80 company-wide calls')).toMatchObject({latest:true,latestCount:80,verifiedTimesOnly:true});
+ expect(parseCallReviewFilter('latest 80 calls including unknown times')).toMatchObject({latest:true,verifiedTimesOnly:false});
+});

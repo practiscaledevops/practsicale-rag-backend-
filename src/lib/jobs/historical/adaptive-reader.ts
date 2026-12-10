@@ -1,3 +1,4 @@
+import {isJobStoppedError} from '@/lib/jobs/job-stop-error';
 import {digest,splitTranscript,type Chunk,type SegmentResult} from './schema';
 import {stableEvidenceJson} from '../stable-evidence';
 import {recoverableSegmentError,segmentHasRecovery,type SegmentRecovery} from '../research-budget';
@@ -45,6 +46,7 @@ export async function advanceAdaptiveReader(input:{chunks:Chunk[];metadata:Recor
    part.finding=await input.extract({...input.payload,adaptivePart:part.index+1,adaptiveParts:pieces.length,previousFailureRecovery:true},[...pieces[part.index],{id:'source-metadata',content:JSON.stringify(input.metadata),metadata:{source_kind:'consultant_report'}}]);
    part.running=false;await input.save(state);
   }catch(error){
+   if(isJobStoppedError(error))throw error;
    // Checkpoint/source fencing errors must propagate; do not record a lost
    // lease as a provider failure or continue spending under an old lease.
    if(error instanceof Error&&/checkpoint lease lost|version changed|access.*denied/i.test(error.message))throw error;

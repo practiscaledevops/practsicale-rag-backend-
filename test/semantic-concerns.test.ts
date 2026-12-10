@@ -1,5 +1,6 @@
+import {JobStoppedError} from '@/lib/jobs/job-stop-error';
 import {it,expect,vi} from 'vitest';
-import {semanticConcernStep,semanticConcernContext,rawConcernId,type RawConcern} from '@/lib/jobs/semantic-concerns';
+import {semanticConcernStep,semanticConcernContext,semanticVerificationSchemaFor,semanticVerificationSchemaForInput,recordSemanticProviderUsage,rawConcernId,type RawConcern} from '@/lib/jobs/semantic-concerns';
 const raw=(reason:string,calls=['call-a']):RawConcern=>({category:'Price',reason,kind:'reason',callIds:calls,proposedActions:['Clarify value'],evidence:[{quote:'What value do I receive?',interpretation:reason,chunkId:'chunk',callId:calls[0],timestamp:null}]});
 const deps=()=>({classify:vi.fn(),verify:vi.fn().mockResolvedValue({accepted:true,rejectedGroupIds:[],issues:[]}),save:vi.fn(async(_state:any)=>{})});
 it('independently verifies synonyms and counts a union of calls rather than summed raw labels',async()=>{const rows=[raw('Unclear return',['a','b']),raw('Uncertain service value',['a','c'])],d=deps();d.classify.mockResolvedValue({groups:[{canonicalId:null,label:'Value uncertainty',meaning:'Uncertain value',remedy:'Clarify value',memberIds:rows.map(rawConcernId)}]});const state=await semanticConcernStep(rows,undefined,d),out=semanticConcernContext(rows,state,3);expect(out.groups).toHaveLength(1);expect(out.groups[0]).toMatchObject({count:3,denominator:3,verifiedSemanticJudgment:true});expect(out.groups[0].rawMembers).toHaveLength(2);expect(d.verify).toHaveBeenCalledOnce();});
@@ -22,4 +23,36 @@ it('provides whole conditional quotes or explicitly omits them, never a misleadi
  await semanticConcernStep([row],undefined,d);expect(d.classify.mock.calls[0][0].rawGroups[0].evidence[0].quote).toBe(row.evidence[0].quote);
  row.evidence[0].quote='x'.repeat(4500)+' but only after proof';d.classify.mockClear();await semanticConcernStep([row],undefined,d);
  expect(d.classify.mock.calls[0][0].rawGroups[0].evidence[0].quote).toBeNull();expect(d.classify.mock.calls[0][0].rawGroups[0].omittedFields).toContain('quote');
+});
+
+it('restricts rejection IDs to the exact current raw members while preserving the wire shape',()=>{
+ const ids=[rawConcernId(raw('A')),rawConcernId(raw('B'))],schema=semanticVerificationSchemaFor(ids);
+ expect(schema.parse({accepted:false,rejectedGroupIds:[ids[0]],issues:['Not equivalent']})).toMatchObject({rejectedGroupIds:[ids[0]]});
+ expect(schema.safeParse({accepted:false,rejectedGroupIds:['concern_'+ids[0]],issues:[]}).success).toBe(false);
+ expect(schema.safeParse({accepted:false,rejectedGroupIds:[rawConcernId(raw('Unrelated'))],issues:[]}).success).toBe(false);
+ expect(semanticVerificationSchemaForInput({rawGroups:ids.map(id=>({id,ignored:'evidence stays in original payload'}))}).safeParse({accepted:true,rejectedGroupIds:[],issues:[]}).success).toBe(true);
+ expect(()=>semanticVerificationSchemaFor([])).toThrow();expect(()=>semanticVerificationSchemaFor([ids[0],ids[0]])).toThrow();
+});
+it('records separate measured classification and verification spans without changing membership counts',async()=>{
+ const rows=[raw('Value')],d=deps();d.classify.mockResolvedValue({groups:[{canonicalId:null,label:'Value',meaning:'Value',remedy:'Clarify value',memberIds:rows.map(rawConcernId)}]});
+ const r=await semanticConcernStep(rows,undefined,{...d,modelId:'test-model'});expect(r.cursor).toBe(1);expect(r.verifiedGroupIds).toHaveLength(1);expect(r.timings?.map(t=>t.phase)).toEqual(['classification','verification']);
+ expect(r.timings?.every(t=>t.elapsedMs>=0&&Number.isFinite(Date.parse(t.startedAt))&&Number.isFinite(Date.parse(t.finishedAt))&&t.outcome==='succeeded'&&t.modelId==='test-model')).toBe(true);
+});
+it('resumes an existing v2 proposal without timings or another classifier call',async()=>{
+ const rows=[raw('Value')],d=deps(),saved:any[]=[];d.classify.mockResolvedValue({groups:[{canonicalId:null,label:'Value',meaning:'Value',remedy:'Clarify',memberIds:rows.map(rawConcernId)}]});d.save.mockImplementation(async state=>{saved.push(structuredClone(state));});await semanticConcernStep(rows,undefined,d);const old=saved.find(s=>s.pending?.stage==='proposal_saved');delete old.timings;d.classify.mockClear();const resumed=await semanticConcernStep(rows,JSON.parse(JSON.stringify(old)),d);expect(resumed.cursor).toBe(1);expect(resumed.fingerprint).toBe(old.fingerprint);expect(d.classify).not.toHaveBeenCalled();expect(resumed.timings?.map(t=>t.phase)).toEqual(['verification']);
+});
+it('stops before classification without converting cancellation into a semantic fallback',async()=>{
+ const d=deps();await expect(semanticConcernStep([raw('Value')],undefined,{...d,beforeProvider:async()=>{throw new JobStoppedError();}})).rejects.toBeInstanceOf(JobStoppedError);expect(d.classify).not.toHaveBeenCalled();expect(d.verify).not.toHaveBeenCalled();expect(d.save).not.toHaveBeenCalled();
+});
+it('preserves a paid saved proposal when a job stops before verification',async()=>{
+ const rows=[raw('Value')],d=deps(),saved:any[]=[];d.classify.mockResolvedValue({groups:[{canonicalId:null,label:'Value',meaning:'Value',remedy:'Clarify',memberIds:rows.map(rawConcernId)}]});d.save.mockImplementation(async state=>{saved.push(structuredClone(state));});let guards=0;await expect(semanticConcernStep(rows,undefined,{...d,beforeProvider:async()=>{if(++guards===2)throw new JobStoppedError();}})).rejects.toBeInstanceOf(JobStoppedError);expect(d.classify).toHaveBeenCalledOnce();expect(d.verify).not.toHaveBeenCalled();expect(saved.at(-1).pending.stage).toBe('proposal_saved');expect(saved.at(-1).cursor).toBe(0);expect(saved.at(-1).fallbackGroupIds).toEqual([]);
+});
+it('propagates stopped-job errors from a provider phase rather than retrying or discarding findings',async()=>{
+ const d=deps();d.classify.mockRejectedValue(new JobStoppedError());await expect(semanticConcernStep([raw('Value')],undefined,d)).rejects.toBeInstanceOf(JobStoppedError);expect(d.classify).toHaveBeenCalledOnce();expect(d.verify).not.toHaveBeenCalled();
+});
+
+it('records only actual successful SDK token counts for a known paid phase, never guessed unknown reservations',async()=>{
+ const rows=[raw('Value')],d=deps(),saved:any[]=[];d.classify.mockResolvedValue({groups:[{canonicalId:null,label:'Value',meaning:'Value',remedy:'Clarify',memberIds:rows.map(rawConcernId)}]});d.save.mockImplementation(async state=>{saved.push(structuredClone(state));});await semanticConcernStep(rows,undefined,d);const state=saved.find(s=>s.pending?.stage==='assigning');
+ expect(recordSemanticProviderUsage(state,'classification','gpt-6.1-sol',{promptTokens:1200,completionTokens:240})).toBe(true);expect(state.usage[0]).toMatchObject({start:0,phase:'classification',attempt:1,modelId:'gpt-6.1-sol',promptTokens:1200,completionTokens:240});expect(state.usage[0].estimatedCostUsd).toBeCloseTo(0.0048);
+ expect(recordSemanticProviderUsage(state,'classification','gpt-6.1-sol',undefined)).toBe(false);expect(recordSemanticProviderUsage(state,'classification','gpt-6.1-sol',{promptTokens:NaN,completionTokens:1})).toBe(false);expect(recordSemanticProviderUsage(state,'verification','gpt-6.1-sol',{promptTokens:1,completionTokens:1})).toBe(false);expect(state.usage).toHaveLength(1);
 });

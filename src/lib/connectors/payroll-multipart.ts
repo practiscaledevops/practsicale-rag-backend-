@@ -1,3 +1,4 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {renderPayrollFacts} from './payroll-facts';
 import {payrollPersonHint} from './payroll-person';
 import {z} from 'zod';
@@ -5,6 +6,7 @@ import {isPayrollTicketEarningsRequest,readLivePayroll} from './payroll-live';
 const safe=(v:unknown)=>String(v??'Not recorded').replace(/[|<>\r\n]/g,' ');
 const table=(h:string[],r:unknown[][])=>'| '+h.join(' | ')+' |\n| '+h.map(()=> '---').join(' | ')+' |\n'+r.map(x=>'| '+x.map(safe).join(' | ')+' |').join('\n');
 export function multipartNeeds(query:string){
+ query=routingIntentText(query);
  const namedSalesAndPay=(!!payrollPersonHint(query)||/\b[a-z]+\s+[a-z]+\s+(?:earnings?|earning|salary)\b/i.test(query))&&/\b(closed|closings?|sales)\b/i.test(query)&&/\b(earning|earnings|earned|salary|pay|commission)\b/i.test(query)&&!/\b(top|best|rank|highest)\b/i.test(query);
  const setters=/\bsetters?\b/i.test(query)&&/\b(top|best|rank|ranking|leaders?)\b/i.test(query);
  const high=/\b(ht|high[ -]ticket)\b/i.test(query),low=/\b(lt|low[ -]ticket)\b/i.test(query);

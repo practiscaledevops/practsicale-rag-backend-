@@ -1,3 +1,4 @@
+import {requireRunningJob,isJobStoppedError} from './job-stop';
 import {z} from 'zod';
 import {supabaseAdmin} from '@/lib/supabase';
 import {databaseFetch} from '@/lib/database-transport';
@@ -11,8 +12,9 @@ const denial=()=>new Error('Current worker access is denied or unavailable');
 /** A queued job is not a permanent grant. Recheck the saved server-verified
  * requester, current key and source permissions at every source/paid phase.
  * No user token or broad remote service credential is persisted in a job. */
-export async function requireCurrentWorkerAccess(job:Pick<Job,'org_id'|'type'|'params'>,signal:AbortSignal):Promise<void>{
+export async function requireCurrentWorkerAccess(job:Pick<Job,'org_id'|'type'|'params'>&Partial<Pick<Job,'id'>>,signal:AbortSignal):Promise<void>{
  if(!['call_research','historical_sales_analysis'].includes(job.type))return;
+ if(job.id)await requireRunningJob({id:job.id,org_id:job.org_id},signal);
  const deadline=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
  const keyId=z.string().uuid().safeParse(job.params.apiKeyId),sourceEmail=z.string().email().safeParse(job.params.requesterEmail);
  if(!keyId.success||!sourceEmail.success)throw denial();

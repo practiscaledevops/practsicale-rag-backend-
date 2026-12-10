@@ -1,7 +1,9 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {resolvePayrollPerson} from '@/lib/connectors/payroll-person';
 import {requestedDeliverable} from '@/lib/request-plan';
 /** Reporting can be exact; advice and writing need synthesis over authorized evidence. */
 export function needsSynthesis(query: string): boolean {
+  query=routingIntentText(query);
   if(['writing','coaching'].includes(requestedDeliverable(query)))return true;
   const task = query.split('Follow-up requested:').at(-1) ?? query;
   return /\b(why|how (?:(?:can|should|do) (?:we|i)|(?:we|i) (?:can|should))|build|design|create|develop|propose|improv(?:e|ement|ements|ing)|recommend(?:ation|ations)?|advice|advise|strateg(?:y|ies|ic)|coach(?:ing)?|analy[sz](?:e|is)|diagnos(?:e|is)|explain|interpret|prioriti[sz]e|action plan|next steps?|what should|what would|write|draft|rewrite|revise|edit|shorten|expand|translate|polish|compose|brainstorm|script|campaign|copywriting|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(task);
@@ -17,6 +19,7 @@ Be useful when evidence is limited: identify the specific missing fact and offer
 
 /** Aggregate business advice is not an implicit request to read every sales call. */
 export function payrollAggregateOnly(query: string): boolean {
+ query=routingIntentText(query);
  return /\b(payroll|teams?|setters?|show[ -]?rate|appointments?|attendance|fines?)\b/i.test(query)
    && !/\b(calls?|transcripts?|scorecards?|recordings?|objections?|quotes?)\b/i.test(query);
 }
