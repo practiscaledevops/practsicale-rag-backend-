@@ -1,3 +1,4 @@
+import {projectSetterTeamSource} from './connectors/setter-team-performance';
 import {answerWordLimit} from './answer-length';
 import {projectSetterSource} from './connectors/setter-activity';
 import {selectedPayrollSalesTotals} from './payroll-sales-metric-guard';
@@ -29,6 +30,8 @@ export function payrollAggregateOnly(query: string): boolean {
 
 /** Keep the complete requested team aggregate; do not send unrelated client rows as advice context. */
 export function selectAdvisoryReport<T extends {report:string;data?:unknown}>(query:string,source:T):T {
+ const teamSource=projectSetterTeamSource(query,source);
+ if(teamSource!==source)return teamSource;
  source=projectSetterSource(query,source);
  if(!source.data||typeof source.data!=='object')return source;
  const d=source.data as Record<string,any>;

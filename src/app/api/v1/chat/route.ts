@@ -1,3 +1,4 @@
+import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
 import {loadLatestScoringEvidence,latestScoringInScope,LATEST_SAVED_SCORING_BASIS} from '@/lib/latest-scoring-evidence';
 import {researchEvidenceMode} from '@/lib/jobs/research-source-policy';
 import { factualRepairTaskMessage } from "@/lib/answer-verification";
@@ -410,7 +411,8 @@ export async function POST(req: Request) {
   // Deterministic scope replay has its own 80-turn/40-user bounds. Do not
   // truncate it to the smaller model prompt window or clarification loses scope.
   const businessScopeHistory=[...olderUserTurns,...turns];
-  const query: string = businessFollowup(lastUser?.content ?? "", businessScopeHistory);
+  const setterTeam=resolveSetterTeamRequest(lastUser?.content??"",businessScopeHistory);
+  const query: string = setterTeam?.query??businessFollowup(lastUser?.content ?? "", businessScopeHistory);
   const routingQuery=routingIntentText(query);
   // What the orchestrator sees: the recent window plus the summary as a leading
   // pseudo-turn, so call-review follow-ups ("audit them") keep the filter the
@@ -441,7 +443,8 @@ export async function POST(req: Request) {
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
   const requestPlan=completedJobId&&latestSavedDeliverable!=='general'?{...inheritedPlan,deliverable:latestSavedDeliverable}:inheritedPlan;
   const payrollQuestion=completedJobId?null:payrollScopeClarification(lastUser?.content??query,businessScopeHistory);
-  const clarification=payrollQuestion?clarificationWithOptions(payrollQuestion.question,payrollQuestion.options):requestPlan.clarification;
+  const scopeQuestion=setterTeam?.clarification??payrollQuestion;
+  const clarification=scopeQuestion?clarificationWithOptions(scopeQuestion.question,scopeQuestion.options):requestPlan.clarification;
   if(clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
     stream.write(formatDataStreamPart('text',clarification));
@@ -623,18 +626,20 @@ export async function POST(req: Request) {
   const hourly = /\b(calls?|dials?|activity|sales|closed|closings?|appointments?|meetings?|show[ -]?ups?|no[ -]?shows?|fines?|bonuses?|attendance|payroll)\b/i.test(routingQuery) && /\b(hours?|minutes?)\b|\b\d{1,2}:\d{2}\b/i.test(routingQuery);
   const crmReport=businessSource==='crm'&&!comparison&&!hourly&&!crmMatch;
   const userTurns = recentTurns.filter(turn => turn.role === 'user');
-  const directPlan = businessAllowed && businessSource!=='call-scoring'
+  const setterTeamPlan=setterTeamReportPlan(query);
+  let directPlan = businessAllowed && businessSource!=='call-scoring'
     ? planPayrollReports(query, timeZone, {
       sentAt: userTurns.at(-1)?.createdAt,
       previousTurns: [...olderUserTurns, ...userTurns.slice(0, -1)],
     })
     : null;
+  if(directPlan&&setterTeamPlan)directPlan={...directPlan,reports:[...setterTeamPlan.reports]};
   const factReport = directPlan?.reports.length === 1 && !directPlan.unsupported ? directPlan.reports[0] : null;
   const multipart = requestPlan.deliverable==='report' && businessAllowed && multipartNeeds(routingQuery).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(routingQuery);
   const directFact = requestPlan.deliverable==='report' && factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(routingQuery);
   const activityTeamReport=requestPlan.deliverable==='report'&&businessAllowed&&businessSource!=='crm'&&businessSource!=='call-scoring'&&!!directPlan&&!directPlan.unsupported&&wantsActivityTeamReport(routingQuery);
   const selectedCallTask=requestPlan.exactSelection||/\b(transcripts?|scorecards?|recordings?|call[ -]scoring)\b/i.test(routingQuery);
-  if (!completedJobId && businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || activityTeamReport || multipart || directFact)) {
+  if (!completedJobId && businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || setterTeamPlan || activityTeamReport || multipart || directFact)) {
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},execute:async stream=>{
     const progress=(label:string)=>stream.writeData({type:'status',stage:'business-report',label});
     progress('Checking your access to company records');
@@ -661,6 +666,12 @@ export async function POST(req: Request) {
         const w=reportingWindow(query,timeZone);
         progress('Reading current company records');
         text=w?await hourlyReport(query,w,timeZone,email,directSignal,progress,body.refreshSource===true):'Specify last 1 hour, last 30 minutes, or from 14:00 to 15:00 on 2026-11-17. ISO timestamps with explicit offsets are also supported. No monthly total was substituted.';
+      }else if(setterTeamPlan&&directPlan){
+        identityFinished=Date.now();progress('Reading authorized Payroll team performance and current leaders');
+        const rows=await readAdvisoryReports(query,directPlan,token,directSignal,()=>progress('Rechecking current Payroll source access'));
+        text=renderSetterTeamReport(query,rows);
+        directSources=rows.flatMap(row=>row.available&&'result'in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]);
+        directUnavailable=rows.filter(row=>!row.available).map(row=>row.report);reportFailed=directSources.length!==2;
       }else if(activityTeamReport&&directPlan){
         identityFinished=Date.now();progress('Reading synced activity and Payroll team figures');
         const rows=await readAdvisoryReports(query,directPlan,token,directSignal,()=>progress('Rechecking current source access and retrying the report'));

@@ -897,3 +897,16 @@ it.each(['Does that mean 62.5% of all 200 prospects objected to the price? Corre
  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Analyze latest200 calls and prepare a script.'},{role:'assistant',content:'Saved report. [Completed research job: b67c0cf0-1530-4a16-bef1-b945bf3fc402]'},{role:'user',content:question}]});
  expect(m.completed).toHaveBeenCalledOnce();expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(systemPrompt()).toContain('"roleDenominator":48');expect(text).toContain('Completed research job:');
 });
+
+it('completes setter headcount -> metric -> period -> authorized team ranking without any model or CRM read',async()=>{
+ m.bridge=true;process.env.PAYROLL_BRIDGE_KEY='configured';
+ const turns=[{role:'user',content:'how many appointment setters we have'},{role:'assistant',content:'Current Payroll roster.'},{role:'user',content:'which team is performing best'}];
+ const plain=(s:string)=>s.split('\n').filter(l=>l.startsWith('0:')).map(l=>JSON.parse(l.slice(2))).join('');
+ const first=await send([],{capabilities:ALL_CAPS,messages:turns});expect(first.res.headers.get('x-model')).toBe('none');expect(first.text).toContain('Which metric should I use');expect(m.payroll).not.toHaveBeenCalled();
+ turns.push({role:'assistant',content:plain(first.text)},{role:'user',content:'Show-up rate'});
+ const second=await send([],{capabilities:ALL_CAPS,messages:turns});expect(second.text).toContain('Which reporting period');expect(m.payroll).not.toHaveBeenCalled();
+ turns.push({role:'assistant',content:plain(second.text)},{role:'user',content:'November 2026'});
+ m.payroll.mockImplementation(async report=>({report,from:'2026-11-01',through:'2026-11-30',fetched_at:'2026-12-11T00:00:00Z',date_basis:'Payroll reviewed outcomes',data:report==='performance'?{summary:{absent_shows:null},teams:[{key:'leader-a',label:'Team Alpha',showed:9,happened:10,show_rate:0.9,closings:2,usd_minor:20000},{key:'leader-b',label:'Team Beta',showed:5,happened:10,show_rate:0.5,closings:1,usd_minor:10000}],sales:[{private:'x'.repeat(100000)}]}:{teams:[{name:'Team Alpha',leader:{employeeId:'leader-a',name:'Alpha Lead'}},{name:'Team Beta',leader:{employeeId:'leader-b',name:'Beta Lead'}}]}}));
+ const third=await send([],{capabilities:ALL_CAPS,messages:turns,timeZone:'Asia/Karachi'});
+ expect(third.res.headers.get('x-model')).toBe('none');expect(third.text).toContain('Leader by show-up rate: Team Alpha');expect(third.text).toContain('90.0% (9/10)');expect(m.payroll).toHaveBeenCalledTimes(2);expect(m.readGhlOpportunity).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();expect(events(third.text).find(e=>e.type==='generation_receipt')?.evidenceDocuments).toBe(2);
+});

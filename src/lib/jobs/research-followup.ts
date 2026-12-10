@@ -1,3 +1,4 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {answerWordLimit} from '@/lib/answer-length';
 import {requestedDeliverable} from '@/lib/request-plan';
 import type {SupabaseClient} from '@supabase/supabase-js';
@@ -6,12 +7,13 @@ import type {ScopeFilters} from '@/lib/auth/scope';
 const reference=/\[Completed research job: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/gi;
 const changedScope=/\b(today|yesterday|tomorrow|latest|fresh|refresh|current|new calls?|ghl|crm|payroll|attendance|fines?|appointments?|20\d{2})\b|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b|\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b[^.!?\n]{0,60}\binstead\b|\b(?:instead|different|another|new)\b[^.!?\n]{0,60}\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b/i;
 function continuing(query:string):boolean{
+ const scopeQuery=routingIntentText(query).replace(/\b(?:no|not|never|without)\s+(?:(?:a|the|any)\s+)?(?:new|fresh|latest|current|different)\s+(?:calls?|data|records?|cohort|source|corpus)(?:\s+filter)?\b/gi,'');
  const deliverable=requestedDeliverable(query);
  // A coaching delivery date does not change the historical source cohort.
  const plannedFuture=['coaching','writing','build'].includes(deliverable)&&/\bnext\s+(?:week|month)\b/i.test(query)&&/\b(?:plan|actions?|coaching|practice|role.play|training|review)\b/i.test(query)
   &&!/\b(?:calls?|records?|data|cohort)\s+(?:from|in|during|dated)\s+next\s+(?:week|month)\b|\bnext\s+(?:week|month)(?:'s)?\s+(?:calls?|records?|data|cohort)\b/i.test(query);
  const relativeSource=/\b(compare|analy[sz]e|show|count|report|fetch|use|read)\b/i.test(query)&&/\b(?:last|this|past|previous|next)\s+(?:\d+\s+)?(?:days?|weeks?|months?|years?|hours?)\b/i.test(query)&&!plannedFuture;
- if(changedScope.test(query)||relativeSource)return false;
+ if(changedScope.test(scopeQuery)||relativeSource)return false;
  const anchored=/\b(it|that|this|same|these|those|above|previous|earlier|completed|saved)\b/i.test(query);
  const edit=/\b(rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
  const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan|correct|clarify|interpret|means?|denominator)\b/i.test(query);

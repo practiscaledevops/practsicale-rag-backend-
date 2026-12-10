@@ -62,3 +62,11 @@ it('keeps browser analysis correction and next-week coaching on the completed so
  expect(completedResearchReference(coaching,[marked,{role:'user',content:correction},{role:'assistant',content:'An earlier answer without a source marker.'}])).toBe(id);
  for(const q of ['Using that analysis, read next week calls instead','Using that analysis, show calls from next week','Using that analysis, analyze last week calls','Using that analysis, compare Payroll results'])expect(completedResearchReference(q,[marked])).toBeNull();
 });
+
+it('keeps negated new-call filter language on the saved cohort, while positive changes still end it',()=>{
+ const q='Using that same saved Scoring analysis, write a 60-second public-facing video for home-care agency owners. This is the audience, not a new call filter. No internal team metrics, prospect names or invented results.';
+ expect(completedResearchReference(q,[marked])).toBe(id);
+ expect(completedResearchReference('Using that same saved analysis, write a script. No new calls.',[marked])).toBe(id);
+ expect(completedResearchReference('Using that same saved analysis, use new calls instead.',[marked])).toBeNull();
+ expect(completedResearchReference('Using that same saved analysis, not a new call filter; use Payroll instead.',[marked])).toBeNull();
+});
