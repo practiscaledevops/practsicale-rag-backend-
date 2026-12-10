@@ -1,7 +1,7 @@
 /** Global answer ceilings only. Per-item instructions stay with the writer. */
 export function answerWordLimit(task:string):number|null {
  let limit:number|null=null;
- const matches=task.matchAll(/\b(under|fewer than|within|at most|no more than|max(?:imum)?(?: of)?)\s+(\d{1,4})\s+words?\b/gi);
+ const matches=task.matchAll(/\b(under|fewer than|within|at most|no more than|max(?:imum)?(?: of)?)\s*(\d{1,4})\s*words?\b/gi);
  for(const m of matches){
   const prefix=task.slice(0,m.index).split(/[.!?;\n]/).at(-1)?.slice(-200)??'';
   const each=[...prefix.matchAll(/\b(?:each|every|per)\b/gi)].at(-1)?.index??-1;

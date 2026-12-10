@@ -15,7 +15,7 @@ import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
 import {resolvedGenerationTask,resolvedTaskIssues} from '@/lib/resolved-generation-task';
-import {planCompanyRequest} from '@/lib/request-plan';
+import {planCompanyRequest,requestedDeliverable} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
 import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
@@ -434,7 +434,9 @@ export async function POST(req: Request) {
   }
 
   const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
-  const requestPlan=planCompanyRequest(query,callHistory);
+  const inheritedPlan=planCompanyRequest(query,callHistory);
+  const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
+  const requestPlan=completedJobId&&latestSavedDeliverable!=='general'?{...inheritedPlan,deliverable:latestSavedDeliverable}:inheritedPlan;
   if(requestPlan.clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
     stream.write(formatDataStreamPart('text',requestPlan.clarification!));
@@ -745,7 +747,7 @@ export async function POST(req: Request) {
         dataStream.writeData({ type: "route", requested: requestedSel, tier: effectiveTier ?? "recommended", model: modelId });
       }
 
-      const livePlan = businessSource!=='call-scoring' && businessSource!=='crm' && process.env.PAYROLL_BRIDGE_KEY && payrollAccess(ctx.orgId, ctx.key.id) &&
+      const livePlan = !completedJobId && businessSource!=='call-scoring' && businessSource!=='crm' && process.env.PAYROLL_BRIDGE_KEY && payrollAccess(ctx.orgId, ctx.key.id) &&
         gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off"
         ? planPayrollReports(query, timeZone) : null;
       // Only the simple company-wide total uses the legacy deterministic renderer.
@@ -944,7 +946,7 @@ export async function POST(req: Request) {
       const verificationPromptPromise=settings.features.faithfulnessCheck
         ? getActivePrompt(ctx.orgId,'faithfulness').then(prompt=>({prompt})).catch(()=>({prompt:null}))
         : Promise.resolve({prompt:null});
-      const liveReportsPromise=readAdvisoryReports(query,livePlan,req.headers.get('x-chatbot-user-token'),requestSignal,report=>dataStream.writeData({type:'status',stage:'retrieval',label:'Retrying the authorized Payroll '+report+' report'}));
+      const liveReportsPromise=completedEvidence?Promise.resolve([] as Awaited<ReturnType<typeof readAdvisoryReports>>):readAdvisoryReports(query,livePlan,req.headers.get('x-chatbot-user-token'),requestSignal,report=>dataStream.writeData({type:'status',stage:'retrieval',label:'Retrying the authorized Payroll '+report+' report'}));
       // Attach a handler immediately; cancellation can reject while retrieval is still running.
       liveReportsPromise.catch(()=>{});
       // Older citation IDs help find the original evidence. The same scoped
@@ -972,7 +974,7 @@ export async function POST(req: Request) {
         : null;
       let out: OrchestrationOutput;
       if(latestEvidence||structuredGuidance||completedEvidence){
-        const intent=heuristicIntent(query);if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode='copywriter';intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
+        const intent=heuristicIntent(query);if(completedEvidence&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode='copywriter';intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
         out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'CALL SET SELECTED BY VERIFIED RECORDING TIMES. '+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};

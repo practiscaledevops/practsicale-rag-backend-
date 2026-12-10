@@ -11,5 +11,9 @@ export function routingIntentText(query:string):string {
  // This is source preference, unlike positive filters such as "not closed",
  // "without CRM links", and "not only Payroll", which remain untouched.
  positive=positive.replace(/\bnot\s+(?:ghl|crm|payroll|call[ -]scoring(?:\s+app)?)\b/gi,' ');
+ // Roman Urdu source/metric exclusions stay in the original prompt, but cannot
+ // nominate those prohibited call metrics as positive report-routing intent.
+ positive=positive.replace(/\b(?:call[ -]?scoring|scoring|ghl|crm)\b[^.!?;\n]{0,100}?\bko\b[^.!?;\n]{0,60}?\b(?:add|include|mix|merge|use)\s+(?:mat|nahi|nahin)\s+(?:karna|karo|karen)\b/gi,' ');
+ positive=positive.replace(/\bsalespayroll\b/gi,'Sales Payroll');
  return positive.replace(/[ \t]+/g,' ').trim();
 }

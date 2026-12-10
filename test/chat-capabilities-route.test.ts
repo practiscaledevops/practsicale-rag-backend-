@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // learning detector and model are mocked (no network); the route runs for real.
 const m = vi.hoisted(() => ({
   bridge: false,
+  completed: vi.fn(),
   payroll: vi.fn(),
   scoring: vi.fn(),
   savedScoring: vi.fn(),
@@ -69,6 +70,8 @@ vi.mock("@/lib/call-review", async orig => ({
   fetchCallsByFilter: m.scoring, knownConsultants:async()=>[],
 }));
 vi.mock('@/lib/latest-scoring-evidence',async orig=>({...await orig<typeof import('@/lib/latest-scoring-evidence')>(),loadLatestScoringEvidence:m.savedScoring}));
+vi.mock('@/lib/jobs/research-followup',async orig=>({...await orig<typeof import('@/lib/jobs/research-followup')>(),readCompletedResearch:m.completed}));
+vi.mock('@/lib/jobs/completed-research-sources',async orig=>({...await orig<typeof import('@/lib/jobs/completed-research-sources')>(),completedResearchSources:async()=>({chunks:[{id:'ch-1',document_id:'doc-1',source_type:'call_score',content:'Saved QA concern with its qualification.',metadata:{evidence_basis:'completed_job_snapshot'}}],focused:true})}));
 import { POST as chat } from "@/app/api/v1/chat/route";
 import { GET as readCitation } from "@/app/api/v1/citations/[id]/route";
 import { demoSavedAnswerSources as savedSources } from "@/lib/demo/stream";
@@ -870,4 +873,11 @@ describe('latest saved Scoring analysis is primary',()=>{
   const {text}=await send(['transcript'],{capabilities:ALL_CAPS,messages:[{role:'user',content:query}]});
   expect(text).toContain('Saved Scoring analysis is outside');expect(m.scoring).not.toHaveBeenCalled();expect(m.savedScoring).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
  });
+});
+
+it.each([{task:'Give coaching for this same leading concern under 180 words.',mode:'sales_coach'},{task:'Analyze this same leading concern under 180 words.',mode:'research_analyst'},{task:'Give coaching for this same leading concern under 180 words.',mode:'general',manual:'general'}])('reuses completed source evidence without fresh Payroll and honors latest task/manual mode: %j',async x=>{
+ m.bridge=true;process.env.PAYROLL_BRIDGE_KEY='configured';m.readDocumentDates.mockResolvedValue({data:[],error:null});
+ m.completed.mockResolvedValue({fullSavedResearchJobId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402',research:{coverage:{basis:'saved_scoring_reports'},focusConcerns:[],sourceRoleRankings:{closingBlockers:{retainedRoleCalls:48,roleDenominator:48,selectedDenominator:200,groups:[{count:30}]}}},projectionCoverage:{followupMode:'focused_edit'},guidance:[]});
+ const {text}=await send([],{capabilities:ALL_CAPS,mode:x.manual??'auto',messages:[{role:'user',content:'Analyze latest200 company-wide calls and create a video script; compare sales performance and Payroll.'},{role:'assistant',content:'Completed. [Completed research job: b67c0cf0-1530-4a16-bef1-b945bf3fc402]'},{role:'user',content:x.task}]});
+ expect(m.completed).toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(text).toContain('Completed research job:');expect(text).toContain('"mode":"'+x.mode+'"');expect(systemPrompt()).toContain('"retainedRoleCalls":48');
 });

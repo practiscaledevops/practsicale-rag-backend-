@@ -53,3 +53,16 @@ it('retains the saved bounded rankings for a general analysis follow-up',async()
  expect(answer.projectionCoverage).toMatchObject({followupMode:'bounded_analysis'});
  expect(JSON.stringify(answer)).not.toContain('RAW_ONLY_MARKER');
 });
+
+it('focuses short coaching and analysis without old full output while preserving scope and role counts',async()=>{
+ const sourceRoleRankings={closingBlockers:{retainedRoleCalls:48,selectedDenominator:200,roleDenominator:48,groups:[{count:30,sourceMemberIds:['a'],selectedDenominator:200,roleDenominator:48}]}};
+ const synthesis={callEvidence:{coverage:{complete:true,selectedCalls:200},focusConcerns:[{count:30,denominator:200}],qualifications:['Scoring judgments, not verified buyer beliefs.'],sourceRoleRankings,sourceSelectionStats:{selectedUndatedRecords:2,indexedUndatedRecords:70},statistics:{consultants:Array(30).fill('UNRELATED_STAT')},canonicalRanking:{rows:Array(56).fill('FULL_MATRIX')}},guidance:[{id:'g',content:'Saved guidance with full caveat.'}],projectionCoverage:{version:2}};
+ for(const latest of ['Give coaching on the same leading concern under 180 words.','Analyze this same leading concern under 200 words.']){const answer=await readCompletedResearch(db({...row,result:{...row.result,synthesisEvidence:synthesis}}),'org','key','verified',id,scope,latest);expect(answer.completedDraft).toBeUndefined();expect(answer.research.sourceRoleRankings).toEqual(sourceRoleRankings);expect(answer.research.sourceSelectionStats).toEqual(synthesis.callEvidence.sourceSelectionStats);expect(answer.research.qualifications).toEqual(synthesis.callEvidence.qualifications);expect(answer.guidance).toEqual(synthesis.guidance);expect(JSON.stringify(answer)).not.toContain('FULL_MATRIX');expect(JSON.stringify(answer)).not.toContain('UNRELATED_STAT');expect(answer.projectionCoverage?.followupMode).toBe('focused_edit');}
+ const broad=await readCompletedResearch(db({...row,result:{...row.result,synthesisEvidence:synthesis}}),'org','key','verified',id,scope,'Analyze all canonical rankings under 200 words.');expect(broad.research.canonicalRanking).toEqual(synthesis.callEvidence.canonicalRanking);
+ expect(completedResearchReference('Use Payroll instead to coach Team Mike',history)).toBeNull();
+});
+
+it.each(['Explain the mean score in this same analysis under 180 words.','Compare the phases in this same report under 180 words.','Analyze the exact wording of this previous answer under 180 words.','Quote the previous answer verbatim under 180 words.','Explain every concern in this same analysis under 180 words.'])('retains statistics and known wording when a short follow-up needs them: %s',async latest=>{
+ const synthesis={callEvidence:{coverage:{complete:true},statistics:{department:{meanScore:30.22},phases:[{name:'discovery',mean:4}]},canonicalRanking:{rows:[['other',3]]}},guidance:[],projectionCoverage:{version:2}};
+ const answer=await readCompletedResearch(db({...row,result:{...row.result,synthesisEvidence:synthesis}}),'org','key','verified',id,scope,latest);expect(answer.completedDraft).toBe('Verified draft');expect(answer.research.statistics).toEqual(synthesis.callEvidence.statistics);expect(answer.research.canonicalRanking).toEqual(synthesis.callEvidence.canonicalRanking);expect(answer.projectionCoverage?.followupMode).toBe('bounded_analysis');
+});

@@ -34,3 +34,5 @@ it('scopes a factual currency follow-up to the entire named payslip without load
 });
 
 it('supplies exact server row arithmetic separately from reported closing aggregates',()=>{const input={report:'performance',data:{consultants:[{label:'Kate Melody',closings:11,usd_minor:2200000}],sales:[{owner:'Kate Melody',ticket:'low_ticket',usd_minor:12345},{owner:'Kate Melody',ticket:'high_ticket',usd_minor:67890}]}};const out=selectAdvisoryReport('Analyze Kate Melody closings',input);expect((out.data as any).server_calculated_sales_totals).toEqual({person:'Kate Melody',rows:2,high_ticket_rows:1,low_ticket_rows:1,total_minor:80235,low_ticket_minor:12345,high_ticket_minor:67890});expect((out.data as any).consultants[0].usd_minor).toBe(2200000);});
+
+it('uses the same whole-answer word ceiling for compact follow-ups while keeping full room for per-item briefs',()=>{expect(requestedAnswerTokenLimit('Under180words',4096)).toBe(972);expect(requestedAnswerTokenLimit('Write ten scripts, each under500words',12000)).toBe(12000);expect(requestedAnswerTokenLimit('Under180words. Follow-up requested: At most80words.',4096)).toBe(576);});

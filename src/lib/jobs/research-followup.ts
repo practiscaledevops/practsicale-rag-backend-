@@ -1,3 +1,5 @@
+import {answerWordLimit} from '@/lib/answer-length';
+import {requestedDeliverable} from '@/lib/request-plan';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {ScopeFilters} from '@/lib/auth/scope';
 
@@ -54,15 +56,20 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
   legacy=record(old.data);
   if(old.error||!legacy||!sameScope(record(legacy.scope),scope)||!record(legacy.researchContext))throw Error('Legacy completed research is unavailable or outside your current access.');
  }
- const focusedEdit=!!latestTask&&/\b(rewrite|revise|shorten|translate|polish|warmer|tone|voice[ -]?note|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(latestTask)&&!/\b(analy[sz]e|analysis|compare|comparison|new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
+ const latestDeliverable=latestTask?requestedDeliverable(latestTask):'general';
+ const needsWideContext=!!latestTask&&/\b(scores?|averages?|mean|median|rates?|phases?|duration|statistics?|distribution|compar(?:e|ison)|consultant[ -]?breakdown|quote|verbatim|draft|wording|sentences?|paragraphs?|previous answer)\b|\b(?:all|every|full)\s+(?:(?:canonical|source|qa|saved)\s+)*(?:groups?|judgments?|rankings?|themes?|concerns?)\b/i.test(latestTask);
+ const focusAnalysis=latestDeliverable==='analysis'&&!!latestTask&&/\b(leading|top|main|primary|most common|focus(?:ed)?)\b/i.test(latestTask);
+ const shortAdvisory=!!latestTask&&!needsWideContext&&(latestDeliverable==='coaching'||focusAnalysis)&&(answerWordLimit(latestTask)??Infinity)<=300;
+ const focusedEdit=shortAdvisory||!!latestTask&&/\b(rewrite|revise|shorten|translate|polish|warmer|tone|voice[ -]?note|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(latestTask)&&!/\b(analy[sz]e|analysis|compare|comparison|new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
  let research:Record<string,unknown>;
  if(projected&&focusedEdit){
   research={};
-  for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications','sourceReportJudgments','sourceBasis','sourceRoleRankings','persistedEvidence'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
+  for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications','sourceReportJudgments','sourceBasis','sourceRoleRankings','persistedEvidence','sourceSelectionStats'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
+  if(shortAdvisory)delete research.statistics;
  }else research=projected??{...legacy!.researchContext,semanticConcerns:legacy!.semanticConcerns??legacy!.researchContext.semanticConcerns??null};
- return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:saved.deliverable,research,
+ return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:shortAdvisory?undefined:saved.deliverable,research,
   ...(snapshot&&projected?{guidance:Array.isArray(snapshot.guidance)?snapshot.guidance:[],guidanceWarning:typeof snapshot.guidanceWarning==='string'?snapshot.guidanceWarning:null,
    projectionCoverage:{...(record(snapshot.projectionCoverage)??{}),followupMode:focusedEdit?'focused_edit':'bounded_analysis',omittedForEdit:focusedEdit?['canonicalRanking','fullCountDistribution','fullFrequencyBins','executionInventory']:[]},
-   projectionNote:focusedEdit?'Focused edit of the verified saved draft. Aggregate ranking tables, distributions and raw inventories were omitted from this rewrite context; full source analysis remains in the referenced saved job. Focus counts, coverage, warnings, guidance and qualifications are retained.':'Uses the saved bounded synthesis evidence; full raw source analysis remains in the referenced job.'}:{followupMode:'legacy_snapshot',guidance:undefined,guidanceWarning:undefined,projectionCoverage:undefined,projectionNote:undefined}),
+   projectionNote:focusedEdit?'Focused follow-up to verified saved evidence. Aggregate ranking tables, distributions and raw inventories were omitted from this rewrite context; full source analysis remains in the referenced saved job. Focus counts, coverage, warnings, guidance and qualifications are retained.':'Uses the saved bounded synthesis evidence; full raw source analysis remains in the referenced job.'}:{followupMode:'legacy_snapshot',guidance:undefined,guidanceWarning:undefined,projectionCoverage:undefined,projectionNote:undefined}),
   fullSavedResearchJobId:id,note:'Completed job evidence snapshot, not a fresh call or CRM query. Use for the requested follow-up; do not present it as current live data.'};
 }

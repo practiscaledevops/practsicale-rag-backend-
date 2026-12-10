@@ -20,3 +20,23 @@ it('preserves the positive clause after a negative command',()=>{expect(routingI
 it('does not strip the actual user constraints from saved follow-up context',()=>{const q=businessFollowup('Rewrite that warmly. Do not name any clients.',[{role:'user',content:'Coach Team Mike using Payroll November 2026 show rate.'}]);expect(q).toContain('Do not name any clients');expect(q).toContain('Team Mike');});
 it('does not treat a no-mutation safety instruction as a request for that source',()=>{const q='Show current active setters using Payroll. Do not change GHL.';expect(requestedBusinessSource(q)).toBe('payroll');expect(planPayrollReports(q,'Asia/Karachi')?.reports).toEqual(['people']);});
 it('keeps a same-period compound financial follow-up intact despite source exclusions',()=>{const q="Analyze Kate Melody's November 2026 closings and earnings using Payroll. Do not use GHL or call scoring.";expect(planPayrollReports(q,'Asia/Karachi')?.reports).toEqual(expect.arrayContaining(['performance','payroll']));expect(requestedBusinessSource(q)).toBe('payroll');expect(planPayrollReports(q,'Asia/Karachi')?.from).toBe('2026-11-01');});
+
+it('routes the actual Roman Urdu compound USD revenue and PKR payslip source switch to both financial reports',()=>{
+ const query='Ab Kate Melody ka November 2026 SalesPayroll sales revenue USD aur calculated payslip PKR batao. Source scopes alag rakho; Scoring closed-call counts ko sales mein add mat karna. Under 180words.';
+ const view=routingIntentText(query),plan=planPayrollReports(query,'Asia/Karachi');
+ expect(view).not.toContain('Scoring closed-call');expect(view).toContain('Sales Payroll sales revenue');
+ expect(requestedBusinessSource(query)).toBe('payroll');
+ expect(plan?.reports).toEqual(expect.arrayContaining(['performance','payroll']));expect(plan?.reports).toHaveLength(2);
+ expect(plan).toMatchObject({from:'2026-11-01',through:'2026-11-30'});
+ expect(query).toContain('Scoring closed-call counts ko sales mein add mat karna');
+ const resolved=businessFollowup(query,[{role:'user',content:'Analyze the latest200company-widecalls and write a video.'}]);
+ expect(resolved).toContain('Kate Melody');expect(planPayrollReports(resolved,'Asia/Karachi')?.reports).toEqual(expect.arrayContaining(['performance','payroll']));
+});
+it('preserves positive call and financial requests while ignoring only explicit Roman Urdu mixing prohibitions',()=>{
+ const positive='Compare Payroll sales revenue and calculated payslip for November2026 with not closed calls';
+ expect(routingIntentText(positive)).toContain('not closed calls');
+ expect(routingIntentText('Compare Scoring closed-call counts with Payroll sales')).toContain('Scoring closed-call counts');
+ expect(planPayrollReports('Kate Melody November2026 calculated payslip PKR only','Asia/Karachi')?.reports).toEqual(['payroll']);
+ expect(planPayrollReports('Kate Melody November2026 SalesPayroll sales revenue USD','Asia/Karachi')?.reports).toEqual(['performance']);
+ expect(routingIntentText('Payroll sales revenue. GHL calls ko totals mein mix mat karo. Show bonuses.')).toContain('Show bonuses');
+});
