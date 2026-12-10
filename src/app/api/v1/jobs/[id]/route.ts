@@ -1,12 +1,13 @@
 import {jsonStreamResponse} from '@/lib/json-stream';
 import {resolveContext,AuthError} from '@/lib/auth/context';
 import {getJobWithTasks} from '@/lib/jobs/engine';
+import {getJobProgress} from '@/lib/jobs/progress-view';
 import {requireSourcePermission} from '@/lib/connectors/source-access';
 export const runtime='nodejs';export const preferredRegion=['sin1'];export const dynamic='force-dynamic';
 export async function GET(req:Request,ctx2:{params:Promise<{id:string}>}){
  let ctx;try{ctx=await resolveContext(req);}catch(e){const error=e as AuthError;return Response.json({error:error.message},{status:error.status??401});}
- const {id}=await ctx2.params;const download=new URL(req.url).searchParams.get('download');
- const data=await getJobWithTasks(id,ctx.orgId,download==='json');if(!data)return Response.json({error:'Not found'},{status:404});
+ const {id}=await ctx2.params;const url=new URL(req.url);const download=url.searchParams.get('download');const details=url.searchParams.get('view')==='report';
+ const data=download==='json'||details?await getJobWithTasks(id,ctx.orgId,download==='json'):await getJobProgress(id,ctx.orgId);if(!data)return Response.json({error:'Not found'},{status:404});
  if(['historical_sales_analysis','call_research'].includes(data.job.type)){
   try{const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',AbortSignal.timeout(8000),{adminOnly:true});if(data.job.params.requesterEmail!==email||data.job.params.apiKeyId!==ctx.key.id)throw Error('Denied');}catch{return Response.json({error:'Not found or access denied'},{status:403});}
  }

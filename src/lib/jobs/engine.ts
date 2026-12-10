@@ -238,7 +238,8 @@ export async function drainTasks(
       if (!task) { done = true; break; } // queue drained
       ran++;
       const continued=await runClaimedTask(task,opts.deadlineAt);
-      if(continued){done=true;break;}
+      // A checkpoint yields this worker only; unrelated readers must keep draining.
+      if(continued)return;
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()));

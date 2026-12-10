@@ -55,7 +55,17 @@ it('automatically requeues an incomplete segment, preserves successful siblings,
 it('automatically yields a transient failed segment for recovery while retaining unknown paid reservations in history',async()=>{
  m.generate.mockRejectedValue(Object.assign(new Error('provider timeout'),{name:'TimeoutError'}));const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research',params:{...job.params,budgetMode:'automatic'}},task);expect(result.continuation).toBe(true);expect(result.segmentAttempts[0]).toBe(1);expect(result.failureHistory[0].unknownPaidOutcome).toBe(true);
 });
-it('does not repeat a segment after the third automatic attempt',async()=>{
+it('does not repeat an explicitly capped segment after the third whole-part attempt',async()=>{
  const source=await loadHistoricalTranscript('org','call'),prior={...call('call'),metadata:source.metadata,fingerprint:digest(JSON.stringify(source)),segments:[{index:0,error:'Unsupported extraction after bounded repair: wrong speaker'}],attempted:[0],segmentAttempts:{0:3}};
- const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research',params:{...job.params,budgetMode:'automatic'}},{...task,result:prior});expect(result.continuation).not.toBe(true);expect(m.generate).not.toHaveBeenCalled();expect(result.segments[0].error).toContain('Unsupported extraction');
+ const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research'},{...task,result:prior});expect(result.continuation).not.toBe(true);expect(m.generate).not.toHaveBeenCalled();expect(result.segments[0].error).toContain('Unsupported extraction');
 });
+
+it('recovers an exhausted automatic whole-part failure using verified adaptive children without resetting its attempt history',async()=>{
+ const source=await loadHistoricalTranscript('org','call');
+ const prior={...call('call'),metadata:source.metadata,fingerprint:digest(JSON.stringify(source)),segments:[{index:0,error:'Segment provider or evidence validation failed (TimeoutError). No findings accepted.'}],attempted:[0],segmentAttempts:{0:3},failureHistory:[{index:0,attempt:3,error:'timeout',unknownPaidOutcome:true}]};
+ m.generate.mockImplementation(async(options:any)=>{if('supported' in options.schema.shape)return {object:{supported:true,issues:[]}};const chunks=JSON.parse(options.prompt).chunks;return {object:{...finding,reasons:[{...reason,chunkId:chunks[0].id}]}};});
+ const result:any=await historicalAnalysisHandler.runTask({...job,type:'call_research',params:{...job.params,budgetMode:'automatic'}},{...task,result:prior});
+ expect(result.segments[0].finding).toBeTruthy();expect(result.segmentAttempts[0]).toBe(3);expect(result.failureHistory[0].unknownPaidOutcome).toBe(true);expect(result.adaptiveSegments[0].parts[0].finding).toBeTruthy();expect(m.checkpoints.some(c=>c.label.includes('recovering part 1: 0/1 smaller parts verified'))).toBe(true);expect(m.generate).toHaveBeenCalledTimes(2);
+});
+
+it('renews a reader lease for four minutes rather than locking a timed-out worker for twenty',async()=>{m.generate.mockImplementation(async(options:any)=>({object:'supported' in options.schema.shape?{supported:true,issues:[]}:finding}));await historicalAnalysisHandler.runTask(job,task);const leases=m.checkpoints.filter(c=>c.lease_until).map(c=>Date.parse(c.lease_until)-Date.now());expect(leases.length).toBeGreaterThan(0);expect(leases.every(ms=>ms>230000&&ms<=240100)).toBe(true);});
