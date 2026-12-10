@@ -11,3 +11,12 @@ it('requires one complete unambiguous person-selected available current report',
 it('existing entry point rejects totals before the model verifier for any Payroll analysis task',async()=>{const {payrollMetricIssues}=await import('@/lib/payroll-metric-guard');expect(payrollMetricIssues(q,'LT revenue USD3300',[report])).toHaveLength(1);});
 
 it('does not reinterpret commission amounts as sales revenue',()=>expect(payrollSalesMetricIssues(q,'LT commission USD3300',[report])).toEqual([]));
+
+it.each(['One HT entry records US$0. Entry counts and reported closings require separate interpretation.','One HT entry revenue is US$0.','HT entry revenue: US$0.','| HT | US$2,475 |','| LT | US$383.33 |','| High-ticket average entry value | USD2,475 |'])('preserves actual individual-row and average assertions: %s',answer=>expect(payrollSalesMetricIssues(q,answer,[report])).toEqual([]));
+
+it.each(['One HT entry records US$0. HT revenue total USD19801.','One HT entry revenue US$0; HT revenue total USD19801.'])('retains aggregate checks in a distinct assertion alongside individual rows: %s',text=>expect(payrollSalesMetricIssues(q,text,[report])).toHaveLength(1));
+it('does not infer one person or period from missing or mixed evidence',()=>{const missingPeriod=structuredClone(report);delete (missingPeriod.result as any).from;expect(payrollSalesMetricIssues(q,'LT revenue USD3300',[missingPeriod])).toEqual([]);const mixed=structuredClone(report);mixed.result.data.sales.push({owner:'David M',ticket:'low_ticket',usd_minor:100});expect(payrollSalesMetricIssues(q,'LT revenue USD3300',[mixed])).toEqual([]);});
+
+it.each(['HT avg USD2475','HT revenue avg USD2475','LT per-entry revenue USD383.33','HT revenue per entry USD2475','HT sales include one USD0 entry. HT revenue total USD19800.'])('preserves abbreviated or hyphenated entry averages and zero-row qualifications: %s',answer=>expect(payrollSalesMetricIssues(q,answer,[report])).toEqual([]));
+
+it('does not equate revenue differences with revenue totals',()=>expect(payrollSalesMetricIssues(q,'Reconciliation: Detailed revenue exceeds the aggregate by US$1,000.',[report])).toEqual([]));

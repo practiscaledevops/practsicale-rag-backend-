@@ -6,7 +6,7 @@ export function selectedPayrollSalesTotals(data:unknown){
  const {scope_person,sales}=parsed.data;if(!sales.length||sales.some(r=>r.owner!==scope_person))return null;
  const sum=(ticket?:string)=>sales.filter(r=>!ticket||r.ticket===ticket).reduce((n,r)=>n+r.usd_minor,0);
  const total=sum(),high=sum('high_ticket'),low=sum('low_ticket');if(![total,high,low].every(Number.isSafeInteger))return null;
- return {person:scope_person,rows:sales.length,total_minor:total,high_ticket_minor:high,low_ticket_minor:low};
+ return {person:scope_person,rows:sales.length,high_ticket_rows:sales.filter(r=>r.ticket==='high_ticket').length,low_ticket_rows:sales.filter(r=>r.ticket==='low_ticket').length,total_minor:total,high_ticket_minor:high,low_ticket_minor:low};
 }
 function currencyMinor(raw:string){
  let s=raw.replace(/\s/g,'');const comma=s.lastIndexOf(','),dot=s.lastIndexOf('.');
@@ -27,9 +27,14 @@ export function payrollSalesMetricIssues(query:string,answer:string,reports:read
  if(candidates.length!==1)return [];
  const totals=candidates[0],issues:string[]=[];
  const clean=answer.replace(/[*_`]/g,'').replace(/\[[^\]\n]+\]/g,'');
- for(const line of clean.split(/\n|[;!?]/)){
+ const segmenter=new Intl.Segmenter('en',{granularity:'sentence'});
+ for(const line of clean.split(/\n|[;!?]/).flatMap(line=>Array.from(segmenter.segment(line),s=>s.segment))){
   // Suggestions, averages, historic comparisons and explicit rejected values are not total assertions.
-  if(/\b(?:commissions?|salary|payslip|earnings?|average|per (?:row|entry|sale|deal)|previous|prior|last month|hypothetical|target|propos\w*|not|incorrect|wrong|instead of|rather than|would|could|might)\b/i.test(line))continue;
+  if(/\b(?:difference|exceeds?|gap|higher|lower|increase|decrease|commissions?|salary|payslip|earnings?|averages?|avg|per[ -](?:row|entry|sale|deal)|previous|prior|last month|hypothetical|target|propos\w*|not|incorrect|wrong|instead of|rather than|would|could|might)\b/i.test(line))continue;
+  // A ticket label alone does not assert its entire cohort revenue: it may be
+  // an individual zero-valued entry or an average column under a table heading.
+  if(!/\b(?:revenues?|totals?|sums?)\b/i.test(line))continue;
+  if(/\b(?:one|single|individual|each|an?)\s+(?:(?:HT|LT|high[ -]ticket|low[ -]ticket)\s+)?(?:entry|row|sale|deal)\b|\b(?:HT|LT|high[ -]ticket|low[ -]ticket)\s+(?:entry|row|sale|deal)\b/i.test(line))continue;
   const labels=[...line.matchAll(/\b(?:high[ -]ticket|low[ -]ticket|HT|LT|detailed?(?:[ -]row)?(?: revenue| sales)?(?: sum| total)?|sales[ -]row(?: revenue| sum| total)?)\b/gi)];
   for(let i=0;i<labels.length;i++){
    const label=labels[i][0],part=line.slice(labels[i].index!+label.length,labels[i+1]?.index??line.length);
