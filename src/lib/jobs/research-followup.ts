@@ -31,7 +31,7 @@ export function completedResearchMarker(id:string):string{
  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)?`\n\n[Completed research job: ${id}]`:'';
 }
 
-export const COMPLETED_RESEARCH_COLUMNS='type,status,finished_at,apiKeyId:params->>apiKeyId,requesterEmail:params->>requesterEmail,scope:params->scope,deliverable:result->>deliverable,synthesisEvidence:result->synthesisEvidence,request:result->>request,selectionLimitation:result->>selectionLimitation';
+export const COMPLETED_RESEARCH_COLUMNS='type,status,finished_at,evidenceMode:params->>evidenceMode,apiKeyId:params->>apiKeyId,requesterEmail:params->>requesterEmail,scope:params->scope,deliverable:result->>deliverable,synthesisEvidence:result->synthesisEvidence,request:result->>request,selectionLimitation:result->>selectionLimitation';
 const record=(value:unknown):Record<string,any>|null=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,any>:null;
 const sameScope=(old:Record<string,unknown>|null,scope:ScopeFilters)=>{
  const same=(a:unknown,b:string[])=>Array.isArray(a)&&JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
@@ -45,6 +45,9 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
  if(!sameScope(record(saved.scope),scope))throw Error('Source scope changed; reopen the result under its authorized scope.');
  const snapshot=record(saved.synthesisEvidence),projected=record(snapshot?.callEvidence);
  if(saved.synthesisEvidence!=null&&(!snapshot||!projected||JSON.stringify(snapshot).length>60000))throw Error('Saved bounded research evidence is unavailable or invalid.');
+ const savedScoring=saved.evidenceMode==='saved_scoring'||record(projected?.coverage)?.basis==='saved_scoring_reports'||record(snapshot?.projectionCoverage)?.basis==='saved_scoring_reports';
+ const projectionVersion=record(snapshot?.projectionCoverage)?.version;
+ if(savedScoring&&(!Number.isSafeInteger(projectionVersion)||projectionVersion<2))throw Error('Saved Scoring source-role evidence requires explicit recomposition before follow-up use; the prior source and draft remain retained.');
  let legacy:Record<string,any>|null=null;
  if(!snapshot){
   const old=await db.from('jobs').select('scope:params->scope,researchContext:result->researchContext,semanticConcerns:result->semanticConcerns').eq('id',id).eq('org_id',orgId).eq('type','call_research').eq('status','completed').eq('params->>apiKeyId',keyId).eq('params->>requesterEmail',email).abortSignal(signal).maybeSingle();
@@ -55,7 +58,7 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
  let research:Record<string,unknown>;
  if(projected&&focusedEdit){
   research={};
-  for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications','sourceReportJudgments','sourceBasis'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
+  for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications','sourceReportJudgments','sourceBasis','sourceRoleRankings','persistedEvidence'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
  }else research=projected??{...legacy!.researchContext,semanticConcerns:legacy!.semanticConcerns??legacy!.researchContext.semanticConcerns??null};
  return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:saved.deliverable,research,
   ...(snapshot&&projected?{guidance:Array.isArray(snapshot.guidance)?snapshot.guidance:[],guidanceWarning:typeof snapshot.guidanceWarning==='string'?snapshot.guidanceWarning:null,

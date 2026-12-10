@@ -40,3 +40,19 @@ export function savedGroupedJudgments(raw:RawConcern[],state:SavedGroupingState|
  const groups=(state?.groups??raw.map(r=>({id:savedJudgmentId(r),label:r.category,meaning:r.reason,memberIds:[savedJudgmentId(r)],verified:false}))).map(g=>{const rows=g.memberIds.map(id=>source.get(id));if(rows.some(r=>!r))throw Error('Saved source group references unknown judgment');const callIds=[...new Set(rows.flatMap(r=>r!.callIds))],sourceCategories=[...new Set(rows.map(r=>r!.category))];const findingRole=sourceCategories.length!==1?'mixed_source_judgment':sourceCategories[0]==='Source-reported closing blocker'?'source_reported_closing_blocker':sourceCategories[0]==='Source QA root-cause judgment'?'source_qa_root_cause_judgment':sourceCategories[0]==='Source QA coaching priority'?'source_qa_priority':'unknown_source_judgment';return{...g,sourceCategories,findingRole,count:callIds.length,denominator,callIds,evidence:rows.flatMap(r=>r!.evidence).slice(0,2)};}).sort((a,b)=>b.count-a.count||a.id.localeCompare(b.id));
  return {groups,coverage:{rawJudgments:raw.length,processedJudgments:state?.cursor??0,verifiedJudgments:state?state.cursor-state.fallbackIds.length:0,separateFallbackJudgments:state?.fallbackIds.length??raw.length,complete:raw.length===0||!!state&&state.cursor===raw.length},definition:'Frequency counts distinct selected call IDs assigned to existing source QA judgments. Semantic mapping is an independently reviewed interpretation of saved Scoring reports, not new transcript analysis or objective causation.'};
 }
+
+/** A role is a subset of source members, not an all-or-nothing property of a semantic group. */
+export function savedJudgmentRoleViews(raw:RawConcern[],state:SavedGroupingState|undefined,selectedDenominator:number){
+ const source=new Map(raw.map(r=>[savedJudgmentId(r),r])),combined=savedGroupedJudgments(raw,state,selectedDenominator);
+ const category='Source-reported closing blocker';
+ const roleCallIds=[...new Set(raw.filter(r=>r.category===category).flatMap(r=>r.callIds))];
+ const groups=combined.groups.flatMap(group=>{
+  const sourceMemberIds=group.memberIds.filter(id=>source.get(id)?.category===category);
+  if(!sourceMemberIds.length)return [];
+  const rows=sourceMemberIds.map(id=>source.get(id)!),callIds=[...new Set(rows.flatMap(r=>r.callIds))];
+  return[{...group,canonicalGroupId:group.id,sourceMemberIds,combinedQaCount:group.count,combinedSourceCategories:group.sourceCategories,sourceCategories:[category],findingRole:'source_reported_closing_blocker',count:callIds.length,denominator:selectedDenominator,selectedDenominator,roleDenominator:roleCallIds.length,percentageOfSelected:selectedDenominator?100*callIds.length/selectedDenominator:null,percentageOfRole:roleCallIds.length?100*callIds.length/roleCallIds.length:null,callIds,evidence:rows.flatMap(r=>r.evidence).slice(0,2)}];
+ }).sort((a,b)=>b.count-a.count||a.id.localeCompare(b.id));
+ const included=[...new Set(groups.flatMap(g=>g.callIds))];
+ if(state?.cursor===raw.length&&included.length!==roleCallIds.length)throw Error('Source role view lost closing-blocker memberships');
+ return{closingBlockers:{sourceCategory:category,selectedDenominator,roleDenominator:roleCallIds.length,retainedRoleCalls:included.length,groups,definition:'Each canonical group is filtered to MAINREASON/source-reported-closing-blocker members before counting distinct call IDs. Mixed groups retain those members. Other source roles remain only in combined QA counts. Source headings and judgments do not establish verified buyer beliefs or objective causation.'}};
+}
