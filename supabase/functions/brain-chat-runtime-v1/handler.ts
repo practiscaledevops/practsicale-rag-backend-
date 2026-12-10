@@ -1,9 +1,12 @@
-export type GatewayOperation='resolve_chat_access_batch'|'reserve_provider_usage'|'claim_source_read'|'finish_source_read'|'source_flight'|'usage_finalize';
+export type GatewayOperation='resolve_chat_access_batch'|'reserve_provider_usage'|'claim_source_read'|'finish_source_read'|'source_flight'|'usage_finalize'|'current_chat_setup';
 type Query={sql:string;values:unknown[]};
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 export function operationQuery(op:unknown,a:Record<string,unknown>):Query|null{
  switch(op){
+  case 'current_chat_setup':
+   if(!uuid(a.p_org_id)||a.p_use_case!=='chat'||!Array.isArray(a.p_providers)||a.p_providers.length<1||a.p_providers.length>2||!a.p_providers.every(provider=>provider==='openai'||provider==='anthropic')||new Set(a.p_providers).size!==a.p_providers.length)return null;
+   return {sql:'select public.current_chat_setup($1::uuid,$2::text,array(select jsonb_array_elements_text($3::text::jsonb))) as value',values:[a.p_org_id,a.p_use_case,JSON.stringify(a.p_providers)]};
   case 'resolve_chat_access_batch':
    if(typeof a.p_prefix!=='string'||a.p_prefix.length>80||!hash(a.p_hash)||!Array.isArray(a.p_request_ids)||!a.p_request_ids.length||a.p_request_ids.length>32||!a.p_request_ids.every(uuid)||new Set(a.p_request_ids).size!==a.p_request_ids.length)return null;
    return {sql:'select public.resolve_chat_access_batch($1::text,$2::text,array(select jsonb_array_elements_text($3::text::jsonb)::uuid)) as value',values:[a.p_prefix,a.p_hash,JSON.stringify(a.p_request_ids)]};

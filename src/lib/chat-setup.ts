@@ -1,3 +1,4 @@
+import {criticalDatabaseCall} from '@/lib/critical-database';
 import {z} from 'zod';
 import {supabaseAdmin} from '@/lib/supabase';
 import {configurationRead} from '@/lib/configuration-read';
@@ -14,7 +15,8 @@ export async function loadChatSetup(orgId:string,effectiveTier?:string,signal:Ab
  const requested=effectiveTier?resolveModelId(effectiveTier):null;
  const providers=requested&&!requested.startsWith('claude')?['openai']:['openai','anthropic'];
  const raw=await inFlightRead(JSON.stringify(['chat-setup',orgId,providers]),signal,()=>configurationRead(8000,async signal=>{
-  const {data,error}=await supabaseAdmin().rpc('current_chat_setup',{p_org_id:orgId,p_use_case:'chat',p_providers:providers}).abortSignal(signal);
+  const args={p_org_id:orgId,p_use_case:'chat',p_providers:providers};
+  const {data,error}=await criticalDatabaseCall('current_chat_setup',args,signal,()=>supabaseAdmin().rpc('current_chat_setup',args).abortSignal(signal));
   if(error)throw new Error('Current chat configuration unavailable');return schema.parse(data);
  }));
  if(Object.keys(raw.credentials).some(provider=>!providers.includes(provider)))throw new Error('Unexpected credential scope');

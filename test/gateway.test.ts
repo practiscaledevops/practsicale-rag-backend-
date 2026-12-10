@@ -37,3 +37,13 @@ it('does not bypass a gateway authorization denial or continue network work afte
  const cancel=new AbortController();f.mockImplementation(async()=>{cancel.abort(new DOMException('timeout','TimeoutError'));throw Error('abort');});
  expect((await criticalDatabaseCall('resolve_chat_access_batch',args(),cancel.signal,fallback)).error?.code).toBe('57014');expect(fallback).not.toHaveBeenCalled();
 });
+
+
+it('limits current setup to service-authenticated parameterized org/chat/model-provider reads',async()=>{
+ const id='00000000-0000-4000-8000-000000000001',args={p_org_id:id,p_use_case:'chat',p_providers:['openai']};
+ const q=operationQuery('current_chat_setup',args);expect(q?.sql).toBe('select public.current_chat_setup($1::uuid,$2::text,array(select jsonb_array_elements_text($3::text::jsonb))) as value');expect(q?.values).toEqual([id,'chat','["openai"]']);
+ for(const override of [{p_org_id:'invalid uuid'},{p_use_case:'arbitrary-policy'},{p_providers:['cohere']},{p_providers:['openai','openai']},{p_providers:[]},{p_providers:['openai;select private']}])expect(operationQuery('current_chat_setup',{...args,...override})).toBeNull();
+ const execute=vi.fn(async()=>({settings:null,prompt:null,credentials:{}})),handler=createGatewayHandler('fixture-server-key',execute);
+ const anonymous=await handler(new Request('https://fixture.invalid',{method:'POST',body:JSON.stringify({operation:'current_chat_setup',args})}));expect(anonymous.status).toBe(401);expect(execute).not.toHaveBeenCalled();
+ const accepted=await handler(new Request('https://fixture.invalid',{method:'POST',headers:{authorization:'Bearer fixture-server-key'},body:JSON.stringify({operation:'current_chat_setup',args})}));expect(accepted.status).toBe(200);expect(accepted.headers.get('cache-control')).toBe('no-store');expect(execute).toHaveBeenCalledWith(q);
+});
