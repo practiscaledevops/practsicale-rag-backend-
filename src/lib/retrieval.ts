@@ -1,3 +1,4 @@
+import {criticalDatabaseCall} from '@/lib/critical-database';
 import { supabaseAdmin } from "./supabase";
 import { modelSignal } from "./model-runtime";
 import { embed } from "./embeddings";
@@ -95,11 +96,12 @@ async function searchWithDeadline(
 ) {
   const run = async (args: Record<string, unknown>, timeoutMs: number) => {
     const signal = modelSignal(timeoutMs);
-    const result = await db.rpc(name, args).abortSignal(signal);
+    const result = await criticalDatabaseCall<unknown[]>(name,args,signal,()=>db.rpc(name,args).abortSignal(signal));
     return { result, timedOut: signal.aborted || result.error?.code === "57014" };
   };
   const first = await run(params, 6000);
-  if (!first.timedOut || params.semantic_weight === 0) return first.result;
+  if (!first.timedOut) return first.result;
+  if(params.semantic_weight===0)return (await run(params,4000)).result;
   return (await run({ ...params, semantic_weight: 0, full_text_weight: 1 }, 4000)).result;
 }
 

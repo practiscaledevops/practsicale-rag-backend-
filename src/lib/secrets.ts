@@ -1,4 +1,5 @@
-import {configurationRead} from '@/lib/configuration-read';
+import {criticalDatabaseCall} from '@/lib/critical-database';
+import {configurationRead,ConfigurationUnavailableError} from '@/lib/configuration-read';
 import {inFlightRead} from '@/lib/connectors/inflight-read';
 // Provider API-key store — lets a super-admin set/rotate OpenAI, Anthropic,
 // Cohere and Exa (link capture, see ingest-adapters/exa.ts) keys from the
@@ -90,11 +91,11 @@ async function readProviderKey(provider:Provider,epoch:number):Promise<string|un
   let value: string | null = null;let authoritative=isDemo();
   if (!isDemo()) {
     try {
-      const { data,error } = await configurationRead(2500,signal=>supabaseAdmin()
+      const { data,error } = await configurationRead(4500,signal=>criticalDatabaseCall<{ciphertext?:string}>('provider_secret',{p_provider:provider},signal,()=>supabaseAdmin()
         .from("provider_secrets")
         .select("ciphertext")
         .eq("provider", provider)
-        .abortSignal(signal).maybeSingle());
+        .abortSignal(signal).maybeSingle()));
       if(error)throw error;authoritative=true;
       const ct = (data as { ciphertext?: string } | null)?.ciphertext;
       if (ct) value = decrypt(ct);
@@ -103,6 +104,7 @@ async function readProviderKey(provider:Provider,epoch:number):Promise<string|un
     }
   }
   if(authoritative&&(epochs.get(provider)??0)===epoch)cache.set(provider, { value, at: now });
+  if(!authoritative&&!envKey(provider))throw new ConfigurationUnavailableError();
   return value ?? envKey(provider);
 }
 

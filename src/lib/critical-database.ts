@@ -1,5 +1,5 @@
 type Result<T>={data:T|null;error:{message:string;code?:string}|null};
-type Operation='resolve_chat_access_batch'|'reserve_provider_usage'|'claim_source_read'|'finish_source_read'|'source_flight'|'usage_finalize'|'current_chat_setup';
+type Operation='resolve_chat_access_batch'|'reserve_provider_usage'|'claim_source_read'|'finish_source_read'|'source_flight'|'usage_finalize'|'current_chat_setup'|'provider_secret'|'hybrid_search_lane'|'current_settings'|'current_active_prompt'|'current_active_prompts'|'hybrid_search_scoped';
 /** Fixed operations only, using the existing server key. Normal source/user
  * permissions still run at their original call sites. No data is cached.
  * Fallback callers MUST use the same IDs for retryable writes. */

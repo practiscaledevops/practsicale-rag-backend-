@@ -27,8 +27,10 @@ export async function GET() {
   } catch (e) {
     return authErrorResponse(e);
   }
-  const { settings, updatedAt } = await loadSettings(admin.orgId);
-  return Response.json({ settings, defaults: DEFAULT_SETTINGS, updatedAt });
+  try{const { settings, updatedAt } = await loadSettings(admin.orgId);
+  return Response.json({ settings, defaults: DEFAULT_SETTINGS, updatedAt });}catch{
+    return Response.json({error:'Current settings are temporarily unavailable. Please retry.',code:'CURRENT_SETTINGS_UNAVAILABLE',retryable:true},{status:503,headers:{'retry-after':'2'}});
+  }
 }
 
 export async function PUT(req: Request) {

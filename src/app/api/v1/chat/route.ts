@@ -1,3 +1,4 @@
+import {isSearchTimeout} from '@/lib/retrieval';
 import {verifyWithAvailabilityRecovery} from '@/lib/answer-verification';
 import {loadChatSetup} from '@/lib/chat-setup';
 import {routingIntentText} from '@/lib/routing-intent';
@@ -940,11 +941,17 @@ export async function POST(req: Request) {
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
         out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'EXACT CALL SET SELECTED BY VERIFIED RECORDING TIMES. Call facts and client claims must come only from these selected calls. Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
-        out = await boundedRetrieval(() => runOrchestratedRetrieval({
+        try{out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,
           knowledgeScope: knowledgeScope.id, capabilities: body.capabilities, timeZone, timeZoneFromUser, onStatus,
           avoidChunkIds: body.creative?.freshness === "fresh" ? body.creative.priorSourceIds : [],
-        }), requestSignal);
+        }), requestSignal);}catch(error){
+          if(requestSignal.aborted||!(isSearchTimeout(error)||error instanceof Error&&error.message==='RETRIEVAL_DEADLINE'||(error as {code?:string})?.code==='CONFIGURATION_UNAVAILABLE'))throw error;
+          dataStream.writeData({type:'status',stage:'retrieval',label:'Company guidance is temporarily unavailable'});
+          dataStream.write(formatDataStreamPart('text','The authorized company guidance is temporarily unavailable. Your question and source scope are preserved. Please retry; no company claims or script have been generated from missing evidence.'));
+          dataStream.writeData({type:'generation_receipt',model:'none',engine:'authorized source retrieval',mode:'source unavailable',creative:false,faithfulness:'Source retrieval unavailable; no claims generated',warnings:['Scoped source reads timed out after bounded recovery']});
+          dataStream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));return;
+        }
       } else {
         // The classic pipeline has no lanes: a lane scope is ignored here, and a
         // source-type scope ("calls") already narrowed `scope` above.

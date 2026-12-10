@@ -1,3 +1,4 @@
+import {withModelRequest,abortableModelWork} from '@/lib/model-runtime';
 // POST /api/v1/retrieve — raw scoped retrieval (no generation).
 // For consumer apps that do their own generation but want the Brain's grounded chunks.
 //
@@ -30,14 +31,14 @@ const RetrieveBody = z.object({
 export async function POST(req: Request) {
   let ctx;
   try {
-    ctx = await resolveContext(req);
+    ctx = await resolveContext(req,{takeRateSlot:true});
     requireCapability(ctx.key, "retrieve");
   } catch (e) {
     const err = e as AuthError;
     return Response.json({ error: err.message }, { status: err.status ?? 401 });
   }
 
-  const rl = await checkRateLimit(ctx.key.id, ctx.key.rate_limit_per_min);
+  const rl = ctx.rateLimit??await checkRateLimit(ctx.key.id, ctx.key.rate_limit_per_min);
   if (!rl.ok) {
     return Response.json(
       { error: "Rate limit exceeded. Try again shortly." },
@@ -51,6 +52,8 @@ export async function POST(req: Request) {
   }
   const { query, matchCount, expandParents: expand } = parsed.data;
 
+  const requestSignal=AbortSignal.any([req.signal,AbortSignal.timeout(45000)]);
+  try{return await abortableModelWork(withModelRequest(requestSignal,async()=>{
   const { settings } = await loadSettings(ctx.orgId);
 
   // A caller-supplied matchCount overrides the configured candidate pool, but is
@@ -93,6 +96,10 @@ export async function POST(req: Request) {
     },
     { headers: rateLimitHeaders(rl) }
   );
+  }),requestSignal);}catch{
+    if(req.signal.aborted)return Response.json({error:'Request cancelled',code:'REQUEST_CANCELLED'},{status:499});
+    return Response.json({error:'Current authorized knowledge could not be retrieved. Please retry; no empty or partial success has been substituted.',code:'SOURCE_RETRIEVAL_UNAVAILABLE',retryable:true},{status:503,headers:{...rateLimitHeaders(rl),'retry-after':'2'}});
+  }
 }
 
 // Chunk metadata carries internal provenance (who uploaded it) that a spoke

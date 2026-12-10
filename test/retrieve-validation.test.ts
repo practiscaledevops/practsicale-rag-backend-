@@ -32,3 +32,7 @@ describe("public retrieval request validation", () => {
       settings: expect.objectContaining({ retrieval: expect.objectContaining({ matchCount: 200, expandParents: false }) }) }));
   });
 });
+
+it('returns retryableJSON503 rather than HTML or an empty200 when scoped retrieval is unavailable',async()=>{mocks.retrieve.mockRejectedValueOnce(new Error('private database details'));const response=await POST(new Request('http://localhost/api/v1/retrieve',{method:'POST',body:JSON.stringify({query:'company guidance'})}));expect(response.status).toBe(503);expect(response.headers.get('retry-after')).toBe('2');const body=await response.json();expect(body).toMatchObject({code:'SOURCE_RETRIEVAL_UNAVAILABLE',retryable:true});expect(body.results).toBeUndefined();expect(JSON.stringify(body)).not.toContain('private database details');});
+
+it('settles caller cancellation even if retrieval ignores abort without returning empty results',async()=>{mocks.retrieve.mockImplementationOnce(()=>new Promise(()=>{}));const c=new AbortController();const pending=POST(new Request('http://localhost/api/v1/retrieve',{method:'POST',signal:c.signal,body:JSON.stringify({query:'company guidance'})}));await vi.waitFor(()=>expect(mocks.retrieve).toHaveBeenCalledTimes(1));c.abort(new Error('cancelled'));const response=await pending;expect(response.status).toBe(499);expect(await response.json()).toMatchObject({code:'REQUEST_CANCELLED'});});

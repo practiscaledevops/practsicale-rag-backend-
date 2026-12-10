@@ -1,9 +1,33 @@
-export type GatewayOperation='resolve_chat_access_batch'|'reserve_provider_usage'|'claim_source_read'|'finish_source_read'|'source_flight'|'usage_finalize'|'current_chat_setup';
+export type GatewayOperation='resolve_chat_access_batch'|'reserve_provider_usage'|'claim_source_read'|'finish_source_read'|'source_flight'|'usage_finalize'|'current_chat_setup'|'provider_secret'|'hybrid_search_lane'|'current_settings'|'current_active_prompt'|'current_active_prompts'|'hybrid_search_scoped';
 type Query={sql:string;values:unknown[]};
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 export function operationQuery(op:unknown,a:Record<string,unknown>):Query|null{
  switch(op){
+  case 'hybrid_search_scoped':{
+   if(a.p_classes!==undefined||a.p_domains!==undefined||a.p_object_ids!==undefined)return null;
+   const lane=operationQuery('hybrid_search_lane',{...a,p_classes:[],p_domains:[],p_object_ids:[]});if(!lane)return null;
+   return {sql:'select coalesce(jsonb_agg(to_jsonb(r)-\'ordinality\' order by r.ordinality),\'[]\'::jsonb) as value from public.hybrid_search_scoped($1::uuid,$2::text,$3::extensions.vector,array(select jsonb_array_elements_text($4::text::jsonb)),array(select jsonb_array_elements_text($5::text::jsonb)::uuid),array(select jsonb_array_elements_text($6::text::jsonb)::uuid),$7::integer,$8::double precision,$9::double precision,$10::integer) with ordinality r',values:[...lane.values.slice(0,6),...lane.values.slice(9)]};
+  }
+  case 'current_settings':
+   if(!uuid(a.p_org_id))return null;
+   return {sql:'select jsonb_build_object(\'data\',data,\'updated_at\',updated_at) as value from public.app_settings where org_id=$1::uuid limit 1',values:[a.p_org_id]};
+  case 'current_active_prompt':
+   if(!uuid(a.p_org_id)||typeof a.p_use_case!=='string'||!/^[a-z][a-z0-9_]{0,79}$/.test(a.p_use_case))return null;
+   return {sql:'select jsonb_build_object(\'content\',content) as value from public.prompts where org_id=$1::uuid and use_case=$2::text and is_active=true order by version desc limit 1',values:[a.p_org_id,a.p_use_case]};
+  case 'current_active_prompts':
+   if(!uuid(a.p_org_id)||!Array.isArray(a.p_use_cases)||a.p_use_cases.length<1||a.p_use_cases.length>64||!a.p_use_cases.every(v=>typeof v==='string'&&/^[a-z][a-z0-9_]{0,79}$/.test(v)))return null;
+   return {sql:'select coalesce(jsonb_agg(to_jsonb(p) order by p.version desc),\'[]\'::jsonb) as value from (select use_case,content,version from public.prompts where org_id=$1::uuid and use_case=any(array(select jsonb_array_elements_text($2::text::jsonb))) and is_active=true order by version desc) p',values:[a.p_org_id,JSON.stringify(a.p_use_cases)]};
+  case 'provider_secret':
+   if(typeof a.p_provider!=='string'||!['openai','anthropic','cohere','exa'].includes(a.p_provider))return null;
+   return {sql:'select jsonb_build_object(\'ciphertext\',ciphertext) as value from public.provider_secrets where provider=$1::text limit 1',values:[a.p_provider]};
+  case 'hybrid_search_lane':{
+   const strings=(v:unknown,max:number,itemMax:number)=>Array.isArray(v)&&v.length<=max&&v.every(item=>typeof item==='string'&&item.length<=itemMax);
+   const ids=(v:unknown)=>Array.isArray(v)&&v.length<=10000&&v.every(uuid);
+   const weight=(v:unknown)=>v===undefined||typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100;
+   if(!uuid(a.p_org_id)||typeof a.query_text!=='string'||a.query_text.length>24000||!Array.isArray(a.query_embedding)||a.query_embedding.length!==1024||!a.query_embedding.every(v=>typeof v==='number'&&Number.isFinite(v))||!strings(a.p_source_types,64,128)||!ids(a.p_data_source_ids)||!ids(a.p_collection_ids)||!strings(a.p_classes,64,128)||!strings(a.p_domains,128,256)||!ids(a.p_object_ids)||!Number.isSafeInteger(a.match_count)||Number(a.match_count)<1||Number(a.match_count)>200||!weight(a.full_text_weight)||!weight(a.semantic_weight)||(a.rrf_k!==undefined&&(!Number.isSafeInteger(a.rrf_k)||Number(a.rrf_k)<1||Number(a.rrf_k)>10000)))return null;
+   return {sql:'select coalesce(jsonb_agg(to_jsonb(r) order by r.rrf_score desc),\'[]\'::jsonb) as value from public.hybrid_search_lane($1::uuid,$2::text,$3::extensions.vector,array(select jsonb_array_elements_text($4::text::jsonb)),array(select jsonb_array_elements_text($5::text::jsonb)::uuid),array(select jsonb_array_elements_text($6::text::jsonb)::uuid),array(select jsonb_array_elements_text($7::text::jsonb)),array(select jsonb_array_elements_text($8::text::jsonb)),array(select jsonb_array_elements_text($9::text::jsonb)::uuid),$10::integer,$11::double precision,$12::double precision,$13::integer) r',values:[a.p_org_id,a.query_text,JSON.stringify(a.query_embedding),JSON.stringify(a.p_source_types),JSON.stringify(a.p_data_source_ids),JSON.stringify(a.p_collection_ids),JSON.stringify(a.p_classes),JSON.stringify(a.p_domains),JSON.stringify(a.p_object_ids),a.match_count,a.full_text_weight??1,a.semantic_weight??1,a.rrf_k??50]};
+  }
   case 'current_chat_setup':
    if(!uuid(a.p_org_id)||a.p_use_case!=='chat'||!Array.isArray(a.p_providers)||a.p_providers.length<1||a.p_providers.length>2||!a.p_providers.every(provider=>provider==='openai'||provider==='anthropic')||new Set(a.p_providers).size!==a.p_providers.length)return null;
    return {sql:'select public.current_chat_setup($1::uuid,$2::text,array(select jsonb_array_elements_text($3::text::jsonb))) as value',values:[a.p_org_id,a.p_use_case,JSON.stringify(a.p_providers)]};

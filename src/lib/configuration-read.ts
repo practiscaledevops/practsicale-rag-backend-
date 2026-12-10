@@ -1,3 +1,4 @@
+export class ConfigurationUnavailableError extends Error {readonly code='CONFIGURATION_UNAVAILABLE';constructor(){super('Current configuration is temporarily unavailable');this.name='ConfigurationUnavailableError';}}
 /** Hard completion deadline even when a query implementation ignores abort. */
 export async function configurationRead<T>(milliseconds:number,work:(signal:AbortSignal)=>PromiseLike<T>):Promise<T>{
  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;

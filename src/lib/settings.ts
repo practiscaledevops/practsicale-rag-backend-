@@ -1,3 +1,4 @@
+import {currentConfigurationRead} from '@/lib/configuration-database';
 import {inFlightRead} from '@/lib/connectors/inflight-read';
 // RAG pipeline settings — the single source of truth for every tunable knob in
 // the Brain's retrieval + generation pipeline. Persisted per-org as
@@ -221,25 +222,12 @@ export function mergeSettings(raw: unknown): RagSettings {
  * Load the org's RagSettings. Never throws — a missing row or read error
  * resolves to DEFAULT_SETTINGS so the pipeline always has a usable config.
  */
-async function readSettings(
-  orgId: string,
-  db?: SupabaseClient
-): Promise<{ settings: RagSettings; updatedAt: string | null }> {
-  try {
-    const client = db ?? supabaseAdmin();
-    const { data, error } = await client
-      .from("app_settings")
-      .select("data, updated_at")
-      .eq("org_id", orgId)
-      .maybeSingle();
-    if (error || !data) return { settings: { ...DEFAULT_SETTINGS }, updatedAt: null };
-    return {
-      settings: mergeSettings((data as { data?: unknown }).data),
-      updatedAt: (data as { updated_at?: string | null }).updated_at ?? null,
-    };
-  } catch {
-    return { settings: { ...DEFAULT_SETTINGS }, updatedAt: null };
-  }
+async function readSettings(orgId:string,db?:SupabaseClient):Promise<{settings:RagSettings;updatedAt:string|null}>{
+ const read=(signal?:AbortSignal)=>{const query=(db??supabaseAdmin()).from('app_settings').select('data, updated_at').eq('org_id',orgId);return(signal?query.abortSignal(signal):query).maybeSingle();};
+ const result=db?await read():{data:await currentConfigurationRead<{data?:unknown;updated_at?:string|null}>('current_settings',{p_org_id:orgId},signal=>read(signal)),error:null};
+ if(result.error)throw new Error('Current settings unavailable');
+ const data=result.data;
+ return data?{settings:mergeSettings(data.data),updatedAt:data.updated_at??null}:{settings:{...DEFAULT_SETTINGS},updatedAt:null};
 }
 
 /** Upsert the org's settings (normalized through mergeSettings first). */

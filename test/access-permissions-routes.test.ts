@@ -29,7 +29,7 @@ type Session = {
   memberId: string;
 };
 
-const m = vi.hoisted(() => ({ getAdmin: vi.fn() }));
+const m = vi.hoisted(() => ({ getAdmin: vi.fn(), settingsUnavailable:false }));
 
 // Mock ONLY getAdmin; keep hasPermission (and hasAction it delegates to) real, so
 // the read-implied-by-write rule is genuinely exercised, not stubbed.
@@ -42,12 +42,13 @@ vi.mock("@/lib/auth/session", async (orig) => ({
 // so an authorized handler returns a normal 2xx/4xx (never a 403 from the DB layer).
 vi.mock("@/lib/supabase", () => ({
   supabaseAdmin: () => ({
-    from() {
+    from(table:string) {
       const q: Record<string, unknown> = {};
       const chain = () => q;
       const exec = () => Promise.resolve({ data: [], error: null });
       Object.assign(q, {
         select: chain,
+        abortSignal: chain,
         insert: chain,
         update: chain,
         upsert: chain,
@@ -63,7 +64,7 @@ vi.mock("@/lib/supabase", () => ({
         limit: chain,
         range: chain,
         single: exec,
-        maybeSingle: exec,
+        maybeSingle:()=>Promise.resolve(table==='app_settings'?{data:null,error:m.settingsUnavailable?{code:'42501',message:'private source detail'}:null}:{data:[],error:null}),
         then: (res: (v: { data: unknown; error: unknown }) => unknown, rej: (e: unknown) => unknown) =>
           exec().then(res, rej),
       });
@@ -104,6 +105,7 @@ function req(url: string, method: string, body?: unknown): Request {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.settingsUnavailable=false;
 });
 
 // ---------------------------------------------------------------------------
@@ -244,3 +246,5 @@ describe("DELETE /api/admin/keys requires api_keys:revoke (not write)", () => {
     expect((await bulk()).status).not.toBe(403);
   });
 });
+
+it('returns retryable503 for an unavailable current settings read without substituting defaults or weakening the grant',async()=>{as('admin',{settings:['read']});m.settingsUnavailable=true;const response=await settingsGet();expect(response.status).toBe(503);const body=await response.json();expect(body.code).toBe('CURRENT_SETTINGS_UNAVAILABLE');expect(body.settings).toBeUndefined();expect(body.defaults).toBeUndefined();expect(JSON.stringify(body)).not.toContain('private source detail');as('admin',{members:['read']});expect((await settingsGet()).status).toBe(403);});
