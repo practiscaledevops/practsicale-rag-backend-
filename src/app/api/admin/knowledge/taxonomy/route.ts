@@ -39,7 +39,6 @@ import {
 import { guard, dbError, str, uuid } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Bulk approve / reject is one set update: bounded DB work, far below this.
 export const maxDuration = 60;
 

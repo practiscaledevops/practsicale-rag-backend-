@@ -13,7 +13,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 // Embedded aggregate: PostgREST returns document_collections as [{ count: n }]
 // for each collection (FK document_collections.collection_id -> collections.id).

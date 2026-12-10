@@ -15,7 +15,6 @@ import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 import { backfillTranscripts, type DataSourceRow } from "@/lib/connectors/pull";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 // Leave headroom under maxDuration for finalisation before the function is killed.
 const BUDGET_MS = 280_000;

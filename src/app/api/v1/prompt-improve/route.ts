@@ -10,7 +10,6 @@ import { extractJson } from "@/lib/structured";
 import { supabaseAdmin } from "@/lib/supabase";
 import { costUsd } from "@/lib/pricing";
 export const maxDuration = 120;
-export const preferredRegion = ["sin1"];
 const input = z.object({ prompt: z.string().trim().min(3).max(6000) });
 const output = z.object({ improvedPrompt: z.string().min(3).max(8000), changes: z.array(z.string().max(500)).max(6), questions: z.array(z.string().max(500)).max(3) });
 export async function POST(req: Request) {

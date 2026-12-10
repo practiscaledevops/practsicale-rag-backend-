@@ -29,7 +29,6 @@ import {
 import { resolveTimeZone, todayIn } from "@/lib/timezone";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 // Kick off some work in the request's background so the job starts immediately
 // (the cron + Trigger.dev keep draining the rest). Bounded under maxDuration.

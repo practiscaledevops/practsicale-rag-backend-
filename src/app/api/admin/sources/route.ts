@@ -18,7 +18,6 @@ import { isDemo } from "@/lib/demo/mode";
 import { BULK_MAX_IDS } from "@/lib/bulk";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // PATCH is one set-based UPDATE; GET / POST are single queries.
 export const maxDuration = 60;
 

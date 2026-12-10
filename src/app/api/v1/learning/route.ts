@@ -25,7 +25,6 @@ import { isDemo } from "@/lib/demo/mode";
 import { hasReadCapability, listLearning, parseLearningListParams, readErrorResponse } from "@/lib/knowledge-read";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Saving a learning compiles a knowledge object (an LLM classify + compile), which
 // can exceed 60s on a long narrative.
 export const maxDuration = 120;

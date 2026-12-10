@@ -21,7 +21,6 @@ import { isApprover, writeSubmission, type CompileSubmissionPayload } from "@/li
 import { guard, dbError, str } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // classify → dedup judge → compile → embed → entities/relationships is 3–4 model
 // calls; a 19k-character book chapter runs well past two minutes on a slow day,
 // and the long-source batch compiles two at a time.

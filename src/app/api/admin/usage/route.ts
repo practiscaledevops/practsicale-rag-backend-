@@ -14,7 +14,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 interface UsageRow {
   api_key_id: string | null;

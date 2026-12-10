@@ -11,7 +11,6 @@ import { getProviderKey } from "@/lib/secrets";
 import { resolveContext, AuthError } from "@/lib/auth/context";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 export async function GET(req: Request) {
   // Require a valid key (resolves + records usage), but no capability check.

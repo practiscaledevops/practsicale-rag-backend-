@@ -19,7 +19,6 @@ import { logDecision } from "@/lib/knowledge-store";
 import { guard, dbError, objectStubs, str, uuid } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 60;
 
 export async function GET(req: Request) {

@@ -6,7 +6,6 @@ import { drainScoringEvents } from "@/lib/connectors/scoring-events";
 import { refreshScoringMetadata, deleteScoringRecord, type DataSourceRow } from "@/lib/connectors/pull";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 const Event = z.object({ event_id: z.string().uuid(), report_id: z.string().uuid(), updated_at: z.string().datetime({ offset: true }), operation: z.enum(["upsert", "delete"]).default("upsert") }).strict();
 

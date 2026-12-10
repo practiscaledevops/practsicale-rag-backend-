@@ -20,7 +20,6 @@ import {
 } from "@/lib/secrets";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 function authError(e: unknown): Response {
   const err = e as AdminAuthError;

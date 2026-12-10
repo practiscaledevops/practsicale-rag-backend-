@@ -23,7 +23,6 @@ import { guard, dbError, str } from "../_shared";
 import { bulkApplyGovernance, bulkGovernancePatch, parseBulkIds, BULK_MAX_IDS, type BulkFailureOut } from "./_governance";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // A bulk governance edit touches up to 200 objects (~3 statements each) and
 // stops starting new ones after 80s; the time budget keeps it well inside this.
 export const maxDuration = 120;

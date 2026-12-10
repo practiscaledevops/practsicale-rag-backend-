@@ -11,7 +11,6 @@ import { completedReviewWeek, readWeeklyPayroll, weeklyReviewRequest } from "@/l
 import { z } from "zod";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 120;
 
 const headers = { "Cache-Control": "private, no-store" };

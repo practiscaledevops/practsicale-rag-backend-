@@ -31,7 +31,6 @@ import {
 } from "../_governance";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 60;
 
 type Ctx = { params: Promise<{ id: string }> };

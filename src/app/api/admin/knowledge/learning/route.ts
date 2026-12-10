@@ -33,7 +33,6 @@ import { bulkErrorMessage } from "@/lib/bulk";
 import { guard, dbError, objectStubs, str, strOrNull, strList, uuid } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 120;
 
 /** Records per bulk PATCH (one set-based update each, so cheap). */

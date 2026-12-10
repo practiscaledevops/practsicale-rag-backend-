@@ -6,7 +6,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { guard, dbError, objectStubs, str } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 export async function GET(req: Request) {
   const g = await guard("documents:read");

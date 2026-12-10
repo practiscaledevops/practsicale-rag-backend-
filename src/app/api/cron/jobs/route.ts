@@ -12,7 +12,6 @@ import { drainTasks } from "@/lib/jobs/engine";
 import { drainScoringEvents } from "@/lib/connectors/scoring-events";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 const BUDGET_MS = 230_000;
 

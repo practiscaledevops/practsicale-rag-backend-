@@ -31,7 +31,6 @@ import { contextualizeChunks } from "@/lib/contextualize";
 import { createHash } from "crypto";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 60;
 
 function guard(e: unknown): Response {

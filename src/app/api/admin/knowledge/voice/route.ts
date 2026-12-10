@@ -15,7 +15,6 @@ import { ExtractError } from "@/lib/ingest-adapters/types";
 import { isDemo } from "@/lib/demo/mode";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // A short dictation transcribes in seconds; the ceiling covers a longer note.
 export const maxDuration = 300;
 

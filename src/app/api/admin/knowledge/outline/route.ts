@@ -20,7 +20,6 @@ import { MAX_OUTLINE_CANDIDATES, MAX_CANDIDATE_CHARS, type OutlineCandidate } fr
 import { guard, str } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 120;
 
 export async function POST(req: Request) {

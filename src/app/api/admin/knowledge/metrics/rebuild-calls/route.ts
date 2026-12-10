@@ -8,7 +8,6 @@ import { rebuildCallScoreMetrics } from "@/lib/call-score-metrics";
 import { guard, dbError } from "../../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 120;
 
 export async function POST() {

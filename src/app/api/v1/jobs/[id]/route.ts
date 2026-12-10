@@ -3,7 +3,7 @@ import {resolveContext,AuthError} from '@/lib/auth/context';
 import {getJobWithTasks} from '@/lib/jobs/engine';
 import {getJobProgress} from '@/lib/jobs/progress-view';
 import {requireSourcePermission} from '@/lib/connectors/source-access';
-export const runtime='nodejs';export const preferredRegion=['sin1'];export const dynamic='force-dynamic';
+export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function GET(req:Request,ctx2:{params:Promise<{id:string}>}){
  let ctx;try{ctx=await resolveContext(req);}catch(e){const error=e as AuthError;return Response.json({error:error.message},{status:error.status??401});}
  const {id}=await ctx2.params;const url=new URL(req.url);const download=url.searchParams.get('download');const details=url.searchParams.get('view')==='report';

@@ -129,7 +129,6 @@ import { callerTimeZone, DEFAULT_TIME_ZONE, todayIn } from "@/lib/timezone";
 import { renderCallReport, wantsStructuredCallReport } from "@/lib/call-report";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Long BUILD/deep answers (a full training program, a decision memo) plus the
 // orchestrator's pre-generation work can exceed 60s; a function timeout cuts the
 // stream mid-answer (no finish part). 300s is the Vercel Pro ceiling. The spoke's

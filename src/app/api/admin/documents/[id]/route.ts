@@ -16,7 +16,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 // The fixed embedding width for this project (text-embedding-3-large truncated).
 const EMBEDDING_DIM = 1024;

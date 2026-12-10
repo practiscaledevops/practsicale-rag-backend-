@@ -16,7 +16,6 @@ import { scopeFilters } from "@/lib/auth/scope";
 import { hasReadCapability, getKnowledgeDetail, keyAllowsSensitive, parseSensitiveFlag, readErrorResponse } from "@/lib/knowledge-read";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 30;
 
 type Ctx = { params: Promise<{ ref: string }> };

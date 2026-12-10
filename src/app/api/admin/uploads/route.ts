@@ -26,7 +26,6 @@ import { ingestOne, pdfToText } from "@/lib/ingest";
 import { isApprover, writeSubmission, type IngestSubmissionPayload } from "@/lib/knowledge-submissions";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Contextual retrieval (up to 200 chunks × an LLM call) plus embeddings for a
 // large PDF takes minutes; a timeout mid-ingest used to leave an orphan document.
 export const maxDuration = 300;

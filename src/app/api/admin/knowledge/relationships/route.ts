@@ -15,7 +15,6 @@ import type { AdminSession } from "@/lib/auth/session";
 import { guard, dbError, objectStubs, str, uuid } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Bulk review is a single set update (plus a per-row fallback on a type
 // collision): bounded DB work, far below this.
 export const maxDuration = 60;

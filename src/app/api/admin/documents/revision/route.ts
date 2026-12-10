@@ -2,7 +2,6 @@ import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 import { supabaseAdmin } from "@/lib/supabase";
 import { documentRevision } from "@/lib/document-revision";
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 const headers = { "cache-control": "private, no-store" };
 export async function GET() {
   try {

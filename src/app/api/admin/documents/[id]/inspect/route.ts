@@ -8,7 +8,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   let admin;

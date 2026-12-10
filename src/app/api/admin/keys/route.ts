@@ -16,7 +16,6 @@ import { isDemo } from "@/lib/demo/mode";
 import { BULK_MAX_IDS } from "@/lib/bulk";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 // The capabilities a key can grant, and the data types it can be scoped to. Kept
 // in sync with the api_keys capabilities check (0005) and the data_sources

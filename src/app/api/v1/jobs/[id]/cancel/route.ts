@@ -3,7 +3,7 @@ import {resolveContext,AuthError} from '@/lib/auth/context';
 import {supabaseAdmin} from '@/lib/supabase';
 import {requireSourcePermissionIdentity} from '@/lib/connectors/source-access';
 import {requireCurrentWorkerAccess} from '@/lib/jobs/worker-access';
-export const runtime='nodejs';export const preferredRegion=['sin1'];export const dynamic='force-dynamic';
+export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function POST(req:Request,route:{params:Promise<{id:string}>}){
  let ctx;try{ctx=await resolveContext(req);}catch(e){const err=e as AuthError;return Response.json({error:err.message},{status:err.status??401});}
  const {id}=await route.params;

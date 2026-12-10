@@ -12,7 +12,6 @@ import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 import { runPull, type DataSourceRow } from "@/lib/connectors/pull";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 
 export async function POST(_req: Request, ctx: { params: Promise<{ id: string }> }) {

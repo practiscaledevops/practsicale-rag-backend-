@@ -17,7 +17,6 @@ import { checkRateLimit, rateLimitHeaders } from "@/lib/ratelimit";
 import { z } from "zod";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Query rewrite + LLM rerank over 40 passages + two DB passes per sub-query can
 // exceed 30s on a cold function.
 export const maxDuration = 60;

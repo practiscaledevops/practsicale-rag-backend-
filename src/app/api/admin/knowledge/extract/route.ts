@@ -20,7 +20,6 @@ import { guard } from "../_shared";
 import { handleExtractRequest } from "@/lib/ingest-adapters/request";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // A 15 MB PDF parses in ~2 s; a long recording's transcription can take minutes.
 export const maxDuration = 300;
 

@@ -15,7 +15,6 @@ import { isDemo } from "@/lib/demo/mode";
 import { BULK_MAX_IDS } from "@/lib/bulk";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 // Matches the connectors kind check (0007).
 const KINDS = ["mcp", "http_api"] as const;

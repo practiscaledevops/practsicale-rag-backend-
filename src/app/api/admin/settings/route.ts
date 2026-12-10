@@ -13,7 +13,6 @@ import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 import { loadSettings, saveSettings, DEFAULT_SETTINGS } from "@/lib/settings";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 function authErrorResponse(e: unknown): Response {
   const err = e as AdminAuthError;

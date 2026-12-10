@@ -15,7 +15,6 @@ import { createUploadTarget, UploadError, MAX_STORAGE_UPLOAD_BYTES } from "@/lib
 import { guard, str, num } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 30;
 
 export async function POST(req: Request) {

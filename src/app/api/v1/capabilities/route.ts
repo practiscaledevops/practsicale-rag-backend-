@@ -17,7 +17,6 @@ import { resolveContext, AuthError } from "@/lib/auth/context";
 import { buildCapabilityManifest, type ManifestConnector } from "@/lib/capability-manifest";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 export async function GET(req: Request) {
   // Require a valid key (resolves + records usage); the key's scope then

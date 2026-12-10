@@ -31,7 +31,6 @@ import { isConversationSummary, CONVERSATION_SUMMARY_PREFIX } from "@/lib/call-r
 import { currentDateLine, resolveTimeZone } from "@/lib/timezone";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 120;
 
 const CompactBodySchema = z.object({

@@ -34,7 +34,6 @@ import {
 import { resolveTimeZone, todayIn } from "@/lib/timezone";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 const KICK_BUDGET_MS = 240_000;
 

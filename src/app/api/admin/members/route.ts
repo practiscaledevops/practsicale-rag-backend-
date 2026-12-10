@@ -33,7 +33,6 @@ import {
 import type { AdminSession, Permissions } from "@/lib/auth/session";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 const MEMBER_COLUMNS = "id, email, role, permissions, is_active, user_id, created_at";
 

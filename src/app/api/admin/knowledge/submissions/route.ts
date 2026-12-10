@@ -30,7 +30,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { guard, dbError, str, uuid } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // Approve replays compileKnowledge / ingestOne (classify → dedup → compile → embed,
 // or redact → chunk → embed) — the same heavy work the upload routes allow 300s for.
 export const maxDuration = 300;

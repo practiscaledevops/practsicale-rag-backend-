@@ -7,7 +7,6 @@ import { getBrainOverview } from "@/lib/brain-overview";
 import { guard } from "../_shared";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // ~30 parallel count queries; give a cold function room without hanging forever.
 export const maxDuration = 60;
 

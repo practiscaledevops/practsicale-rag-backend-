@@ -18,7 +18,6 @@ import { scopeFilters } from "@/lib/auth/scope";
 import { hasReadCapability, keyAllowsSensitive, listKnowledge, parseKnowledgeListParams, readErrorResponse } from "@/lib/knowledge-read";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 30;
 
 export async function GET(req: Request) {

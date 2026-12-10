@@ -19,7 +19,6 @@ import { resolveContext, AuthError } from "@/lib/auth/context";
 import { scopesForKey } from "@/lib/knowledge-scopes";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 export async function GET(req: Request) {
   let ctx;

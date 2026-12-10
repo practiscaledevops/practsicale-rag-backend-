@@ -7,7 +7,6 @@
 // Kept as a hard 410 so old integrations get a clear answer instead of a 404.
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 export async function POST() {
   return Response.json(

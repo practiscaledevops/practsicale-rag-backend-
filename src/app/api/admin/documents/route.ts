@@ -19,7 +19,6 @@ import { objectStubs } from "@/app/api/admin/knowledge/_shared";
 import { BULK_MAX_IDS } from "@/lib/bulk";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // A bulk delete is one set-based statement (≤200 documents plus their cascading
 // chunks): seconds, not minutes.
 export const maxDuration = 60;

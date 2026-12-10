@@ -15,7 +15,6 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { requireAdmin, AdminAuthError } from "@/lib/auth/admin";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 
 // Newest runs only — a monitor never needs the full history in one request.
 const LIMIT = 100;

@@ -15,7 +15,6 @@ import { applyCallReviewFilter, resolveReviewFilterWithHistory, knownConsultants
 import { renderCallReport, wantsStructuredCallReport } from "@/lib/call-report";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 30;
 const schema = z.object({
   query: z.string().trim().min(1).max(8000), timeZone: z.string().max(100).optional(),

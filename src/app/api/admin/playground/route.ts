@@ -32,7 +32,6 @@ import { isDemo } from "@/lib/demo/mode";
 import { demoAnswerText } from "@/lib/demo/stream";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 60;
 
 function isTierName(v: unknown): v is "fast" | "recommended" | "max" {

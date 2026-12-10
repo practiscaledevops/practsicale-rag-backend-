@@ -26,7 +26,6 @@ import { isDemo } from "@/lib/demo/mode";
 import { BULK_MAX_IDS } from "@/lib/bulk";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 // A bulk request writes the memberships in one statement, then updates each
 // document's chunks (one statement per document) within SYNC_BUDGET_MS.
 export const maxDuration = 60;

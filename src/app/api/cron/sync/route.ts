@@ -18,7 +18,6 @@ import { rebuildCallScoreMetrics } from "@/lib/call-score-metrics";
 import { isDemo } from "@/lib/demo/mode";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 300;
 // Leave headroom under maxDuration for the metrics refresh + finalisation writes.
 const CRON_BUDGET_MS = 230_000;

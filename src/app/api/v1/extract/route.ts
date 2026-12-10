@@ -17,7 +17,6 @@ import { checkRateLimit, rateLimitHeaders } from "@/lib/ratelimit";
 import { handleExtractRequest } from "@/lib/ingest-adapters/request";
 
 export const runtime = "nodejs";
-export const preferredRegion = ["sin1"];
 export const maxDuration = 120;
 
 export async function POST(req: Request) {
