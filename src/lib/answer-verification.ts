@@ -32,7 +32,7 @@ export async function verifyAndRepairAnswer(input: {
   let fabricated = input.fabricated(text);
   let verdict = fabricated.length ? null : await input.verify(text).catch(() => null);
   let repaired = false;
-  const firstUsage = verdict?.usage;
+  const firstUsage = verdict?.usage;const firstRecovery=verdict?.availabilityRecovery;
   if ((fabricated.length || (verdict?.checked && !verdict.grounded)) && input.canRepair()) {
     const candidate = await input.repair(text, verdict?.unsupported ?? [], fabricated).catch(() => null);
     if (candidate?.trim() && candidate.trim() !== text.trim()) {
@@ -48,6 +48,7 @@ export async function verifyAndRepairAnswer(input: {
           estimatedCostUsd: firstUsage.estimatedCostUsd + (next?.estimatedCostUsd ?? 0),
         } };
       }
+      if(firstRecovery){verdict??={checked:false,grounded:false,unsupported:[]};const next=verdict.availabilityRecovery;verdict={...verdict,availabilityRecovery:{retries:firstRecovery.retries+(next?.retries??0),unknownUsageAttempts:firstRecovery.unknownUsageAttempts+(next?.unknownUsageAttempts??0),outcomes:[...firstRecovery.outcomes,...(next?.outcomes??[])]}};}
       repaired = true;
     }
   }
@@ -64,4 +65,20 @@ export function verifiedFactualAnswer(text: string, verdict: FaithfulnessVerdict
     verified: false, label: "Verification unavailable; answer withheld",
   };
   return { text, verified: true, label: "Checked against supplied evidence" };
+}
+
+/** A temporary judge outage is not a rejection of the answer. Retry exactly
+ * once only when the caller has request time and an unused recovery allowance. */
+export async function verifyWithAvailabilityRecovery(input:{verify:(retry:boolean)=>Promise<FaithfulnessVerdict|null>;canRetry:()=>boolean;signal:AbortSignal;onRetry:()=>void}):Promise<FaithfulnessVerdict|null>{
+ input.signal.throwIfAborted();
+ const first=await input.verify(false);
+ if(first?.checked||!first?.unavailableReason||!['timeout','transient','malformed'].includes(first.unavailableReason)||input.signal.aborted||!input.canRetry())return first;
+ input.onRetry();
+ input.signal.throwIfAborted();
+ const second=await input.verify(true).catch(()=>null);
+ const next=second??{checked:false,grounded:false,unsupported:[],unavailableReason:'unknown' as const};
+ const a=first.usage,b=next.usage;
+ const usage=a&&b?{model:b.model,inputTokens:a.inputTokens+b.inputTokens,outputTokens:a.outputTokens+b.outputTokens,estimatedCostUsd:a.estimatedCostUsd+b.estimatedCostUsd}:a??b;
+ const unknown=(first.unavailableReason!=='malformed'||!a?1:0)+(!next.checked&&(next.unavailableReason!=='malformed'||!b)?1:0);
+ return {...next,...(usage?{usage}:{}),availabilityRecovery:{retries:1,unknownUsageAttempts:unknown,outcomes:[first.unavailableReason,next.checked?(next.grounded?'verified':'unsupported'):next.unavailableReason??'unknown']}};
 }

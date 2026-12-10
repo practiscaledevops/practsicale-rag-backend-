@@ -67,3 +67,21 @@ it('invalidates a changed source revision before the index shortcut',async()=>{
  const result=await latestRecordingRows(database([entry]) as any,'org',[changed],cache,1,true);
  expect(m.fetch).toHaveBeenCalledTimes(1);expect(result.rows).toHaveLength(0);expect(result.selectionStats?.policy).toBeUndefined();
 });
+
+it('ranks eight canonical verified recording clocks even when the scoring calendar date is missing',async()=>{
+ const rows=Array.from({length:8},(_,i)=>({...row('undated-'+i),metadata:{...row('undated-'+i).metadata,call_date:null,call_date_basis:null}})),unknown={...row('unknown'),metadata:{...row('unknown').metadata,call_date:null,call_date_basis:null}};
+ const result=await latestRecordingRows(database(rows.map((r,i)=>cached(r,i))) as any,'org',[unknown,...rows],undefined,8,true);
+ expect(result.rows).toHaveLength(8);expect(result.rows.every(row=>row.metadata.call_time_basis==='fathom_recording'&&row.metadata.call_date===null)).toBe(true);
+ expect(result.selectionStats).toMatchObject({indexedClockRecords:8,totalSourceRecords:9,unknownTimesExcluded:1,undatedRecordsRanked:8,undatedRecordsExcluded:1});
+ expect(result.rows[0].metadata.call_started_at).toBe('2026-12-10T04:00:07.000Z');expect(m.fetch).not.toHaveBeenCalled();
+});
+
+it('renders missing-calendar calls using actual recording-start local dates and counts only genuinely unrankable undated rows',async()=>{
+ const {fetchCallsByFilter}=await import('@/lib/call-review'),{renderCallReport}=await import('@/lib/call-report');
+ const rows=Array.from({length:8},(_,i)=>({...row('undated-'+i),metadata:{...row('undated-'+i).metadata,call_date:null,call_date_basis:null,consultant_name:'Verified consultant'}})),unknown={...row('unknown'),metadata:{...row('unknown').metadata,call_date:null,call_date_basis:null}},docs=[...rows,unknown].map(row=>({id:row.document_id,metadata:row.metadata})),base=database(rows.map((r,i)=>cached(r,i)));
+ const db={...base,from:(table:string)=>{if(table!=='documents')return base.from(table);let start=0,end=499;const q:any={select:()=>q,eq:()=>q,or:()=>q,order:()=>q,range:(a:number,b:number)=>{start=a;end=b;return q;},then:(resolve:any)=>Promise.resolve({data:docs.slice(start,end+1),error:null}).then(resolve)};return q;}};
+ const filter={isReview:true,latest:true,latestCount:8,verifiedTimesOnly:true},result=await fetchCallsByFilter(db as any,'org',filter,{maxCalls:0,maxTokens:0,metadataOnly:true,timeZone:'Asia/Karachi'});
+ expect(result.scorecard).toHaveLength(8);expect(result.scorecard.every(row=>row.date==='2026-12-10'&&row.startedAt&&row.time?.startsWith('09:00:'))).toBe(true);expect(result.undated).toBe(1);
+ const text=renderCallReport(result.scorecard,filter,'Asia/Karachi',true,result.undated,result.selectionStats);
+ expect(text).toContain('8 calls have no calendar date in Scoring; their verified Fathom recording start supplies the displayed call date and time');expect(text).toContain('1 undated record(s) cannot be ranked');expect(m.fetch).not.toHaveBeenCalled();
+});

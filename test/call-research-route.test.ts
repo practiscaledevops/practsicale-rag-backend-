@@ -41,6 +41,6 @@ it('previews1000 current-index calls with explicit membership/age limitations an
  m.roster.mockResolvedValueOnce({complete:true,documentIds:ids,scorecard:ids.map(()=>card),scorecardByDocument:new Map(ids.map(id=>[id,card])),selectionStats:{policy:'current_verified_index',requested:1000,indexedClockRecords:1200,totalSourceRecords:2688,unknownTimesExcluded:1488,unindexedAtOrAfterCutoff:100,sourceMetadataCheckedAt:'2026-12-10T09:00:00Z',clockEvidenceCheckedFrom:'2026-12-10T08:00:00Z',clockEvidenceCheckedThrough:'2026-12-10T08:59:00Z'}});
  const response=await POST(request({query:'Analyze the latest1000 company-wide calls and write a video'.replace('latest1000','latest 1000')}));
  expect(response.status).toBe(200);const preview=(await response.json()).preview;
- expect(preview.calls).toBe(1000);expect(preview.selectionLimitation).toContain('CURRENT verified recording-time index');expect(preview.selectionLimitation).toContain('1488 unverified or undated');expect(preview.selectionLimitation).toContain('NOT an exact global');
+ expect(preview.calls).toBe(1000);expect(preview.selectionLimitation).toContain('Latest calls among currently verified recording times');expect(preview.selectionLimitation).toContain('1488 unverified records excluded');expect(preview.selectionLimitation).toContain('newer unverified calls may exist');
  expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();expect(m.access).toHaveBeenCalledOnce();
 });

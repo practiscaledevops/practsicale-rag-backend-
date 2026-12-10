@@ -1,3 +1,4 @@
+import {recordingIndexRevision} from '@/lib/connectors/recording-index-revision';
 // Exact, model-independent live call reports. Long polling returns as soon as
 // scoped metadata changes; unchanged reports never fetch transcripts or models.
 import { createHash } from "node:crypto";
@@ -46,11 +47,12 @@ export async function POST(req: Request) {
     const filter = resolveReviewFilterWithHistory(body.query,body.history ?? [], { referenceDate: todayIn(timeZone), timeZone, knownConsultants: await knownConsultants(db, ctx.orgId) });
     const revision = async () => {
       const revisionFilter = filter.dateBasis === "outcome" ? { ...filter, date: undefined, dateFrom: undefined, dateTo: undefined } : filter;
-      const { data, count, error } = await applyCallReviewFilter(db.from("documents").select("id,updated_at", { count: "exact" }), ctx.orgId, revisionFilter, timeZone)
+      const documentRevisionQuery = applyCallReviewFilter(db.from("documents").select("id,updated_at", { count: "exact" }), ctx.orgId, revisionFilter, timeZone)
         .order("updated_at", { ascending: false }).order("id", { ascending: true }).limit(1);
+      const [{data,count,error},clockIndex]=await Promise.all([documentRevisionQuery,filter.latest?recordingIndexRevision(db,ctx.orgId,req.signal):Promise.resolve(null)]);
       if (error || count == null) throw Error("Call revision lookup failed");
       const latest = data?.[0] ?? null;
-      return { version: createHash("sha256").update(JSON.stringify({ org: ctx.orgId, filter, timeZone, count, latest })).digest("base64url"), updatedAt: latest?.updated_at ?? null };
+      return { version: createHash("sha256").update(JSON.stringify({ org: ctx.orgId, filter, timeZone, count, latest,clockIndex })).digest("base64url"), updatedAt: latest?.updated_at ?? null };
     };
     const deadline = Date.now() + body.waitMs;
     let current = await revision();

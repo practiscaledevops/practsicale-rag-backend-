@@ -20,7 +20,30 @@ import { costUsd } from "@/lib/pricing";
 import { verificationTokenLimit } from "@/lib/verification-timeout";
 import { CALL_COUNT_DEFINITIONS, CLOSE_RATE_DEFINITION, FAITHFULNESS_SYSTEM, GROUNDED_SYSTEM, PRACTISCALE_IDENTITY } from "@/lib/prompts";
 
+export type VerificationUnavailableReason='timeout'|'transient'|'malformed'|'denied'|'cancelled'|'unknown';
+export function verificationUnavailableReason(error:unknown,signal?:AbortSignal):VerificationUnavailableReason{
+ const e=error as {status?:unknown;statusCode?:unknown;name?:unknown;code?:unknown;data?:{error?:{code?:unknown}}}|null;
+ const status=Number(e?.statusCode??e?.status),code=String(e?.data?.error?.code??e?.code??'');
+ if([401,403,429].includes(status)||/quota|rate_limit|permission|unauthoriz|forbidden/i.test(code))return 'denied';
+ if(signal?.aborted)return (signal.reason as {name?:unknown})?.name==='TimeoutError'?'timeout':'cancelled';
+ if(e?.name==='TimeoutError')return 'timeout';
+ if(e?.name==='AbortError')return 'cancelled';
+ if(status>=500&&status<=599)return 'transient';
+ return 'unknown';
+}
+async function awaitVerifierWork<T>(pending:PromiseLike<T>,signal?:AbortSignal):Promise<T>{
+ if(!signal)return await pending;
+ return new Promise<T>((resolve,reject)=>{
+  let settled=false;const cleanup=()=>signal.removeEventListener('abort',abort);
+  const abort=()=>{if(settled)return;settled=true;cleanup();reject(signal.reason??new DOMException('Verifier cancelled','AbortError'));};
+  signal.addEventListener('abort',abort,{once:true});
+  Promise.resolve(pending).then(value=>{if(settled)return;settled=true;cleanup();resolve(value);},error=>{if(settled)return;settled=true;cleanup();reject(error);});
+  if(signal.aborted)abort();
+ });
+}
 export interface FaithfulnessVerdict {
+  unavailableReason?:VerificationUnavailableReason;
+  availabilityRecovery?:{retries:number;unknownUsageAttempts:number;outcomes:string[]};
   grounded: boolean;
   unsupported: string[];
   /** true when the check actually ran (false ⇒ skipped/failed, verdict is permissive) */
@@ -157,7 +180,7 @@ export async function checkFaithfulness(
   const permissive: FaithfulnessVerdict = { grounded: true, unsupported: [], checked: false };
   if (isDemo() || !answer.trim()) return permissive;
 
-  let metering: FaithfulnessVerdict["usage"];
+  let metering: FaithfulnessVerdict["usage"];let unavailableReason:VerificationUnavailableReason='malformed';
   try {
     const m = resolvedModel ?? await getModel(tier);
     const userTask = task?.question ?? "";
@@ -181,14 +204,14 @@ export async function checkFaithfulness(
     }
     for (const { parse, ...input } of inputs) {
       signal?.throwIfAborted();
-      const { text, usage } = await generateText({
+      const { text, usage } = await awaitVerifierWork(generateText({
         model: m,
         ...input,
         ...generationParams(m.modelId, { temperature: 0, maxTokens: verificationTokenLimit(m.modelId) }),
         abortSignal: signal,
         maxRetries: 0,
-      });
-      if (usage) {
+      }),signal);
+      if (usage && Number.isSafeInteger(usage.promptTokens)&&usage.promptTokens>=0&&Number.isSafeInteger(usage.completionTokens)&&usage.completionTokens>=0) {
         const inputTokens = (metering?.inputTokens ?? 0) + usage.promptTokens;
         const outputTokens = (metering?.outputTokens ?? 0) + usage.completionTokens;
         metering = { model: m.modelId, inputTokens, outputTokens, estimatedCostUsd: costUsd(m.modelId, inputTokens, outputTokens) };
@@ -198,10 +221,11 @@ export async function checkFaithfulness(
       // A malformed compact response never certifies a draft. The full policy
       // can retry under the same request deadline.
     }
-  } catch {
+  } catch(error) {
+    unavailableReason=verificationUnavailableReason(error,signal);
     // Provider failures and cancellation still fail closed at the answer gate.
   }
-  return metering ? { ...permissive, usage: metering } : permissive;
+  return {...permissive,unavailableReason,...(metering?{usage:metering}:{})};
 }
 
 function parseVerifierJson(text: string, allowArray = false): unknown {

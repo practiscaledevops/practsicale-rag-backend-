@@ -1074,7 +1074,7 @@ export async function fetchCallsByFilter(
     let selectionStats:RecordingSelectionStats|undefined;
     if(filter.latest){
       undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
-      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;
+      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;if(selectionStats?.policy==='current_verified_index')undated=selectionStats.undatedRecordsExcluded??undated;
     }
     const orderedDocs: string[] = [];
     const cardByDoc = new Map<string, ScorecardRow>();

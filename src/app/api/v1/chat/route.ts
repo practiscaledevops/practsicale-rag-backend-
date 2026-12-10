@@ -1,3 +1,4 @@
+import {verifyWithAvailabilityRecovery} from '@/lib/answer-verification';
 import {loadChatSetup} from '@/lib/chat-setup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
@@ -1315,7 +1316,7 @@ export async function POST(req: Request) {
           trustedPolicy: verificationPolicy(groundingPrompt),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
-        let fp: string | undefined;
+        let fp: string | undefined;let verificationAvailabilityRetries=0;
         const checked = await verifyAndRepairAnswer({
           text: fullText,
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
@@ -1326,9 +1327,13 @@ export async function POST(req: Request) {
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;
             if(!fp)return null;
-            return checkFaithfulness(context + performanceSection + (hasAttachments ? attachmentBlock : "") + recalledScopeContext, text, fp, verifierModel,
-              AbortSignal.timeout(verificationTimeoutMs(verifierModel,shortAnswer,deadline-Date.now()-5000)),
-              verificationTask, resolvedVerifierModel);
+            return verifyWithAvailabilityRecovery({
+              signal:requestSignal,
+              canRetry:()=>verificationAvailabilityRetries===0&&Date.now()<deadline-25_000,
+              onRetry:()=>{verificationAvailabilityRetries++;dataStream.writeData({type:'status',stage:'quality',label:'Retrying the evidence check after a temporary interruption'});},
+              verify:retry=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,text,fp!,verifierModel,
+                AbortSignal.any([requestSignal,AbortSignal.timeout(retry?Math.min(20_000,Math.max(1,deadline-Date.now()-5000)):verificationTimeoutMs(verifierModel,shortAnswer,deadline-Date.now()-5000))]),verificationTask,resolvedVerifierModel),
+            });
           },
           canRepair: () => Date.now() < deadline - 80_000,
           repair: async (text, unsupported, fabricated) => {
@@ -1404,6 +1409,7 @@ export async function POST(req: Request) {
         unavailableReports: liveReports.filter(row=>!row.available).map(row=>row.report),
         sourceClarifications:[...new Set(metricLabelClarifications)],
         verificationUsage: factualVerdict?.usage ?? null,
+        verificationRecovery:factualVerdict?.availabilityRecovery??null,
         verificationIssues: factualVerdict?.unsupported?.slice(0,3) ?? [],
         warnings: [...creativeContext.warnings, ...(creative && overlap.repeated ? ["Substantial wording overlap remains; limited source material may constrain variation."] : [])],
       });
