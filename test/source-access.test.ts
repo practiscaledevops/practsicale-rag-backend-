@@ -71,3 +71,11 @@ it('reads one current report grant snapshot with partial domain permissions, the
 });
 
 it('returns a stable verified identity for legacy source admins without a role_id',async()=>{const f=setup();f.mockReset().mockResolvedValueOnce(Response.json({id,email:'person@example.com',email_confirmed_at:'2026-01-01'})).mockResolvedValueOnce(Response.json([{is_active:true}])).mockResolvedValueOnce(Response.json([{role:'admin',role_id:null,active:true,admin_roles:null}]));await expect(requireSourcePermissionIdentity('session','reporting.view',signal)).resolves.toEqual({email:'person@example.com',userId:id});});
+
+
+it('exposes only bounded source substage codes for missing or rejected tokens',async()=>{
+ const f=setup();await expect(requireSourcePermissionIdentity(null,'reporting.view',signal,{adminOnly:true})).rejects.toMatchObject({name:'SourceAccessError',code:'source_token_missing',message:'Source access unavailable'});expect(f).not.toHaveBeenCalled();
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({message:'private provider detail'},{status:401})));
+ await expect(requireSourcePermissionIdentity('invalid-session','reporting.view',signal,{adminOnly:true})).rejects.toMatchObject({name:'SourceAccessError',code:'source_user_http_401',message:'Source access unavailable'});
+});
+it('distinguishes a current profile denial without relaxing its admin gate',async()=>{setup({chatbotRole:'user',permissions:['reporting.view']});await expect(requireSourcePermissionIdentity('session','reporting.view',signal,{adminOnly:true})).rejects.toMatchObject({code:'source_profile_role',message:'Source access denied'});});
