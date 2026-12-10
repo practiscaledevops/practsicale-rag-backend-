@@ -3,8 +3,12 @@ import {resolveCallClarificationReply} from '@/lib/request-plan';
 import {payrollPersonHint} from './payroll-person';
 import { needsSynthesis } from '@/lib/response-guidance';
 /** Resolve narrow drill-down follow-ups from user turns only. Never use assistant prose as evidence. */
-function hasNamedTeam(query:string){return /\bteam\s+(?!(?:leader|lead|manager|members?|performance|period|figures?|denominator|and|or|with|without|that|this|its|our)\b)[a-z]+/i.test(query);}
+function hasNamedTeam(query:string){return /\bteam\s+(?!(?:leader|lead|manager|members?|performance|performs?|performed|period|figures?|denominator|and|or|with|without|that|this|its|our)\b)[a-z]+/i.test(query);}
 function inheritScope(query:string,prior:string){
+ const correction=query.toLowerCase().replace(/[?.!,’']/g,' ').trim().split(/\s+/);
+ if(prior&&correction.some(w=>/^setters?$/.test(w))&&correction.length<=10&&correction.every(w=>['i','am','im','m','talking','taking','asking','about','setter','setters','only','just','mean','meant','actually','for','data','the'].includes(w))){
+  return prior+'\nPopulation requested: Payroll setters only. Preserve the previously requested grouping, metrics and period.\nScope correction: '+query;
+ }
  // Source-only switches retain the last user-requested subject and dates.
  if(prior && /^(?:(?:and|also|then|now)\s+)?(?:(?:what\s+(?:is|does)|how about|what about|check|show(?: me)?|in|from)\s+)?(?:(?:in|does|the)\s+)*(?:ghl|crm|call[ -]scoring(?: app)?|payroll)(?:\s+(?:say|says|show|shows))?[?.! ]*$/i.test(query.trim()))
    return prior.split('\nSource requested:')[0]+'\nSource requested: '+query;

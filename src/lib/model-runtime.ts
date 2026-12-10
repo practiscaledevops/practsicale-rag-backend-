@@ -6,6 +6,12 @@ import { wrapLanguageModel, type LanguageModelV1 } from "ai";
 // Standalone ingestion/helpers also get a finite provider deadline.
 type RequestState={signal:AbortSignal;fail:(error:Error)=>void;fatal?:Error};
 const requests = new AsyncLocalStorage<RequestState>();
+// Internal queued-writer override only. No request body/header controls this context.
+const trustedGenerateTimeout = new AsyncLocalStorage<number>();
+export function withTrustedGenerateTimeout<T>(timeoutMs:number,work:()=>T):T{
+ if(!Number.isSafeInteger(timeoutMs)||timeoutMs<=0||timeoutMs>120000)throw Error('Invalid trusted generate timeout');
+ return trustedGenerateTimeout.run(timeoutMs,work);
+}
 export function providerFailure(error:unknown):never {
  const value=error as {message?:string;responseBody?:string;code?:string};
  if(/insufficient_quota|no credits remaining|exceeded your current quota/i.test([value?.message,value?.responseBody,value?.code].join(' '))){
@@ -33,7 +39,7 @@ export function modelSignal(timeoutMs: number, caller?: AbortSignal): AbortSigna
 export function boundModel(model: LanguageModelV1): LanguageModelV1 {
   return wrapLanguageModel({ model, middleware: {
     transformParams: async ({ type, params }) => {
-      const abortSignal = modelSignal(type === "stream" ? 85_000 : 45_000, params.abortSignal);
+      const abortSignal = modelSignal(type === "stream" ? 85_000 : trustedGenerateTimeout.getStore() ?? 45_000, params.abortSignal);
       abortSignal.throwIfAborted();
       return { ...params, maxTokens: params.maxTokens ?? 8192, abortSignal };
     },

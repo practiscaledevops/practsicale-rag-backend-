@@ -47,3 +47,21 @@ it('does not reread when permission is revoked during recovery',async()=>{
  const result=await readAdvisoryReports('Coach Team Mike',{...plan,reports:['performance']},'token',signal());
  expect(result[0].available).toBe(false);expect(m.read).toHaveBeenCalledTimes(1);
 });
+
+it('fits157 complete roster mappings across four domains without artificial per-report quartering',async()=>{
+ m.identity.mockResolvedValue({email:'verified@example.com',permissions:['*']});
+ const people=Array.from({length:157},(_,i)=>({id:'employee-'+i+'-long-stable-payroll-id',name:'Payroll person '+i,role:i<122?'setter':'consultant',sales_role:i<122?'setter':'consultant',status:'active',role_conflict:i===0?'Position differs; Payroll uses sales_role.':null,ghl_user_id:'crm-stable-user-'+i}));
+ const data:any={people:{people},activity:{from:plan.from,to:plan.through,people:people.map((p:any)=>({ghl_user_id:p.ghl_user_id,dials:10,connected_calls:5}))},teams:{teams:[]},performance:{summary:{closings:25},teams:[],setters:[]}};
+ m.read.mockImplementation(async(report:string)=>({report,from:plan.from,through:plan.through,fetched_at:'now',data:data[report]}));
+ const result=await readAdvisoryReports('setter dials this month and which team performs best',{...plan,reports:['activity','people','teams','performance']},'token',signal());
+ expect(JSON.stringify(data.people).length).toBeGreaterThan(22500);
+ expect(result.every(r=>r.available)).toBe(true);
+ const activity=result.find(r=>r.report==='activity') as any;
+ expect(activity.result.data).toMatchObject({setter_activity_available:true,setter_dials:1220,mapped_setters:122,source_role_conflict_setters:1});
+ expect(JSON.stringify(result).length).toBeLessThanOrEqual(90000);
+});
+it('bounds combined evidence by excluding a complete oversized domain, never truncating its rows',async()=>{
+ m.identity.mockResolvedValue({email:'verified@example.com',permissions:['*']});m.read.mockImplementation(async(report:string)=>({report,data:report==='performance'?{teams:[{label:'x'.repeat(60000)}],setters:[]}:{text:'x'.repeat(60000)}}));
+ const rows=await readAdvisoryReports('setter dials and rules',plan,'token',signal());
+ expect(rows.filter(r=>r.available)).toHaveLength(1);expect(rows.filter(r=>!r.available)[0].reason).toContain('combined');
+});

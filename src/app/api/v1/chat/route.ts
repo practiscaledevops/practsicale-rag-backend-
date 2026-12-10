@@ -10,6 +10,7 @@ import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
 import {completedResearchReference,completedResearchMarker,readCompletedResearch} from '@/lib/jobs/research-followup';
+import {completedResearchSources,completedGuidanceFor,scopedCompletedEvidence} from '@/lib/jobs/completed-research-sources';
 import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
@@ -439,7 +440,7 @@ export async function POST(req: Request) {
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
   if(needsCallResearchJob(query)&&!completedJobId)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
-   stream.write(formatDataStreamPart('text','This request needs saved background analysis so every selected transcript can be processed without a chat timeout. Your original brief, call filters and requested deliverable are preserved. The saved workflow prepares the authorized selection and starts automatically; progress and the finished result remain available after leaving this chat.'));
+   stream.write(formatDataStreamPart('text','This request runs in the saved background workflow. Your original brief, call filters and requested deliverable are preserved. It prepares the authorized selection and starts automatically; progress appears below your latest message and in the Agents panel, and the finished result is added to this chat.'));
    stream.writeData({type:'research_job_offer',query,title:'Analyze calls and create requested deliverable'});
    stream.writeData({type:'generation_receipt',model:'none',engine:'background request planner',mode:'background workflow',creative:false,faithfulness:'No source analysis or paid generation has started'});
   }});
@@ -953,7 +954,9 @@ export async function POST(req: Request) {
       const onStatus = (s: { stage: string; label: string; count?: number; mode?: string; lanes?: string[] }) =>
         dataStream.writeData({ type: "status", ...s });
 
-      const completedGuidance=completedEvidence?await taskGuidance(ctx.orgId,query,scope):null;
+      const savedSources=completedEvidence?await completedResearchSources(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,completedEvidence,AbortSignal.any([requestSignal,AbortSignal.timeout(5000)])):null;
+      const completedGuidance=savedSources?await completedGuidanceFor(savedSources,()=>taskGuidance(ctx.orgId,query,scope)):null;
+      if(completedEvidence&&savedSources)completedEvidence=scopedCompletedEvidence(completedEvidence,savedSources.chunks);
       const structuredGuidance=!completedEvidence&&!latestEvidence&&livePlan&&!livePlan.unsupported&&payrollAggregateOnly(query)
         ? synthesis ? await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:!deepAnalysis && (answerWordLimit(lastUser?.content??query)??Infinity)<=300}) : {chunks:[],warning:undefined}
         : null;
@@ -962,7 +965,7 @@ export async function POST(req: Request) {
         const intent=heuristicIntent(query);if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode='copywriter';intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'CALL SET SELECTED BY VERIFIED RECORDING TIMES. '+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'CALL SET SELECTED BY VERIFIED RECORDING TIMES. '+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         try{out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,

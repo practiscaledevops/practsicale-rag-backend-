@@ -1,3 +1,4 @@
+import {isSetterActivityRequest} from './setter-activity';
 import {readAttendanceRange} from './attendance-range';
 import {routingIntentText} from '@/lib/routing-intent';
 import {createHash} from 'node:crypto';
@@ -75,6 +76,9 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
   }
   if (reports.delete('closings')) reports.add('performance');
   if(reports.has('performance')) reports.delete('teams');
+  if(isSetterActivityRequest(query)||/\bdials?\b/i.test(query)&&/\bteams?\b/i.test(query)){
+    reports.clear();reports.add('activity');reports.add('people');reports.add('teams');reports.add('performance');
+  }
   // Inherit the person/date, not an earlier metric that the latest task replaced.
   // A category-average follow-up needs full source sales rows; a salary read
   // cannot establish its denominator and is unnecessary unless pay is requested.

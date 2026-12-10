@@ -11,7 +11,7 @@ export function multipartNeeds(query:string){
  query=routingIntentText(query);
  const inheritedPerson=/\bsame (?:person|period)\b/i.test(query.split('Follow-up requested:').at(-1)??'')?payrollPersonHint(query.split('Follow-up requested:')[0]):null;
  const namedSalesAndPay=(!!(payrollPersonHint(query)||inheritedPerson)||/\b[a-z]+\s+[a-z]+\s+(?:earnings?|earning|salary)\b/i.test(query))&&/\b(closed|closings?|sales)\b/i.test(query)&&/\b(earning|earnings|earned|salary|pay|commission)\b/i.test(query)&&!/\b(top|best|rank|highest)\b/i.test(query);
- const setters=/\bsetters?\b/i.test(query)&&/\b(top|best|rank|ranking|leaders?)\b/i.test(query);
+ const setters=/\bsetters?\b/i.test(query)&&/\b(top|best|rank|ranking|leaders?)\b/i.test(query)&&!/\b(dials?|connected|activity|teams?)\b/i.test(query);
  const high=/\b(ht|high[ -]ticket)\b/i.test(query),low=/\b(lt|low[ -]ticket)\b/i.test(query);
  const closingLeaders=/\b(top|most|highest)\b/i.test(query)&&/\bclosings?\b/i.test(query)&&! /\b(setters?|teams?)\b/i.test(query);
  const consultant=closingLeaders||/\bconsultants?\b/i.test(query)&&/\b(top|best|highest|earner|earning|earners)\b/i.test(query);

@@ -23,7 +23,7 @@ it('resolves the reported David earnings to sales follow-up without retaining th
  const q=businessFollowup('how much he closed this month?',[{role:'user',content:'how much david made earned this month'},{role:'assistant',content:'David invented surname'}]);
  expect(q).toBe('how much david closed this month?');expect(planPayrollReports(q,'Asia/Karachi')?.reports).toEqual(['performance']);
  const data={...source.data,sales:[{...source.data.sales[0],owner:'David M'},{...source.data.sales[1],owner:'Kate Melody'}]};
- const a=renderPayrollFacts(q,{...source,data});expect(a).toContain('David M — 1 closings');expect(a).not.toContain('Mike client');expect(a).not.toContain('Company-wide');
+ const a=renderPayrollFacts(q,{...source,data});expect(a).toContain('David M — 1 sales rows');expect(a).not.toContain('Mike client');expect(a).not.toContain('Company-wide');
 });
 it('asks for a person rather than replacing an unresolved pronoun with company totals',()=>{expect(renderPayrollFacts('how much he closed this month?',source)).toContain('Which person');});
 it('routes earned wording to Payroll without a model',()=>{expect(planPayrollReports('how much david made earned this month','Asia/Karachi')?.reports).toEqual(['payroll']);});
@@ -50,7 +50,7 @@ it('keeps Kate and the five-day scope for the missing-client question',()=>{cons
 it('excludes the reported early-November entries from the five-day count',()=>{
  const sale=(client:string,date:string|null,minor:number)=>({...source.data.sales[0],client,owner:'Kate Melody',recorded_date:date,usd_minor:minor});
  const current={...source,from:'2026-11-19',through:'2026-11-23',data:{...source.data,consultants:[group('Kate Melody',5,790000)],sales:[sale('Ophelia','2026-11-03T12:00:00Z',110000),sale('Wilma','2026-11-03T12:00:00Z',80000),sale('Lena','2026-11-05T12:00:00Z',270000),sale('Miranda','2026-11-20T16:08:55Z',30000),sale('Geremew','2026-11-20T23:39:08Z',300000),sale('Undated',null,10000)]}};
- const answer=renderPayrollFacts('Kate Melody closings last 5 days',current);expect(answer).toContain('2 closings · USD 3300.00');expect(answer).not.toContain('| Ophelia');expect(answer).not.toContain('| Undated');expect(answer).toContain('4 out-of-period');
+ const answer=renderPayrollFacts('Kate Melody closings last 5 days',current);expect(answer).toContain('2 sales rows · USD 3300.00');expect(answer).not.toContain('| Ophelia');expect(answer).not.toContain('| Undated');expect(answer).toContain('4 out-of-period');
  const lookup=renderPayrollFacts('Kate Melody closings last 5 days\nClient requested: Shalunda',{...current,data:{...current.data,sales:[sale('Shalunda Harrison','2026-11-11T12:00:00Z',30000)]}});expect(lookup).toContain('Shalunda Harrison');expect(lookup).toContain('Outside requested dates');expect(lookup).not.toContain('1 closings');
 });
 

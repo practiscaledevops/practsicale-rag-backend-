@@ -8,7 +8,7 @@ it('separates confirmed and pending money and converts minor units',()=>{const s
 it('does not replace a named-person fine question with company totals',()=>{expect(renderPayrollFacts('Show total fines for David Miller',{...base,report:'fines',data:[]})).toBeNull();});
 it('refuses malformed source records rather than counting them as zero',()=>{expect(()=>renderPayrollFacts('How many setters?',{...base,report:'people',data:{}})).toThrow();});
 const performance={...base,report:'performance',data:{summary:{booked:10,showed:5,no_show:3,closings:2,usd_minor:150000,absent_shows:null},setters:[],teams:[],consultants:[],niches:[],undated_entries:1,sales:[{client:'Client A',owner:'Owner A',ticket:'high_ticket',usd_minor:100000,recorded_date:null,niche:'Home care'},{client:'Client B',owner:'Owner B',ticket:'low_ticket',usd_minor:50000,recorded_date:'2026-11-12',niche:null}]}};
-it('filters high-ticket source rows and keeps missing dates explicit',()=>{const s=renderPayrollFacts('List HT client names',performance);expect(s).toContain('1 closings · USD 1000.00');expect(s).toContain('Client A');expect(s).not.toContain('Client B');expect(s).toContain('Not recorded');});
+it('filters high-ticket source rows and keeps missing dates explicit',()=>{const s=renderPayrollFacts('List HT client names',performance);expect(s).toContain('1 sales rows · USD 1000.00');expect(s).toContain('Client A');expect(s).not.toContain('Client B');expect(s).toContain('Not recorded');});
 it('ranks consultant niches by explicit USD rather than invented quality',()=>{const s=renderPayrollFacts('Which consultant is best by taxonomy?',performance);expect(s).toContain('Home care');expect(s).toContain('not establish coaching quality');});
 it('never calls an unscanned employee absent',()=>{const s=renderPayrollFacts('Show attendance today',{...base,report:'attendance',data:{date:'2026-11-17',counts:{not_scanned_yet:5},unmeasurable:2}});expect(s).toContain('does not prove absence');});
 
@@ -31,7 +31,7 @@ it('asks for clarification if a ticket earnings query matches duplicate Payroll 
 });
 
 const namedSales={...performance,data:{...performance.data,sales:[{...performance.data.sales[0],owner:'Adrian Cole'},{...performance.data.sales[1],owner:'Kate Melody'}]}};
-it.each(['what is the total closing of adrian in november','adrian closing total nov','tell me adrian total sales','Adrian closings please',"what is adrian’s sales total",'how much has adrian closed this month'])('resolves source first names across wording: %s',q=>{const a=renderPayrollFacts(q,namedSales);expect(a).toContain('Adrian Cole — 1 closings');expect(a).not.toContain('Client B');expect(a).not.toContain('Company-wide');});
+it.each(['what is the total closing of adrian in november','adrian closing total nov','tell me adrian total sales','Adrian closings please',"what is adrian’s sales total",'how much has adrian closed this month'])('resolves source first names across wording: %s',q=>{const a=renderPayrollFacts(q,namedSales);expect(a).toContain('Adrian Cole — 1 sales rows');expect(a).not.toContain('Client B');expect(a).not.toContain('Company-wide');});
 it('does not widen a named unknown closing request to company data',()=>{expect(renderPayrollFacts('total closing of unknown in november',namedSales)).toContain('No company-wide total');});
 
 
