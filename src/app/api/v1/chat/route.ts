@@ -407,7 +407,10 @@ export async function POST(req: Request) {
   const recalledScopeContext = recalledScope
     ? `\n\nEarlier scope chosen by the user (conversation context only): ${recalledScope.team}, ${formatReportRange(recalledScope.range)}, ${reportSourceLabels[recalledScope.source]}. Attribute these choices to the user. This does not establish that the reporting source was queried.`
     : "";
-  const query: string = businessFollowup(lastUser?.content ?? "", [...olderUserTurns, ...messages]);
+  // Deterministic scope replay has its own 80-turn/40-user bounds. Do not
+  // truncate it to the smaller model prompt window or clarification loses scope.
+  const businessScopeHistory=[...olderUserTurns,...turns];
+  const query: string = businessFollowup(lastUser?.content ?? "", businessScopeHistory);
   const routingQuery=routingIntentText(query);
   // What the orchestrator sees: the recent window plus the summary as a leading
   // pseudo-turn, so call-review follow-ups ("audit them") keep the filter the
@@ -437,7 +440,7 @@ export async function POST(req: Request) {
   const inheritedPlan=planCompanyRequest(query,callHistory);
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
   const requestPlan=completedJobId&&latestSavedDeliverable!=='general'?{...inheritedPlan,deliverable:latestSavedDeliverable}:inheritedPlan;
-  const payrollQuestion=completedJobId?null:payrollScopeClarification(lastUser?.content??query,callHistory);
+  const payrollQuestion=completedJobId?null:payrollScopeClarification(lastUser?.content??query,businessScopeHistory);
   const clarification=payrollQuestion?clarificationWithOptions(payrollQuestion.question,payrollQuestion.options):requestPlan.clarification;
   if(clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});

@@ -886,3 +886,8 @@ it('clarifies an ambiguous Payroll person before source or provider work',async(
  const {res,text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Show November 2026 sales revenue using Payroll.'},{role:'assistant',content:'Earlier report.'},{role:'user',content:'what about Adrian?'}]});
  expect(res.headers.get('x-model')).toBe('none');expect(text).toContain('Adrian as a Payroll employee/consultant or as a client');expect(text).toContain('Payroll employee or consultant');expect(text).toContain('Client');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
 });
+
+it('preserves the initial Payroll scope for clarification beyond the recent-turn window',async()=>{
+ const {res,text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Show November 2026 sales revenue using Payroll.'},{role:'assistant',content:'Earlier report.'},...Array.from({length:35},()=>[{role:'user',content:'and more detail?'},{role:'assistant',content:'Format-only answer.'}]).flat(),{role:'user',content:'what about Adrian?'}]});
+ expect(res.headers.get('x-model')).toBe('none');expect(text).toContain('Adrian as a Payroll employee/consultant or as a client');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+});
