@@ -83,5 +83,16 @@ it('renders missing-calendar calls using actual recording-start local dates and 
  const filter={isReview:true,latest:true,latestCount:8,verifiedTimesOnly:true},result=await fetchCallsByFilter(db as any,'org',filter,{maxCalls:0,maxTokens:0,metadataOnly:true,timeZone:'Asia/Karachi'});
  expect(result.scorecard).toHaveLength(8);expect(result.scorecard.every(row=>row.date==='2026-12-10'&&row.startedAt&&row.time?.startsWith('09:00:'))).toBe(true);expect(result.undated).toBe(1);
  const text=renderCallReport(result.scorecard,filter,'Asia/Karachi',true,result.undated,result.selectionStats);
- expect(text).toContain('8 calls have no calendar date in Scoring; their verified Fathom recording start supplies the displayed call date and time');expect(text).toContain('1 undated record(s) cannot be ranked');expect(m.fetch).not.toHaveBeenCalled();
+ expect(text).toContain('Across the entire verified index, 8 records');expect(text).toContain('Among the selected calls, 8 lack a Scoring calendar date');expect(text).toContain('1 undated record(s) cannot be ranked');expect(m.fetch).not.toHaveBeenCalled();
+});
+
+it('separates index-wide missing-date counts from the selected latest cohort',async()=>{
+ const dated=row('dated'),missing=Array.from({length:2},(_,i)=>({...row('missing-'+i),metadata:{...row('missing-'+i).metadata,call_date:null,call_date_basis:null}}));
+ const result=await latestRecordingRows(database([cached(dated,10),...missing.map((r,i)=>cached(r,i))]) as any,'org',[dated,...missing],undefined,1,true);
+ expect(result.rows.map(r=>r.document_id)).toEqual(['dated']);expect(result.selectionStats).toMatchObject({undatedRecordsRanked:2,selectedUndatedRecords:0});
+ const {verifiedIndexCoverage}=await import('@/lib/connectors/recording-index-policy');const text=verifiedIndexCoverage(result.selectionStats);expect(text).toContain('entire verified index, 2 records');expect(text).toContain('selected calls, 0 lack');expect(m.fetch).not.toHaveBeenCalled();
+});
+it('does not infer a selected missing-date total from an older index-only snapshot',async()=>{
+ const {verifiedIndexCoverage}=await import('@/lib/connectors/recording-index-policy');const text=verifiedIndexCoverage({requested:200,checkedRecordingTimes:2324,unknownTimesExcluded:364,olderRecordsNotInspected:0,policy:'current_verified_index',indexedClockRecords:2324,totalSourceRecords:2688,undatedRecordsRanked:70});
+ expect(text).toContain('70 records');expect(text).toContain('index-wide count, not the selected-cohort count');expect(text).not.toContain('Among the selected calls');
 });

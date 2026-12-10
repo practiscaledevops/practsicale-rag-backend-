@@ -8,7 +8,7 @@ import {recordedCallDate,validCallDate} from '@/lib/call-dates';
 export type CallRecord={document_id:string;metadata:Record<string,unknown>};
 export type RecordingTime={startedAt:string;url:string;recordingId:string};
 export type RecordingCache=Map<string,{key:string;value:RecordingTime|null;verifiedAt?:string}>;
-export type RecordingSelectionStats={requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number;policy?:'current_verified_index';indexedClockRecords?:number;totalSourceRecords?:number;unindexedAtOrAfterCutoff?:number;undatedRecordsRanked?:number;undatedRecordsExcluded?:number;sourceMetadataCheckedAt?:string;clockEvidenceCheckedFrom?:string;clockEvidenceCheckedThrough?:string};
+export type RecordingSelectionStats={requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number;policy?:'current_verified_index';indexedClockRecords?:number;totalSourceRecords?:number;unindexedAtOrAfterCutoff?:number;undatedRecordsRanked?:number;selectedUndatedRecords?:number;undatedRecordsExcluded?:number;sourceMetadataCheckedAt?:string;clockEvidenceCheckedFrom?:string;clockEvidenceCheckedThrough?:string};
 
 /** Only the recording clock is evidence of occurrence. call.started_at can be scheduled time. */
 export function parseRecordingTime(html:string):Omit<RecordingTime,'url'>|null{
@@ -49,7 +49,7 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
    const evidenceChecks=indexed.flatMap(entry=>entry.verifiedAt?[entry.verifiedAt]:[]).sort();
    const unindexed=rows.filter(row=>!indexedIds.has(row.document_id));
    const unindexedAtOrAfterCutoff=unindexed.filter(row=>{const date=recordedCallDate(row.metadata);return !date||Date.parse(date+'T00:00:00Z')+36*3600000>=threshold;}).length;
-   const selectionStats:RecordingSelectionStats={requested:count,checkedRecordingTimes:indexed.length,unknownTimesExcluded:unindexed.length,olderRecordsNotInspected:0,policy:'current_verified_index',indexedClockRecords:indexed.length,totalSourceRecords:rows.length,unindexedAtOrAfterCutoff,undatedRecordsRanked:indexed.filter(entry=>!recordedCallDate(entry.row.metadata)).length,undatedRecordsExcluded:unindexed.filter(row=>!recordedCallDate(row.metadata)).length,sourceMetadataCheckedAt:new Date().toISOString(),clockEvidenceCheckedFrom:evidenceChecks[0],clockEvidenceCheckedThrough:evidenceChecks.at(-1)};
+   const selectionStats:RecordingSelectionStats={requested:count,checkedRecordingTimes:indexed.length,unknownTimesExcluded:unindexed.length,olderRecordsNotInspected:0,policy:'current_verified_index',indexedClockRecords:indexed.length,totalSourceRecords:rows.length,unindexedAtOrAfterCutoff,undatedRecordsRanked:indexed.filter(entry=>!recordedCallDate(entry.row.metadata)).length,selectedUndatedRecords:selected.filter(entry=>!recordedCallDate(entry.row.metadata)).length,undatedRecordsExcluded:unindexed.filter(row=>!recordedCallDate(row.metadata)).length,sourceMetadataCheckedAt:new Date().toISOString(),clockEvidenceCheckedFrom:evidenceChecks[0],clockEvidenceCheckedThrough:evidenceChecks.at(-1)};
    return {rows:selected.map(({row,time})=>({...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}})),cache,selectionComplete:true,selectionStats};
   }
  }
