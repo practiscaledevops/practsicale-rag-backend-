@@ -3,7 +3,7 @@
  * must not nominate the very source/metric the user said not to substitute. */
 export function routingIntentText(query:string):string {
  const stop='(?=[.!?;\\n]|,?\\s+\\b(?:but|instead|rather|however|only)\\b|,?\\s+and\\s+(?:show|give|tell|list|write|use|fetch|calculate|compare)\\b|$)';
- const verbs='(?:substitut(?:e|ing)|use|using|include|including|fetch|fetching|pull|pulling|retrieve|retrieving|read|reading|consult|consulting|analy[sz](?:e|ing)|audit|auditing|classify|classifying|investigate|investigating|create|generate|write|guess|infer|replace|change|modify|update|edit|alter|touch|mutate)';
+ const verbs='(?:substitut(?:e|ing)|use|using|include|including|fetch|fetching|pull|pulling|retrieve|retrieving|read|reading|consult|consulting|analy[sz](?:e|ing)|audit|auditing|classify|classifying|investigate|investigating|add|merge|mix|count|create|generate|write|guess|infer|replace|change|modify|update|edit|alter|touch|mutate)';
  let positive=query.replace(new RegExp('\\b(?:do\\s+not|don[\'’]t|never)\\s+'+verbs+'\\b[^.!?;\\n]*?'+stop,'gi'),' ');
  positive=positive.replace(new RegExp('(?:^|[.!?;,\\n])\\s*(?:avoid|omit|exclude)\\s+[^.!?;\\n]*?'+stop,'gi'),' ');
  positive=positive.replace(new RegExp('\\bwithout\\s+(?:using|fetching|reading|analy[sz]ing|substituting)\\b[^.!?;\\n]*?'+stop,'gi'),' ');

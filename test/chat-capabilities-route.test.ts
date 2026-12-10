@@ -881,3 +881,8 @@ it.each([{task:'Give coaching for this same leading concern under 180 words.',mo
  const {text}=await send([],{capabilities:ALL_CAPS,mode:x.manual??'auto',messages:[{role:'user',content:'Analyze latest200 company-wide calls and create a video script; compare sales performance and Payroll.'},{role:'assistant',content:'Completed. [Completed research job: b67c0cf0-1530-4a16-bef1-b945bf3fc402]'},{role:'user',content:x.task}]});
  expect(m.completed).toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(text).toContain('Completed research job:');expect(text).toContain('"mode":"'+x.mode+'"');expect(systemPrompt()).toContain('"retainedRoleCalls":48');
 });
+
+it('clarifies an ambiguous Payroll person before source or provider work',async()=>{
+ const {res,text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Show November 2026 sales revenue using Payroll.'},{role:'assistant',content:'Earlier report.'},{role:'user',content:'what about Adrian?'}]});
+ expect(res.headers.get('x-model')).toBe('none');expect(text).toContain('Adrian as a Payroll employee/consultant or as a client');expect(text).toContain('Payroll employee or consultant');expect(text).toContain('Client');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
+});

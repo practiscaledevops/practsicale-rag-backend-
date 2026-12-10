@@ -1,10 +1,12 @@
 /** Names are resolved against authorized report rows, never assistant prose. */
 export function payrollPersonHint(query:string):string|null {
  const task=query.split('Follow-up requested:').at(-1)??query;
- const m=/\b(?:earnings?|salary|commissions?|pay|closings?|sales)\s+(?:for|of|by)\s+([a-z][a-z .'-]*?)(?=\s+(?:only|this|last|in|from|for|during|today|yesterday)\b|[,?!]|$)/i.exec(task)
+ const explicit=/\bPayroll employee requested:\s*([a-z][a-z .'-]{1,70})(?=\n|$)/i.exec(task);
+ const m=explicit??/\b(?:earnings?|salary|commissions?|pay|closings?|sales)\s+(?:for|of|by)\s+([a-z][a-z .'-]*?)(?=\s+(?:only|this|last|in|from|for|during|today|yesterday)\b|[,?!]|$)/i.exec(task)
   ?? /\bhow much\s+(?:(?:has|did|does)\s+)?([a-z][a-z .'-]*?)\s+(?:(?:has|have)\s+)?(?:made|earn(?:ed|s|ing|ings)?|closed|sold|salary|commission)\b/i.exec(task)
   ?? /\b([a-z][a-z .'-]*?)['’]s\s+(?:pay|salary|earnings?|commissions?|closings|sales)\b/i.exec(task);
- const name=m?.[1]?.trim();
+ const leading=/^(?:(?:and|also|now|ab)\s+)?([a-z][a-z .'-]*?)(?:['’]s)?\s+(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d{2}\s+)(?:sales|revenue|closings?|salary|earnings?|payslips?|commissions?)\b/i.exec(task);
+ const name=(m?.[1]??leading?.[1])?.trim().replace(/^(?:and|also|now|then|ab|analy[sz]e|compare|show|give me|tell me)\s+/i,'').replace(/['’]s$/,'');
  return name&&!/\b(we|us|our|company|team|all|total|he|she|they|his|her|their)\b/i.test(name)?name:null;
 }
 export function resolvePayrollPerson(query:string,names:string[], { strictHint = false } = {}) {

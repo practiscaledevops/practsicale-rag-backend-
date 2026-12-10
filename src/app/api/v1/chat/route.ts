@@ -29,7 +29,7 @@ import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
 import {wantsActivityTeamReport,renderActivityTeamReport} from '@/lib/connectors/activity-team-report';
 import {withRequestBudget} from '@/lib/request-budget';
 import { needsSynthesis, RESPONSE_GUIDANCE, payrollAggregateOnly, requestedAnswerTokenLimit } from '@/lib/response-guidance';
-import {businessFollowup,requestedBusinessSource} from '@/lib/connectors/business-followup';
+import {businessFollowup,requestedBusinessSource,payrollScopeClarification} from '@/lib/connectors/business-followup';
 import { multipartNeeds, readMultipart } from '@/lib/connectors/payroll-multipart';
 import { reportingWindow, hourlyReport, comparePayrollCrm } from '@/lib/connectors/exact-report';
 import { renderPayrollFacts } from '@/lib/connectors/payroll-facts';
@@ -437,9 +437,11 @@ export async function POST(req: Request) {
   const inheritedPlan=planCompanyRequest(query,callHistory);
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
   const requestPlan=completedJobId&&latestSavedDeliverable!=='general'?{...inheritedPlan,deliverable:latestSavedDeliverable}:inheritedPlan;
-  if(requestPlan.clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+  const payrollQuestion=completedJobId?null:payrollScopeClarification(lastUser?.content??query,callHistory);
+  const clarification=payrollQuestion?clarificationWithOptions(payrollQuestion.question,payrollQuestion.options):requestPlan.clarification;
+  if(clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
-    stream.write(formatDataStreamPart('text',requestPlan.clarification!));
+    stream.write(formatDataStreamPart('text',clarification));
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
