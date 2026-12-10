@@ -95,13 +95,17 @@ export async function POST(req: Request) {
 
   if(needsCallResearchJob(body.query)){
    if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length)return Response.json({error:'This background workflow requires an unrestricted authorized call scope.'},{status:403});
+   let planningPhase='source_permission';
    try{
     const signal=AbortSignal.any([req.signal,AbortSignal.timeout(45000)]);
     const identity=await requireSourcePermissionIdentity(req.headers.get('x-chatbot-user-token'),'reporting.view',signal,{adminOnly:true});const email=identity.email;
+    planningPhase='request_plan';
     const plan=planCompanyRequest(body.query,body.history??[]);
     if(plan.clarification)return Response.json({error:plan.clarification},{status:400});
+    planningPhase='consultant_roster';
     const timeZone=resolveTimeZone(body.timeZone),names=await knownConsultants(supabaseAdmin(),ctx.orgId);
     const filter=resolveReviewFilterWithHistory(body.query,body.history??[],{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone});
+    planningPhase='call_selection';
     const roster=await fetchCallsByFilter(supabaseAdmin(),ctx.orgId,filter,{maxCalls:0,maxTokens:0,metadataOnly:true,timeZone,signal});
     if(roster.complete!==true||!roster.documentIds?.length)throw Error('Complete call selection is unavailable. No paid analysis started.');
     const selectionLimitation=filter.verifiedTimesOnly?'Latest verified recording-time calls only: '+roster.scorecard.length+' selected of '+(filter.latestCount??1)+' requested. '+(roster.selectionStats?roster.selectionStats.unknownTimesExcluded+' known unknown-time records excluded; '+roster.selectionStats.olderRecordsNotInspected+' older date records were not inspected once the verified cutoff was established. ':'Unknown-time calls are excluded. ')+'This is not an exact global ranking including records without recording times.':null;
@@ -109,13 +113,15 @@ export async function POST(req: Request) {
     if(ambiguous)return Response.json({error:clarificationWithOptions('Recording times do not establish the exact latest call set. Choose verified-time calls only or supply a date range.',['Use the latest '+(filter.latestCount??1)+' calls with verified recording times only','[input] Choose a date range or call IDs']),selectionChoices:['Use the latest '+(filter.latestCount??1)+' calls with verified recording times only','Choose a date range'],query:body.query},{status:409});
     if(body.action!=='start')return Response.json({preview:{workflow:'call_research',calls:roster.scorecard.length,note:'Every selected transcript is processed in saved segments, then your requested deliverable is composed and verified. Missing or failed segments stay visible.',selectionLimitation,selection:roster.selectionStats}});
     if((body.budgetMode!=='automatic'&&!body.maxBudgetUsd)||!body.requestId)return Response.json({error:'Provide a total model budget and requestId.'},{status:400});
+    planningPhase='request_lookup';
     const prior=await supabaseAdmin().from('jobs').select('id,title,status,total_tasks,params').eq('org_id',ctx.orgId).eq('type','call_research').eq('params->>requestId',body.requestId).maybeSingle();
     if(prior.error)throw Error('Request lookup unavailable');
     if(prior.data){if(prior.data.params.apiKeyId!==ctx.key.id||(prior.data.params.requesterUserId!==undefined&&prior.data.params.requesterUserId!==identity.userId)||prior.data.params.requesterEmail!==email||prior.data.params.query!==body.query||prior.data.params.maxBudgetUsd!==body.maxBudgetUsd||prior.data.params.budgetMode!==body.budgetMode||prior.data.params.conversationId!==body.conversationId||prior.data.params.originTurnId!==body.originTurnId)return Response.json({error:'Request ID already belongs to a different request.'},{status:409});return Response.json({job:{id:prior.data.id,title:prior.data.title,status:prior.data.status,total_tasks:prior.data.total_tasks}});}
+    planningPhase='job_create';
     const selectedCalls=roster.documentIds.map(documentId=>({documentId,card:roster.scorecardByDocument!.get(documentId)}));
     const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,conversationId:body.conversationId,originTurnId:body.originTurnId,timeZone,scope:scopeFilters(ctx.key),selectedCalls,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requesterUserId:identity.userId,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation,selection:roster.selectionStats},deadlineMinutes:7*24*60});
-    try{const count=await planJob(job);await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}catch(e){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw e;}
-   }catch{return Response.json({error:'Call research planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}
+    try{planningPhase='job_plan';const count=await planJob(job);planningPhase='job_dispatch';await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}catch(e){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw e;}
+   }catch(error){const safe=error as {name?:unknown;code?:unknown};const token=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(v)?v:'unknown';console.warn('[research-planning] '+JSON.stringify({phase:planningPhase,errorName:token(safe?.name),errorCode:token(safe?.code)}));return Response.json({error:'Call research planning unavailable or access denied. No successful paid start is claimed.'},{status:503});}
   }
   if(needsExhaustiveAnalysis(body.query)){
    if(ctx.key.data_source_ids?.length||ctx.key.collection_ids?.length||!ctx.key.capabilities.includes('chat'))return Response.json({error:'Full-corpus audit is outside this key scope.'},{status:403});

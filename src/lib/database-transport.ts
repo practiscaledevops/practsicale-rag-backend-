@@ -3,6 +3,18 @@ import {Agent} from 'undici';
 // HTTP/1.1 remains available without replaying failed writes. No global dispatcher
 // is changed, so provider and GHL transports retain their existing behavior.
 const databaseDispatcher = new Agent({connections:2,allowH2:true,maxConcurrentStreams:16,pipelining:1});
+/** Await cancellation ourselves: a dispatcher or response body can ignore the
+ * fetch signal. Never replay a timed-out request, especially a database write. */
+function abortableWait<T>(pending:Promise<T>,signal:AbortSignal,onLate?:(value:T)=>void):Promise<T>{
+ return new Promise<T>((resolve,reject)=>{
+  let settled=false;
+  const abort=()=>{if(settled)return;settled=true;signal.removeEventListener('abort',abort);reject(signal.reason??new Error('Database request cancelled'));};
+  signal.addEventListener('abort',abort,{once:true});
+  pending.then(value=>{if(settled){onLate?.(value);return;}settled=true;signal.removeEventListener('abort',abort);resolve(value);},error=>{if(settled)return;settled=true;signal.removeEventListener('abort',abort);reject(error);});
+  if(signal.aborted)abort();
+ });
+}
+const discardResponse=(response:Response)=>{void response.body?.cancel().catch(()=>{});};
 /** Bound REST fan-out through complete response bodies, not just headers.
  * No data or credentials are cached. Storage streams bypass this JSON-only pool. */
 export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch {
@@ -26,9 +38,9 @@ export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch
   const signal=AbortSignal.any([AbortSignal.timeout(30000),...(original?[original]:[])]);
   const queuedAt=Date.now();const release=await acquire(signal);const acquiredAt=Date.now();let headersAt:number|undefined;let bodyAt:number|undefined;
   try{
-   const response=await (fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store',dispatcher:databaseDispatcher} as RequestInit & {dispatcher:Agent});
+   const response=await abortableWait((fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store',dispatcher:databaseDispatcher} as RequestInit & {dispatcher:Agent}),signal,discardResponse);
    headersAt=Date.now();
-   const bytes=await response.arrayBuffer();bodyAt=Date.now();const headers=new Headers(response.headers);
+   let bytes:ArrayBuffer;try{bytes=await abortableWait(response.arrayBuffer(),signal);}catch(error){discardResponse(response);throw error;}bodyAt=Date.now();const headers=new Headers(response.headers);
    // Native fetch has already decoded the wire representation.
    headers.delete('content-encoding');headers.delete('content-length');headers.delete('transfer-encoding');
    const noBody=[204,205,304].includes(response.status)||(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase()==='HEAD';

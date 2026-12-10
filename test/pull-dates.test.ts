@@ -1,10 +1,11 @@
+vi.mock('@/lib/connectors/scoring-call-time',()=>({warmRecordingClock:m.warm}));
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Pull-connector dates: metadata.call_date is normalised to created_at's date
 // part (the isoDatePart regex once lacked its backslashes and never matched), while
 // the transcript document's hashed body keeps the source's date string verbatim
 // so an already-stored transcript is skipped, not re-ingested, on a back-fill.
-const m = vi.hoisted(() => ({ ingestOne: vi.fn(), metadata: vi.fn() }));
+const m = vi.hoisted(() => ({ ingestOne: vi.fn(), metadata: vi.fn(), warm:vi.fn() }));
 
 vi.mock("@/lib/ingest", () => ({ ingestOne: m.ingestOne }));
 vi.mock("@/lib/connectors/sync-document", () => ({ syncSourceDocument: m.ingestOne, syncSourceMetadata: m.metadata }));
@@ -46,6 +47,7 @@ const ingested = (): IngestParams[] => m.ingestOne.mock.calls.map((c) => c[1] as
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.warm.mockResolvedValue(true);
   m.ingestOne.mockResolvedValue({ documentId: "doc-1", chunks: 3, skipped: false });
 });
 afterEach(() => {
@@ -192,4 +194,19 @@ describe("pull connector — call dates", () => {
     expect(b.text).toContain("\nCall date: 2026-09-25T09:00:00Z\n");
     expect(b.title).toBe("Transcript — David Park → Beta (2026-09-25T09:00:00Z)");
   });
+});
+
+it('warms the published transcript clock with the exact saved source revision and bounded deadline',async()=>{
+ respondWith([{id:'r1',created_at:'2026-12-10T00:00:00Z',updated_at:'2026-12-10T01:00:00Z',call_date:'2026-12-10',recording_links:['https://fathom.video/share/exact'],transcript:'Actual source transcript'}]);
+ await syncScoringRecord({} as SupabaseClient,SOURCE,'r1');
+ expect(m.warm).toHaveBeenCalledOnce();
+ expect(m.warm.mock.calls[0][1]).toBe(SOURCE.org_id);
+ expect(m.warm.mock.calls[0][2]).toMatchObject({document_id:'doc-1',metadata:{source_updated_at:'2026-12-10T01:00:00Z',recording_links:['https://fathom.video/share/exact']}});
+ expect(m.warm.mock.calls[0][3]).toBeInstanceOf(AbortSignal);
+});
+it('retains successful source publication if clock warming is unavailable',async()=>{
+ m.warm.mockRejectedValueOnce(Error('clock unavailable'));
+ respondWith([{id:'r1',created_at:'2026-12-10T00:00:00Z',updated_at:'2026-12-10T01:00:00Z',transcript:'Actual source transcript'}]);
+ await expect(syncScoringRecord({} as SupabaseClient,SOURCE,'r1')).resolves.toBeUndefined();
+ expect(m.ingestOne).toHaveBeenCalledTimes(2);
 });

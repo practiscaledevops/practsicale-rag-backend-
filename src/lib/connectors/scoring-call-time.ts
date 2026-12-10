@@ -1,3 +1,4 @@
+import {canonicalRecordingLinks,recordingSourceKey,preloadRecordingClocks,saveRecordingClock} from './recording-clock-cache';
 import {abortableModelWork} from '@/lib/model-runtime';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {guardedFetch} from '@/lib/ingest-adapters/fetch';
@@ -13,10 +14,9 @@ export function parseRecordingTime(html:string):Omit<RecordingTime,'url'>|null{
  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)||!validCallDate(value.slice(0,10))||!Number.isFinite(Date.parse(value))||!Number.isSafeInteger(call.id)||call.id<=0)return null;
  return {startedAt:new Date(value).toISOString(),recordingId:String(call.id)};}catch{return null;}
 }
-function links(meta:Record<string,unknown>){return [...new Set([...(Array.isArray(meta.recording_links)?meta.recording_links:[]),meta.fathom_url].filter((x):x is string=>typeof x==='string').flatMap(x=>{const p=parseFathomUrl(x);return p?['https://fathom.video/share/'+p.shareId]:[]}))];}
 async function readTime(db:SupabaseClient,orgId:string,row:CallRecord,signal?:AbortSignal):Promise<RecordingTime|null>{
  signal?.throwIfAborted();
- let urls=links(row.metadata);
+ let urls=canonicalRecordingLinks(row.metadata);
  if(!urls.length&&row.metadata.source_record_id){
   // Some scoring rows omitted recording_links but retained the source link in the transcript header.
   const head=await db.from('chunks').select('content').eq('org_id',orgId).eq('document_id',row.document_id).eq('source_type','transcript').order('created_at').order('id').limit(3);
@@ -31,6 +31,7 @@ async function readTime(db:SupabaseClient,orgId:string,row:CallRecord,signal?:Ab
 /** Rank actual instants; retain unresolved calls whose date could still place them later. No import timestamps. */
 export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1,verifiedOnly=false,signal?:AbortSignal){
  signal?.throwIfAborted();
+ await preloadRecordingClocks(db,orgId,rows,cache,signal);
  const dated=rows.filter(r=>recordedCallDate(r.metadata));
  const days=[...new Set(dated.map(r=>recordedCallDate(r.metadata)!))].sort().reverse();
  if(!days.length)return {rows:[],cache,selectionComplete:true};
@@ -46,12 +47,14 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
   // still contain an instant newer than the Nth verified recording.
   if(Date.parse(day+'T00:00:00Z')+36*3600000<cutoff())break;
   const set=dated.filter(row=>recordedCallDate(row.metadata)===day);
-  if(checked+set.length>200){selectionComplete=false;break;}
+  const misses=set.filter(row=>cache.get(row.document_id)?.key!==recordingSourceKey(row)).length;
+  if(checked+misses>200){selectionComplete=false;break;}
   for(let i=0;i<set.length;i+=8){await Promise.all(set.slice(i,i+8).map(async row=>{
-   const key=JSON.stringify([row.metadata.source_updated_at,row.metadata.recording_links,row.metadata.fathom_url]);
+   const key=recordingSourceKey(row);
    const old=cache.get(row.document_id),value=old?.key===key?old.value:await readTime(db,orgId,row,signal);
    times.set(row.document_id,value);cache.set(row.document_id,{key,value});
-  }));signal?.throwIfAborted();}checked+=set.length;
+   if(value&&old?.key!==key)await saveRecordingClock(db,orgId,row,value,signal);
+  }));signal?.throwIfAborted();}checked+=misses;
  }
  const threshold=cutoff();
  const selected=dated.filter(row=>{
@@ -61,4 +64,10 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
  });
  if(!selectionComplete)return {rows:[],cache,selectionComplete:false};
  return {selectionStats:{requested:count,checkedRecordingTimes:times.size,unknownTimesExcluded:rows.length-dated.length+[...times.values()].filter(t=>!t).length,olderRecordsNotInspected:dated.length-times.size},rows:selected.map(row=>{const time=times.get(row.document_id);return time?{...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}}:row;}),cache,selectionComplete:true};
+}
+
+/** Best-effort source-ingestion warm: one canonical clock only, no model calls. */
+export async function warmRecordingClock(db:SupabaseClient,orgId:string,row:CallRecord,signal?:AbortSignal):Promise<boolean>{
+ const cache:RecordingCache=new Map();await preloadRecordingClocks(db,orgId,[row],cache,signal);if(cache.get(row.document_id)?.value)return true;
+ const value=await readTime(db,orgId,row,signal);signal?.throwIfAborted();return value?saveRecordingClock(db,orgId,row,value,signal):false;
 }

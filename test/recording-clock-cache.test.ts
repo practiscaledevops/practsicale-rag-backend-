@@ -1,0 +1,44 @@
+import {it,expect,vi,beforeEach} from 'vitest';
+import {readFileSync} from 'node:fs';
+const m=vi.hoisted(()=>({fetch:vi.fn()}));vi.mock('@/lib/ingest-adapters/fetch',()=>({guardedFetch:m.fetch}));
+import {recordingSourceKey,recordingSourceFingerprint,preloadRecordingClocks,saveRecordingClock,RECORDING_CLOCK_POLICY} from '@/lib/connectors/recording-clock-cache';
+import {latestRecordingRows,type CallRecord} from '@/lib/connectors/scoring-call-time';
+const row=(id:string):CallRecord=>({document_id:id,metadata:{source_updated_at:'2026-12-10T00:00:00Z',source_record_id:id,call_date:'2026-12-10',call_date_basis:'source',recording_links:['https://fathom.video/share/'+id]}});
+const cached=(r:CallRecord,n=0)=>({org_id:'org',document_id:r.document_id,source_fingerprint:recordingSourceFingerprint(r),policy_version:RECORDING_CLOCK_POLICY,recording_started_at:new Date(Date.parse('2026-12-10T04:00:00Z')+n*1000).toISOString(),recording_url:'https://fathom.video/share/'+r.document_id,recording_id:String(100+n),verified_at:'2026-12-10T05:00:00Z'});
+function database(records:any[],error:unknown=null){const reads:any[]=[],writes:any[]=[];return {reads,writes,rpc:(name:string,args:any)=>{reads.push([name,args]);const data=records.filter(r=>args.p_requests.some((k:any)=>k.document_id===r.document_id&&k.source_fingerprint===r.source_fingerprint));const q:any={abortSignal:()=>q,then:(resolve:any)=>Promise.resolve({data,error}).then(resolve)};return q;},from:(table:string)=>{let ids:string[]|undefined,fps:string[]|undefined;const q:any={select:()=>q,eq:(...args:any[])=>{reads.push([table,...args]);return q;},in:(field:string,values:string[])=>{if(field==='document_id')ids=values;if(field==='source_fingerprint')fps=values;reads.push([field,values]);return q;},limit:()=>q,abortSignal:()=>q,upsert:(value:any,options:any)=>{writes.push({value,options});return q;},then:(resolve:any)=>Promise.resolve({data:records.filter(r=>(!ids||ids.includes(r.document_id))&&(!fps||fps.includes(r.source_fingerprint))),error}).then(resolve)};return q;}};}
+beforeEach(()=>{vi.clearAllMocks();m.fetch.mockResolvedValue({status:200,truncated:false,text:''});});
+it('ranks all 1000 cached calls across preload pages without Fathom recrawls or the live-miss cap',async()=>{
+ const rows=Array.from({length:1000},(_,i)=>row('call-'+i)),db=database(rows.map((r,i)=>cached(r,i)));
+ const result=await latestRecordingRows(db as any,'org',rows,undefined,1000,true);
+ expect(result.selectionComplete).toBe(true);expect(result.rows).toHaveLength(1000);expect(m.fetch).not.toHaveBeenCalled();
+ expect(db.reads.filter(r=>r[0]==='preload_scoring_recording_times')).toHaveLength(4);expect(db.reads.every(r=>r[1].p_org_id==='org'&&r[1].p_requests.length<=250)).toBe(true);
+});
+it('rejects another org, changed source revision/URL/date, malformed or non-recording provenance',async()=>{
+ const r=row('a'),entries=[cached(r),{...cached(r),org_id:'another'},{...cached(r),recording_url:'https://evil.example/share/a'},{...cached(r),recording_started_at:'2020-01-01T00:00:00Z'},{...cached(r),policy_version:'scheduled'}];
+ for(const entry of entries.slice(1)){const cache=new Map();await preloadRecordingClocks(database([entry]) as any,'org',[r],cache);expect(cache.size).toBe(0);}
+ for(const changed of [{source_updated_at:'new'},{recording_links:['https://fathom.video/share/changed']},{call_date:'2026-12-09'}]){const current={...r,metadata:{...r.metadata,...changed}},cache=new Map();await preloadRecordingClocks(database([cached(r)]) as any,'org',[current],cache);expect(cache.size).toBe(0);}
+});
+it('treats cache errors as soft misses and still reads the canonical Fathom clock',async()=>{
+ const r=row('a'),db=database([],Error('missing table'));m.fetch.mockResolvedValue({status:200,truncated:false,text:'<div data-page="'+JSON.stringify({props:{call:{id:123,recording:{started_at:'2026-12-10T04:00:00Z'}}}}).replace(/"/g,'&quot;')+'"></div>'});
+ const result=await latestRecordingRows(db as any,'org',[r],undefined,1,true);expect(result.rows).toHaveLength(1);expect(m.fetch).toHaveBeenCalledTimes(1);
+});
+it('never saves null/scheduled/arbitrary source clocks and inserts verified facts without overwriting',async()=>{
+ const r=row('a'),db=database([]);
+ expect(await saveRecordingClock(db as any,'org',r,{startedAt:'2020-01-01T00:00:00Z',url:'https://fathom.video/share/a',recordingId:'123'})).toBe(false);
+ expect(db.writes).toHaveLength(0);
+ expect(await saveRecordingClock(db as any,'org',r,{startedAt:'2026-12-10T04:00:00Z',url:'https://fathom.video/share/a',recordingId:'123'})).toBe(true);
+ expect(db.writes[0].options).toMatchObject({ignoreDuplicates:true,onConflict:'org_id,document_id,source_fingerprint'});
+});
+it('keeps the 200-source-fetch ceiling for true misses, not cached candidates',async()=>{
+ const rows=Array.from({length:1001},(_,i)=>row('call-'+i)),db=database(rows.slice(0,1000).map((r,i)=>cached(r,i)));
+ const result=await latestRecordingRows(db as any,'org',rows,undefined,1000,true);expect(result.selectionComplete).toBe(true);expect(result.rows).toHaveLength(1000);expect(m.fetch).toHaveBeenCalledTimes(1);
+ m.fetch.mockClear();const misses=await latestRecordingRows(database([]) as any,'org',rows.slice(0,201),undefined,201,true);expect(misses.selectionComplete).toBe(false);expect(m.fetch).not.toHaveBeenCalled();
+});
+it('canonical link order and URL variants do not create incompatible clock identity',()=>{
+ const r=row('a'),variant={...r,metadata:{...r.metadata,recording_links:['https://fathom.video/share/a?ignored=1','https://fathom.video/share/a']}};
+ expect(recordingSourceKey(r)).toBe(recordingSourceKey(variant));
+});
+it('migration enables RLS, grants only service access and denies update of immutable clocks',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/20261210091555_scoring_recording_clock_cache.sql',import.meta.url),'utf8');
+ expect(sql).toContain('enable row level security');expect(sql).toContain('from public,anon,authenticated');expect(sql).toContain('grant select,insert,delete');expect(sql).not.toMatch(/grant[^;]*update/i);expect(sql).toContain('foreign key(org_id,document_id)');
+});

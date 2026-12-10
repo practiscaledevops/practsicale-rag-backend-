@@ -1,3 +1,4 @@
+import {warmRecordingClock} from './scoring-call-time';
 // Pull-connector runner.
 //
 // The Brain PULLS data by calling GET endpoints that source systems (e.g. the
@@ -186,9 +187,12 @@ async function ingestTranscript(
     },
     dataSourceId: source.id,
   };
-  return recordId && source.source_type === "call_score"
+  const synced=await (recordId && source.source_type === "call_score"
     ? syncSourceDocument(db, { ...input, recordId })
-    : ingestOne(db, input);
+    : ingestOne(db, input));
+  // Best-effort clock warm follows successful publication, with no source mutation.
+  if(synced.documentId&&source.source_type==="call_score")try{await warmRecordingClock(db,source.org_id,{document_id:synced.documentId,metadata:input.metadata},AbortSignal.timeout(4500));}catch{}
+  return synced;
 }
 
 export interface DataSourceRow {

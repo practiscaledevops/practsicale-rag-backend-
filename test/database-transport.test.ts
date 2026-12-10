@@ -27,3 +27,15 @@ it('reuses bounded real sockets while preserving POST bodies and isolated cancel
   rows.forEach((row,i)=>expect(row).toEqual({body:{i},auth:'Bearer local-fixture'}));
  }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+
+it('enforces its deadline when headers ignore abort, releases the slot, and never replays a write',async()=>{
+ const timeout=vi.spyOn(AbortSignal,'timeout').mockImplementation(()=>{const c=new AbortController();setTimeout(()=>c.abort(new DOMException('DB deadline','TimeoutError')),25);return c.signal;});
+ let late!:(r:Response)=>void;const cancel=vi.fn();const fetcher=vi.fn().mockImplementationOnce(()=>new Promise<Response>(r=>late=r)).mockImplementation(async()=>Response.json({ok:true}));const pool=createDatabaseFetch(1,fetcher);
+ try{const start=Date.now();await expect(pool('https://fixture.supabase.co/rest/v1/rpc/write',{method:'POST',body:'{"once":true}'})).rejects.toThrow('DB deadline');expect(Date.now()-start).toBeLessThan(500);expect(fetcher).toHaveBeenCalledTimes(1);expect(await(await pool('https://fixture.supabase.co/rest/v1/read')).json()).toEqual({ok:true});late({body:{cancel:()=>{cancel();return Promise.resolve();}}} as unknown as Response);await Promise.resolve();await Promise.resolve();expect(cancel).toHaveBeenCalledTimes(1);expect(fetcher).toHaveBeenCalledTimes(2);}finally{timeout.mockRestore();}
+});
+it('enforces its deadline on an abort-ignoring body and removes a queued request at the same deadline',async()=>{
+ const timeout=vi.spyOn(AbortSignal,'timeout').mockImplementation(()=>{const c=new AbortController();setTimeout(()=>c.abort(new DOMException('DB deadline','TimeoutError')),25);return c.signal;});
+ const cancel=vi.fn(async()=>{});const fetcher=vi.fn().mockResolvedValueOnce({arrayBuffer:()=>new Promise(()=>{}),body:{cancel}}).mockImplementation(async()=>Response.json({ok:true}));const pool=createDatabaseFetch(1,fetcher);
+ try{const first=pool('https://fixture.supabase.co/rest/v1/slow'),second=pool('https://fixture.supabase.co/rest/v1/queued');const results=await Promise.allSettled([first,second]);expect(results[0].status).toBe('rejected');expect(cancel).toHaveBeenCalledTimes(1);expect(await(await pool('https://fixture.supabase.co/rest/v1/after')).json()).toEqual({ok:true});expect(fetcher.mock.calls.filter(c=>c[0]==='https://fixture.supabase.co/rest/v1/slow')).toHaveLength(1);}finally{timeout.mockRestore();}
+});
