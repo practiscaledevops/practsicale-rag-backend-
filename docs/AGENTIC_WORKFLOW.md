@@ -52,7 +52,7 @@ once per call. Computed statistics, consultant metadata, execution
 recommendations and comparisons accompany the inventory. Representative
 quotes are bounded independently of the inventory and its counts.
 
-Semantic classification handles up to forty raw groups and forty candidate
+Semantic classification handles up to twelve raw groups and forty candidate
 canonical concerns per saved step. A proposal must cover each raw member
 exactly once and may refer only to allowed candidates. A separate verifier
 checks meaning and remedy equivalence. Rejected or uncertain members remain

@@ -65,7 +65,7 @@ not be mixed silently with saved findings or a saved draft.
 5. Compute Reports A–H, per-call coverage, counts and comparisons on the server.
    Repeated mentions or repeated segments do not become extra calls.
 6. For `call_research`, classify recurring concerns in saved batches of at
-   most forty raw groups against at most forty existing canonical candidates.
+   most twelve raw groups against at most forty existing canonical candidates.
    Independently verify memberships, then calculate frequencies from unions of
    call IDs. Unsafe or interrupted classifications remain separate.
 7. Compose the requested deliverable only after all selected calls are fully

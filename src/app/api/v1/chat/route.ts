@@ -1,3 +1,4 @@
+import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {resolveVerificationModel} from '@/lib/verification-model';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
@@ -757,7 +758,7 @@ export async function POST(req: Request) {
       if(completedJobId){
        if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
        const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
-       completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope);
+       completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query);
       }
       const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
@@ -1270,6 +1271,7 @@ export async function POST(req: Request) {
       let answerModelId=modelId;
       let qualityRepairModel:string|undefined;
       let repairCostAdjustmentUsd=0;
+      const metricLabelClarifications:string[]=[];
       if (creative && creativeContext.freshness === "fresh" && overlap.repeated && Date.now() < deadline - 75_000) {
         dataStream.writeData({ type: "status", stage: "quality", label: "Reworking repeated wording" });
         try {
@@ -1286,6 +1288,8 @@ export async function POST(req: Request) {
           }
         } catch (e) { console.error("[creative] revision unavailable", e instanceof Error ? e.name : "error"); }
       }
+      const clarifiedMetric=clarifyPayrollMetricLabels(query,fullText,liveReports,livePlan);
+      fullText=clarifiedMetric.answer;metricLabelClarifications.push(...clarifiedMetric.clarifications);
       const canQuoteOriginal = !creative && !clipped && !hasTurnAttachments &&
         (!body.outputType || body.outputType === "answer") && originalSources.length > 0;
       const fullOriginalQuote = canQuoteOriginal ? quoteOriginalSources(originalSources, []) : "";
@@ -1343,7 +1347,10 @@ export async function POST(req: Request) {
             completionTokens += revision.usage.completionTokens ?? 0;
             repairCostAdjustmentUsd+=costUsd(repairWriter.modelId,revision.usage.promptTokens??0,revision.usage.completionTokens??0)-costUsd(modelId,revision.usage.promptTokens??0,revision.usage.completionTokens??0);
             if(revision.finishReason!=="length"&&revision.text.trim())answerModelId=repairWriter.modelId;
-            return revision.finishReason === "length" ? null : revision.text;
+            if(revision.finishReason==='length')return null;
+            const repairedMetric=clarifyPayrollMetricLabels(query,revision.text,liveReports,livePlan);
+            metricLabelClarifications.push(...repairedMetric.clarifications);
+            return repairedMetric.answer;
           },
         });
         factualVerdict = checked.verdict;
@@ -1395,6 +1402,9 @@ export async function POST(req: Request) {
         layers: creativeContext.layerNames, evidenceDocuments: docIds.length, evidenceChunks: chunks.length,
         validCitations: citationCheck.valid.length, invalidCitations: citationCheck.fabricated.length,
         faithfulness: verificationLabel, seed: creative ? seed : null, timing,
+        sourceReports: liveReports.flatMap(row=>row.available&&"result" in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]),
+        unavailableReports: liveReports.filter(row=>!row.available).map(row=>row.report),
+        sourceClarifications:[...new Set(metricLabelClarifications)],
         verificationUsage: factualVerdict?.usage ?? null,
         verificationIssues: factualVerdict?.unsupported?.slice(0,3) ?? [],
         warnings: [...creativeContext.warnings, ...(creative && overlap.repeated ? ["Substantial wording overlap remains; limited source material may constrain variation."] : [])],

@@ -668,6 +668,7 @@ describe('company-grounded synthesis without paid providers',()=>{
    expect(systemPrompt()).toContain('CURRENT PAYROLL REPORTS');expect(systemPrompt()).toContain('413');
    expect(systemPrompt()).toContain('propose a concrete action');expect(systemPrompt()).toContain('deliver the requested finished piece first');
    expect(text).toContain('Keep the cadence');
+   expect(events(text).find(e=>e.type==='generation_receipt')?.sourceReports).toEqual(expect.arrayContaining([expect.objectContaining({report:'performance',from:'2026-11-01',through:'2026-11-18',fetchedAt:'2026-11-18T00:00:00Z'})]));
   }finally{vi.unstubAllEnvs();m.bridge=false;}
  });
  it('preserves the brief and company scope across a coaching follow-up',async()=>{

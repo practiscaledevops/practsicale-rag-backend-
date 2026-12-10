@@ -1,3 +1,5 @@
+import {stableEvidenceJson} from './stable-evidence';
+import {buildResearchSynthesis} from './research-synthesis';
 import {semanticConcernStep,semanticConcernContext,semanticProposalSchema,semanticVerificationSchema,SEMANTIC_GROUPING_POLICY,SEMANTIC_VERIFY_POLICY,type SemanticCheckpoint} from './semantic-concerns';
 import {transientModelError} from '@/lib/transient-model-error';
 import {digest} from './historical/schema';
@@ -19,7 +21,7 @@ import type {ScopeFilters} from '@/lib/auth/scope';
 
 import {researchEvidence} from './research-evidence';
 export {researchEvidence} from './research-evidence';
-type CompositionCheckpoint={stage?:'generating'|'draft_saved'|'shortening'|'verifying'|'verified'|'rejected'|'repairing';generationAttempted?:boolean;evidenceFingerprint?:string;partialDraft?:string;answer?:string;verified?:boolean;repairs?:number;wordCorrected?:boolean;issues?:string[];error?:string;budgetSpentUsd?:number;phaseAttempts?:Record<string,number>;recoveryWarnings?:string[];semantic?:SemanticCheckpoint};
+type CompositionCheckpoint={guidanceSnapshot?:Awaited<ReturnType<typeof taskGuidance>>;promptSnapshot?:string;fingerprintVersion?:2;stage?:'generating'|'draft_saved'|'shortening'|'verifying'|'verified'|'rejected'|'repairing';generationAttempted?:boolean;evidenceFingerprint?:string;partialDraft?:string;answer?:string;verified?:boolean;repairs?:number;wordCorrected?:boolean;issues?:string[];error?:string;budgetSpentUsd?:number;phaseAttempts?:Record<string,number>;recoveryWarnings?:string[];semantic?:SemanticCheckpoint};
 async function saveComposition(task:JobTask,result:CompositionCheckpoint){
  const labels:Record<string,string>={generating:'Writing requested deliverable',draft_saved:'Draft saved — verification pending',shortening:'Adjusting the requested length',verifying:'Checking the draft against company evidence',verified:'Verified deliverable saved',rejected:'Reviewing source-check issues',repairing:'Correcting unsupported wording'};
  const label=result.stage?labels[result.stage]:result.semantic?'Reviewing recurring concerns — '+result.semantic.verifiedGroupIds.length+' groups verified, '+result.semantic.fallbackGroupIds.length+' kept separate':'Preparing company evidence';
@@ -54,7 +56,11 @@ export const callResearchHandler:JobHandler={
   const evidence=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   if(!evidence.report.coverage.complete)return {error:'Some selected transcripts or segments are incomplete. Findings are saved with coverage; no complete-period claim or invented draft was substituted.'};
   const query=String(job.params.query),wordLimit=answerWordLimit(query),scope=job.params.scope as ScopeFilters;
-  const guidance=await taskGuidance(job.org_id,query,scope);
+  if(!state.guidanceSnapshot){
+   state.guidanceSnapshot=await taskGuidance(job.org_id,query,scope);
+   await saveComposition(task,state);
+  }
+  const guidance=state.guidanceSnapshot;
   const rawConcerns=evidence.context.concernGroups;
   if(rawConcerns.length&&(state.semantic?.cursor??0)<rawConcerns.length){
    const model=await getModel('recommended');
@@ -63,16 +69,18 @@ export const callResearchHandler:JobHandler={
     if(context?.deadlineAt&&Date.now()>context.deadlineAt-85000)return {...state,continuation:true};
     state.semantic=await researchBudget(job.params,Number(task.input.budgetUsd)-Number(state.budgetSpentUsd??0),()=>semanticConcernStep(rawConcerns,state.semantic,{
      save:async semantic=>{state.semantic=semantic;await saveComposition(task,state);},
-     classify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticProposalSchema,system:SEMANTIC_GROUPING_POLICY,prompt:JSON.stringify(input),maxTokens:6500,maxRetries:0,abortSignal:AbortSignal.timeout(40000)});account(result);return result.object;},
+     classify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticProposalSchema,system:SEMANTIC_GROUPING_POLICY,prompt:JSON.stringify(input),maxTokens:3000,maxRetries:0,abortSignal:AbortSignal.timeout(40000)});account(result);return result.object;},
      verify:async input=>{await requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));const result=await generateObject({model,schema:semanticVerificationSchema,system:SEMANTIC_VERIFY_POLICY,prompt:JSON.stringify(input),maxTokens:2500,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});account(result);return result.object;},
     }));
    }
   }
   const semantic=state.semantic?semanticConcernContext(rawConcerns,state.semantic,evidence.report.coverage.analyzedCalls):null;
-  const prompt=JSON.stringify({request:query,selectionLimitation:job.params.selectionLimitation,callEvidence:{...evidence.context,semanticConcerns:semantic},guidance:guidance.chunks.map(c=>({id:c.id,content:c.content})),guidanceWarning:guidance.warning});
+  const projected=buildResearchSynthesis({request:query,selectionLimitation:job.params.selectionLimitation,callEvidence:evidence.context,semanticConcerns:semantic,guidance:guidance.chunks.map(c=>({id:c.id,content:c.content})),guidanceWarning:guidance.warning,sourceCalls:calls});
+  const prompt=stableEvidenceJson(projected);
   const fingerprint=digest(prompt);
   if(state.evidenceFingerprint&&state.evidenceFingerprint!==fingerprint)return {...state,error:'Composition evidence changed after checkpoint. The saved draft is retained, not mixed with a different evidence version.'};
   state.evidenceFingerprint=fingerprint;
+  state.fingerprintVersion=2;state.promptSnapshot=prompt;
   if(state.stage==='verified'&&state.verified&&state.answer)return state;
   if(state.error&&state.stage!=='rejected')return state;
   const remaining=Number(task.input.budgetUsd)-Number(state.budgetSpentUsd??0);
@@ -129,7 +137,9 @@ export const callResearchHandler:JobHandler={
   const readers=tasks.filter(t=>t.input.phase!=='compose'),calls=readers.flatMap(t=>t.result&&typeof t.result==='object'&&'documentId' in t.result?[t.result as CallAnalysis]:[]);
   const research=researchEvidence(calls,readers.map(t=>String(t.input.documentId)));
   const draft=tasks.find(t=>t.input.phase==='compose');
-  const output=draft?.result as {answer?:string;verified?:boolean;error?:string;partialDraft?:string}|null;
-  return {status:research.report.coverage.complete&&output?.verified?'completed':'partial',result:{...research.report,researchContext:research.context,deliverable:output?.verified?output.answer:null,deliverableError:output?.error??draft?.error??null,partialDraft:output?.partialDraft??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,semanticConcerns:(draft?.result as CompositionCheckpoint|null)?.semantic?semanticConcernContext(research.context.concernGroups,(draft!.result as CompositionCheckpoint).semantic!,research.report.coverage.analyzedCalls):null,budget:{mode:automaticResearch(job.params)?'automatic':'explicit',maxBudgetUsd:job.params.maxBudgetUsd??null,note:automaticResearch(job.params)?'Model usage is tracked automatically. Organization and provider limits apply; generation, repair and token bounds remain finite.':'80% allocated across transcript readers; 20% for composition and verification. Unused allocations are not re-spent; public chat request caps are unchanged.'}}};
+  const output=draft?.result as CompositionCheckpoint|null;
+  let synthesisEvidence:Record<string,unknown>|null=null;
+  if(output?.fingerprintVersion===2&&output.promptSnapshot&&output.promptSnapshot.length<=60000){try{const parsed=JSON.parse(output.promptSnapshot);if(parsed?.projectionCoverage?.sourceAnalysisComplete===true&&parsed.callEvidence)synthesisEvidence=parsed;}catch{/* Full original evidence remains available if a projection cannot be reopened. */}}
+  return {status:research.report.coverage.complete&&output?.verified?'completed':'partial',result:{...research.report,researchContext:research.context,synthesisEvidence,deliverable:output?.verified?output.answer:null,deliverableError:output?.error??draft?.error??null,partialDraft:output?.partialDraft??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,semanticConcerns:(draft?.result as CompositionCheckpoint|null)?.semantic?semanticConcernContext(research.context.concernGroups,(draft!.result as CompositionCheckpoint).semantic!,research.report.coverage.analyzedCalls):null,budget:{mode:automaticResearch(job.params)?'automatic':'explicit',maxBudgetUsd:job.params.maxBudgetUsd??null,note:automaticResearch(job.params)?'Model usage is tracked automatically. Organization and provider limits apply; generation, repair and token bounds remain finite.':'80% allocated across transcript readers; 20% for composition and verification. Unused allocations are not re-spent; public chat request caps are unchanged.'}}};
  }
 };

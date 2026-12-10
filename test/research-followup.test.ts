@@ -26,3 +26,30 @@ it('does not invent semantic classifications for an older saved result',async()=
  expect(answer.research.semanticConcerns).toBeNull();
  expect(answer.research.coverage).toEqual({complete:true});
 });
+
+it('uses compact verified focus for a rewrite without duplicating the full raw corpus',async()=>{
+ const focused={coverage:{complete:true,analyzedCalls:51},focusConcerns:[{id:'price',count:10,denominator:51,evidence:[{quote:'Only if approved.'}]}],focusRanking:{maximumCallCount:10,tiedLeaderCount:2,uniqueLeader:false},rankingSummary:{totalCanonicalGroups:242},statistics:{department:{eligibleCalls:51}},semanticCoverage:{separateFallbackGroups:2},semanticWarningSummary:{warnings:['Bounded candidates do not prove global equivalence.']},qualifications:['Do not claim a unique leader in a tie.'],canonicalRanking:{rows:Array(200).fill(['other',1])},fullCountDistribution:[{calls:1,groups:200}]};
+ const synthesis={callEvidence:focused,guidance:[{id:'guide',content:'Full teaching and its caveat.'}],guidanceWarning:'One whole guidance chunk omitted.',projectionCoverage:{rankingComplete:true,allSourceAnalysisRetainedInJob:true}};
+ const saved={...row,result:{...row.result,researchContext:{hugeRaw:'RAW_ONLY_MARKER'.repeat(40000)},semanticConcerns:{hugeCanonical:'RAW_ONLY_MARKER'.repeat(40000)},synthesisEvidence:synthesis}};
+ const answer=await readCompletedResearch(db(saved),'org','key','verified',id,scope,'Rewrite it as a 100-word voice note.');
+ expect(answer.completedDraft).toBe('Verified draft');
+ for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications'])expect(answer.research[field]).toEqual(focused[field as keyof typeof focused]);
+ expect(answer.research).not.toHaveProperty('canonicalRanking');
+ expect(answer.research).not.toHaveProperty('fullCountDistribution');
+ expect(answer.guidance).toEqual(synthesis.guidance);
+ expect(answer.guidanceWarning).toBe(synthesis.guidanceWarning);
+ expect(answer.projectionCoverage).toMatchObject({followupMode:'focused_edit'});
+ expect(answer.fullSavedResearchJobId).toBe(id);
+ expect(answer.projectionNote).toContain('omitted from this rewrite context');
+ expect(JSON.stringify(answer)).not.toContain('RAW_ONLY_MARKER');
+ expect(JSON.stringify(answer).length).toBeLessThan(10000);
+ expect(saved.result.synthesisEvidence).toEqual(synthesis);
+});
+it('retains the saved bounded rankings for a general analysis follow-up',async()=>{
+ const synthesis={callEvidence:{coverage:{complete:true},canonicalRanking:{rows:[['price',10]]},qualifications:['Counts are descriptive.']},guidance:[],projectionCoverage:{rankingComplete:true}};
+ const saved={...row,result:{...row.result,researchContext:{unneeded:'RAW_ONLY_MARKER'},synthesisEvidence:synthesis}};
+ const answer=await readCompletedResearch(db(saved),'org','key','verified',id,scope,'Analyze all canonical rankings and compare the concerns.');
+ expect(answer.research).toEqual(synthesis.callEvidence);
+ expect(answer.projectionCoverage).toMatchObject({followupMode:'bounded_analysis'});
+ expect(JSON.stringify(answer)).not.toContain('RAW_ONLY_MARKER');
+});
