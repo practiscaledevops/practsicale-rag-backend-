@@ -233,3 +233,11 @@ describe("assembleCallSet", () => {
     expect(out).toEqual({ chunks: [], callCount: 0, totalMatched: 0, note: null });
   });
 });
+
+describe('selection scope is separate from the requested analysis topic',()=>{
+ const rootBrief='Analyze the latest 200 company-wide calls with verified recording times only, using the existing Call Scoring scores, phase breakdowns and saved analyses. Do not rescore calls or rerun transcript analysis. Read all 200 saved reports, not just a preview or retrieved sample. Show report coverage and recurring source-reported closing blockers, including ties and limitations. Separate consultant execution issues from prospect concerns. Deliver a practical coaching plan, a YouTube title, thumbnail text and a complete 5-minute spoken video script addressing the best-supported concern. Attribute QA judgments to Scoring and keep proposed advice separate from facts. Anonymize prospects; invent no results, guarantees or client quotes. Save the evidence for follow-up questions and rewrites.';
+ it('preserves the exact production200-call all-status selection despite closing-blocker deliverables',()=>{const f=parse(rootBrief);expect(f).toMatchObject({latest:true,latestCount:200,verifiedTimesOnly:true});expect(f.crmStatus).toBeUndefined();});
+ it.each(['Analyse my last 30 calls and help me create the video answering the most repetitive concern with thumbnail text, 5 mins video script, youtube title.','Analyze the latest 200 company-wide calls and explain closing blockers.','Review the latest 20 calls and create a closing coaching plan.','Analyze last 30 calls and write closing objection-handling scripts.'])('does not infer a closed-only roster from a coaching/writing topic: %s',q=>expect(parse(q).crmStatus).toBeUndefined());
+ it.each(['Show latest 2 closed calls','Show the latest won calls','Show closed HT calls in November','Give me names of clients closed on HT for November','total HT closing','total HT closings'])('retains explicit Closed selection and operational closing reports: %s',q=>expect(parse(q).crmStatus).toBe('closed'));
+ it('retains the original latest not-closed VSL selection',()=>expect(parse('Based on last call in the system which is not closed, write me 4mins of VSL.').crmStatus).toBe('not_closed'));
+});

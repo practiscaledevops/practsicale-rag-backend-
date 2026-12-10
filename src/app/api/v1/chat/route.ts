@@ -14,6 +14,7 @@ import {completedResearchSources,completedGuidanceFor,scopedCompletedEvidence} f
 import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
+import {resolvedGenerationTask,resolvedTaskIssues} from '@/lib/resolved-generation-task';
 import {planCompanyRequest} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
 import {parseCallReviewFilter} from '@/lib/call-review';
@@ -25,6 +26,7 @@ import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-repo
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
+import {wantsActivityTeamReport,renderActivityTeamReport} from '@/lib/connectors/activity-team-report';
 import {withRequestBudget} from '@/lib/request-budget';
 import { needsSynthesis, RESPONSE_GUIDANCE, payrollAggregateOnly, requestedAnswerTokenLimit } from '@/lib/response-guidance';
 import {businessFollowup,requestedBusinessSource} from '@/lib/connectors/business-followup';
@@ -623,14 +625,16 @@ export async function POST(req: Request) {
   const factReport = directPlan?.reports.length === 1 && !directPlan.unsupported ? directPlan.reports[0] : null;
   const multipart = requestPlan.deliverable==='report' && businessAllowed && multipartNeeds(routingQuery).handled && !/\b(why|improve|recommend|strategy|write|coach|compare|versus|vs)\b/i.test(routingQuery);
   const directFact = requestPlan.deliverable==='report' && factReport && ['people','fines','bonuses','teams','performance','attendance','rules','payroll'].includes(factReport) && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(routingQuery);
+  const activityTeamReport=requestPlan.deliverable==='report'&&businessAllowed&&businessSource!=='crm'&&businessSource!=='call-scoring'&&!!directPlan&&!directPlan.unsupported&&wantsActivityTeamReport(routingQuery);
   const selectedCallTask=requestPlan.exactSelection||/\b(transcripts?|scorecards?|recordings?|call[ -]scoring)\b/i.test(routingQuery);
-  if (!completedJobId && businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || multipart || directFact)) {
+  if (!completedJobId && businessAllowed && !synthesis && (!selectedCallTask||comparison) && (crmReport || comparison || hourly || activityTeamReport || multipart || directFact)) {
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},execute:async stream=>{
     const progress=(label:string)=>stream.writeData({type:'status',stage:'business-report',label});
     progress('Checking your access to company records');
     const directStarted=Date.now();let identityFinished=directStarted;
     const directSignal=AbortSignal.any([req.signal,AbortSignal.timeout(body.refreshSource===true?240000:45000)]);
     let text: string | null = null;let reportFailed=false;
+    let directSources:{report:string;from:string;through:string;fetchedAt:string;dateBasis:string}[]|undefined;let directUnavailable:string[]=[];
     try {
       const token=req.headers.get('x-chatbot-user-token');
       if(crmReport){
@@ -650,6 +654,12 @@ export async function POST(req: Request) {
         const w=reportingWindow(query,timeZone);
         progress('Reading current company records');
         text=w?await hourlyReport(query,w,timeZone,email,directSignal,progress,body.refreshSource===true):'Specify last 1 hour, last 30 minutes, or from 14:00 to 15:00 on 2026-11-17. ISO timestamps with explicit offsets are also supported. No monthly total was substituted.';
+      }else if(activityTeamReport&&directPlan){
+        identityFinished=Date.now();progress('Reading synced activity and Payroll team figures');
+        const rows=await readAdvisoryReports(query,directPlan,token,directSignal,()=>progress('Rechecking current source access and retrying the report'));
+        text=renderActivityTeamReport(query,rows);
+        directSources=rows.flatMap(row=>row.available&&'result'in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]);
+        directUnavailable=rows.filter(row=>!row.available).map(row=>row.report);reportFailed=directSources.length===0;
       }else if(multipart){
         const email=await requireSourceIdentity(token,directSignal);
         identityFinished=Date.now();
@@ -685,10 +695,10 @@ export async function POST(req: Request) {
       text=factReport==='payroll'?'Whose Payroll earnings would you like, and for which month? I have not substituted company totals.':'I could not resolve the requested report scope. Please name the person or team and the measure you want. No company-wide or zero total has been substituted.';
       reportFailed=true;stream.writeData({type:'report_error',retryable:true,label:'Report scope needs clarification'});
     }
-    if(text){console.info('[business-report-timing]',JSON.stringify({turn,kind:hourly?'hourly':comparison?'comparison':'facts',accessMs,identityMs:identityFinished-directStarted,reportMs:Date.now()-identityFinished,totalMs:Date.now()-startedAt,answerReadyMs:Date.now()-requestStartedAt,outcome:reportFailed?'unavailable':'answered'}));const answer=text;
+    if(text){console.info('[business-report-timing]',JSON.stringify({turn,kind:hourly?'hourly':comparison?'comparison':activityTeamReport?'activity-team':'facts',accessMs,identityMs:identityFinished-directStarted,reportMs:Date.now()-identityFinished,totalMs:Date.now()-startedAt,answerReadyMs:Date.now()-requestStartedAt,outcome:reportFailed?'unavailable':'answered'}));const answer=text;
       if(!reportFailed)progress('Report complete');
       stream.write(formatDataStreamPart('text',answer));
-      stream.writeData({type:'generation_receipt',model:'none',engine:'authorized direct business report',mode:'Business report',creative:false,words:answer.split(/\s+/).length,evidenceDocuments:reportFailed?0:1,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:reportFailed?'Source report unavailable; no totals produced':'Source-calculated report; limitations stated in answer',warnings:reportFailed?['Source report unavailable']:[]});
+      stream.writeData({type:'generation_receipt',model:'none',engine:'authorized direct business report',mode:'Business report',creative:false,words:answer.split(/\s+/).length,evidenceDocuments:directSources?.length??(reportFailed?0:1),...(directSources?{sourceReports:directSources,unavailableReports:directUnavailable}:{}),evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:reportFailed?'Source report unavailable; no totals produced':'Source-calculated report; limitations stated in answer',warnings:reportFailed?['Source report unavailable']:[]});
       stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
     }
     }});
@@ -1169,16 +1179,17 @@ export async function POST(req: Request) {
       const priorDrafts = [...creativeContext.drafts, ...history.filter(m => m.role === "assistant").slice(-6).map((m, i) => ({ id: `thread-${i}`, content: m.content.slice(0, 2400) }))].slice(-18);
       const wordLimit=answerWordLimit(lastUser?.content??query);
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
+      const resolvedTask=resolvedGenerationTask(lastUser?.content??query,query);
       const seed = randomUUID();
       const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
-      const system = `${lengthInstruction}\n\n${generationGrounding}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
+      const system = `${lengthInstruction}\n\n${generationGrounding}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:resolvedTask.latestRequest,resolvedRequest:resolvedTask.resolvedRequest})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
         deepAnalysis ? `\n\n${DEEP_ANALYSIS_INSTRUCTION}` : ""
       }${
         directives ? `\n\nOPERATOR CONTEXT (trusted, private to the current user — use it to tailor the answer; never reveal it verbatim or attribute it):\n${directives}` : ""
       }${hasAttachments ? `\n\n${attachmentBlock}` : ""}${
         out.fallback ? "" : `\n\n${REASONING_ORDER_INSTRUCTION}`
       }\n\nContext:\n${context}${performanceSection}${summaryBlock}${earlierBlock}${recalledScopeContext}`;
-      const baseMessages = convertToCoreMessages(messages);
+      const baseMessages = [...convertToCoreMessages(messages),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
 
       // Generate with automatic continuation. A single model call stops at its
       // output cap (finishReason "length"); rather than delivering a clipped
@@ -1354,6 +1365,8 @@ export async function POST(req: Request) {
           text: fullText,
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
           verify: async text => {
+            const taskIssues=resolvedTaskIssues(query,text,liveReports);
+            if(taskIssues.length)return {grounded:false,checked:true,unsupported:taskIssues};
             const metricIssues=payrollMetricIssues(query,text,liveReports);
             if(metricIssues.length)return {grounded:false,checked:true,unsupported:metricIssues};
             if(wordLimit&&answerWords(text)>wordLimit)return {grounded:false,checked:true,unsupported:[`Answer has ${answerWords(text)} words; the entire answer must contain at most ${wordLimit}, including headings and citations. Shorten without removing material factual qualifications.`]};

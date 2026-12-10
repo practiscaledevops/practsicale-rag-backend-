@@ -477,7 +477,13 @@ export function parseCallReviewFilter(
   if (/\bnot[-\s]*closed\b/i.test(q)) statuses.add("not_closed");
   if (/\bpending\b/i.test(q)) statuses.add("pending");
   if (/\bdisqualified\b/i.test(q)) statuses.add("disqualified");
-  if (/\b(?:closed|closings?|won)\b/i.test(q.replace(/\bnot[-\s]*closed\b/gi,""))) statuses.add("closed");
+  // A closing topic ("closing blockers", "closing coaching") is not a
+  // selection of Closed calls. The singular modifier must not narrow an
+  // otherwise all-call roster. Operational closing-count requests still use
+  // the established report predicate, while closed/won and plural closings
+  // retain their explicit source-status meaning.
+  const closureSelection=q.replace(/\bnot[-\s]*closed\b/gi,'');
+  if (/\b(?:closed|closings|won)\b/i.test(closureSelection)||(/\bclosing\b/i.test(closureSelection)&&isOperationalClientReport(q))) statuses.add('closed');
   const crmStatus = statuses.size === 1 ? [...statuses][0] : undefined;
   // "Call 2+" and "original Follow Up outcome" are different source fields.
   const originalOutcome = /\bfollow[-\s]*ups?\b/i.test(q) && !/\b(?:including|include|columns?|and|with)\b/i.test(q) ? "FOLLOW_UP" as const : undefined;

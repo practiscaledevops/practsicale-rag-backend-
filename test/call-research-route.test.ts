@@ -72,3 +72,9 @@ it('returns an owned legacy audit on replay without making a second differently 
  const r=await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));
  expect((await r.json()).job.id).toBe('legacy-audit');expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();
 });
+
+it('exposes and saves the actual unrestricted-status selection independently of the analysis topic',async()=>{
+ const brief='Analyze the latest 200 company-wide calls with verified recording times only. Identify recurring source-reported closing blockers and create a video script.';
+ const preview=await POST(request({query:brief}));expect((await preview.json()).preview.selectionFilter).toMatchObject({crmStatus:null,ticketCategory:null,originalOutcome:null,dateBasis:'call',latestCount:200});
+ await POST(request({query:brief,action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(m.create.mock.calls[0][0].params.selectionFilter.crmStatus).toBeNull();
+});

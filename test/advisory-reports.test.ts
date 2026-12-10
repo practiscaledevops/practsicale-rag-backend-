@@ -65,3 +65,18 @@ it('bounds combined evidence by excluding a complete oversized domain, never tru
  const rows=await readAdvisoryReports('setter dials and rules',plan,'token',signal());
  expect(rows.filter(r=>r.available)).toHaveLength(1);expect(rows.filter(r=>!r.available)[0].reason).toContain('combined');
 });
+
+it('retains complete generic dials and team domains before a later setter correction',async()=>{
+ m.identity.mockResolvedValue({email:'verified@example.com',permissions:['*']});
+ const people=Array.from({length:157},(_,i)=>({id:'employee-'+i+'-long-stable-payroll-id',name:'Payroll person '+i,role:i<122?'setter':'consultant',sales_role:i<122?'setter':'consultant',status:'active',role_conflict:null,ghl_user_id:'crm-stable-user-'+i}));
+ const data:any={people:{people},activity:{from:plan.from,to:plan.through,totals:{dials:1570,connected_calls:785},people:people.map((p:any)=>({ghl_user_id:p.ghl_user_id,name:p.name,dials:10,connected_calls:5,unneeded:'x'.repeat(2000)}))},teams:{teams:[]},performance:{summary:{closings:25},teams:[],setters:[]}};
+ m.read.mockImplementation(async(report:string)=>({report,from:plan.from,through:plan.through,data:data[report]}));
+ const result=await readAdvisoryReports('and how many dials this month and which team perform best?',{...plan,reports:['activity','people','teams','performance']},'token',signal());
+ expect(result.every(r=>r.available)).toBe(true);
+ const activity=result.find(r=>r.report==='activity') as any;
+ expect(activity.result.data.totals.dials).toBe(1570);
+ expect(activity.result.data.people).toHaveLength(157);
+ expect(activity.result.data.people[0]).toEqual({ghl_user_id:'crm-stable-user-0',dials:10,connected_calls:5});
+ expect(activity.result.data.setter_dials).toBeUndefined();
+ expect(JSON.stringify(result).length).toBeLessThanOrEqual(90000);
+});
