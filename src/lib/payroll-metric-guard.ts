@@ -1,6 +1,8 @@
+import {payrollSalesMetricIssues} from './payroll-sales-metric-guard';
 /** Narrow rejection checks for definitions established by live Payroll data.
  * Passing these checks never certifies the rest of a generated answer. */
 export function payrollMetricIssues(query:string,answer:string,reports:readonly unknown[]):string[] {
+ const salesIssues=payrollSalesMetricIssues(query,answer,reports);if(salesIssues.length)return salesIssues;
  if(!/\bshow[ -]?rates?\b/i.test(query))return [];
  type Performance={available?:boolean;report?:string;result?:{report?:string;data?:{metric_definitions?:Record<string,unknown>;teams?:Record<string,unknown>[]}}};
  const sources=reports.filter((row):row is Performance=>!!row&&typeof row==='object').filter(row=>{

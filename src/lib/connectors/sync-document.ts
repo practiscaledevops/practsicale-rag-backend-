@@ -1,3 +1,4 @@
+import {enqueueScoringEmbeddingRecovery} from "./embedding-recovery-enqueue";
 // Refresh one source identity, rather than appending another version of a call.
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -60,5 +61,6 @@ export async function syncSourceDocument(db: SupabaseClient, params: IngestParam
   }
   const row = Array.isArray(result) ? result[0] : result;
   if (!row?.document_id) throw new Error("Source refresh returned no document");
+  await enqueueScoringEmbeddingRecovery(db,{...params,metadata:{...params.metadata,source_record_id:params.recordId}});
   return { documentId: row.document_id, chunks: row.chunks, skipped: row.skipped };
 }

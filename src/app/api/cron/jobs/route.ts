@@ -1,3 +1,4 @@
+import {drainScoringEmbeddingRecovery} from "@/lib/connectors/embedding-recovery";
 // GET /api/cron/jobs — drain queued job tasks. The serverless baseline runner:
 // each run claims and processes as many tasks as fit in the budget, across all
 // orgs. Overlapping runs are safe (tasks are claimed optimistically — a loser of
@@ -30,8 +31,14 @@ function authorized(req: Request): boolean {
 export async function GET(req: Request) {
   if (!authorized(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const deadlineAt = Date.now() + BUDGET_MS;
-  // Reserve time for ordinary jobs while the initial call backfill drains.
-  const scoringRefreshed = await drainScoringEvents(Math.min(deadlineAt, Date.now() + 90_000));
-  const ran = await drainTasks({ deadlineAt });
-  return Response.json({ ran, scoringRefreshed });
+  // Independent budgets: maintenance failures cannot consume or abort the
+  // ordinary job drain. Inbox workers coordinate through their shared org leases.
+  const results=await Promise.allSettled([
+    drainTasks({deadlineAt}),
+    drainScoringEvents(Math.min(deadlineAt,Date.now()+90_000)),
+    drainScoringEmbeddingRecovery(Math.min(deadlineAt,Date.now()+60_000)),
+  ]);
+  const names=['jobs','scoring_sync','embedding_recovery'];
+  const unavailable=results.flatMap((result,index)=>result.status==='rejected'?[{component:names[index],error:'Background dependency unavailable; saved work is retained'}]:[]);
+  return Response.json({ran:results[0].status==='fulfilled'?results[0].value:null,scoringRefreshed:results[1].status==='fulfilled'?results[1].value:null,embeddingRepairs:results[2].status==='fulfilled'?results[2].value:null,...(unavailable.length?{unavailable}:{})},{status:results[0].status==='rejected'?503:200});
 }

@@ -238,3 +238,51 @@ edit of that result. Scope load evidence explicitly: 100 conversations using
 one account are not 100 distinct users, and a 1,000-call preview is not 1,000
 fully analyzed transcripts. Retain failed attempts and report observed median
 and tail latency rather than a universal performance guarantee.
+
+## Automatic scoring embedding recovery
+
+Missing scoring-source embeddings are repaired through the existing
+`scoring_sync_events` inbox and `/api/cron/jobs`; they are not chat analysis jobs
+and do not create conversation cards. An internal `embedding_repair` operation
+is accepted only through service-role RPCs. The external scoring webhook still
+accepts only its existing upsert/delete operations, and ordinary inbox workers
+exclude maintenance events. Recovery does not depend on the webhook secret.
+
+After source publication, both new ingestion and unchanged-body replays check
+whether that organization/source/record has NULL vectors and durably enqueue a
+deduplicated maintenance event. Each cron discovery examines at most five
+eligible record identities to recover publication/enqueue interruptions. With
+no missing vectors there is no provider request. Discovery does not revive a
+terminal failure for the same body revision; a changed document/body revision
+can revive it, and pending/running events retain their leases and backoff.
+
+One maintenance claim handles one record and at most 25 chunks. Current active
+source ownership, the inbox lease and the database content/context/model/version
+fingerprint protect every write. The worker uses strict real OpenAI
+`text-embedding-3-large` vectors at 1024 dimensions/version 1, rejects a different
+configured model/dimension and never substitutes zero or hash vectors. It
+updates only missing `chunks.embedding` values through compare-and-set; it does
+not reingest/delete source bodies, modify prompts, rebuild sales metrics or
+write to GHL. Existing vectors and newer source revisions are not overwritten.
+
+Provider/read requests share the maintenance deadline, including split-input
+embedding requests and usage reservations. Queue checkpoint cleanup has its
+own short deadline. Maintenance, scoring refresh and ordinary jobs start in
+parallel with independent budgets; a maintenance failure returns an unavailable
+diagnostic rather than a fake zero or aborting the ordinary job drain.
+
+Transient failures and no-progress source races use durable exponential backoff
+starting at one minute, capped at one hour unless the provider specifies a
+longer `Retry-After`. Eight consecutive unsuccessful claims become an
+inspectable `failed` maintenance event. Successful progress resets the failure
+count and continues from the remaining NULL rows. Expired workers cannot
+overwrite queue state; shared organization leases and the unique maintenance
+identity prevent overlapping cron runs from claiming duplicate work. Inspect
+`operation = 'embedding_repair'`, `status`, `attempts`, `next_attempt_at` and
+`last_error` in the service-only inbox for operational diagnosis.
+
+The service-only RPCs are defined by migrations
+`20261210110542_scoring_embedding_repair.sql` and
+`20261210114628_durable_scoring_embedding_recovery.sql`. The scoped repair CLI
+remains an operational recovery tool; it is not the scheduled worker and must
+not be replaced with the broader content/prompt reindex script.

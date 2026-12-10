@@ -89,10 +89,12 @@ export function splitEmbeddingInput(text: string): string[] {
   if (part) parts.push(part);
   return parts;
 }
-export async function embedForIngest(texts: string[]): Promise<(number[] | null)[]> {
+export async function embedForIngest(texts: string[], options: {strict?: boolean; signal?: AbortSignal} = {}): Promise<(number[] | null)[]> {
+  options.signal?.throwIfAborted();
   if (isDemo() || texts.length === 0) return texts.map(() => null);
   const c = await client();
   if (!c) {
+    if(options.strict)throw new Error("no OpenAI key configured");
     onEmbedError(new Error("no OpenAI key configured"));
     return texts.map(() => null);
   }
@@ -106,10 +108,12 @@ export async function embedForIngest(texts: string[]): Promise<(number[] | null)
     }
     const batch = inputs.slice(i, end);
     try {
-      const res = await meteredEmbed(c, batch);
+      options.signal?.throwIfAborted();
+      const res = await meteredEmbed(c, batch, options.signal);
       const ordered = orderedEmbeddings(res.data, batch.length);
       for (let j = 0; j < ordered.length; j++) vectors[i + j] = ordered[j];
     } catch (err) {
+      if(options.strict)throw err;
       onEmbedError(err);
     }
     i = end;
@@ -124,7 +128,7 @@ export async function embedForIngest(texts: string[]): Promise<(number[] | null)
     const pooled = new Array<number>(DIM).fill(0);
     group.forEach((v, i) => { const weight = Buffer.byteLength(parts[i], "utf8"); v!.forEach((n, j) => pooled[j] += n * weight); });
     const norm = Math.hypot(...pooled);
-    if (!norm) { onEmbedError(new Error("Long-input embedding has zero norm")); return null; }
+    if (!norm) { if(options.strict)throw new Error("Long-input embedding has zero norm"); onEmbedError(new Error("Long-input embedding has zero norm")); return null; }
     return pooled.map(n => n / norm);
   });
 }
@@ -147,10 +151,10 @@ export async function embedMany(texts: string[]): Promise<number[][]> {
   }
 }
 
-async function meteredEmbed(client: OpenAI, input: string | string[]) {
-  const signal = modelSignal(30_000);
+async function meteredEmbed(client: OpenAI, input: string | string[], caller?: AbortSignal) {
+  const signal = caller ? AbortSignal.any([modelSignal(30_000),caller]) : modelSignal(30_000);
   const bytes = Array.isArray(input) ? input.reduce((n, s) => n + Buffer.byteLength(s), 0) : Buffer.byteLength(input);
-  const settle = await reserveUsage("openai", MODEL, bytes, 0);
+  const settle = await reserveUsage("openai", MODEL, bytes, 0, signal);
   signal.throwIfAborted();
   const result = await client.embeddings.create({ model: MODEL, input, dimensions: DIM }, { signal }).catch(providerFailure);
   await settle(result.usage?.prompt_tokens, 0);

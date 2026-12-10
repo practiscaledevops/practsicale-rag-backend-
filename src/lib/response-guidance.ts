@@ -1,3 +1,4 @@
+import {selectedPayrollSalesTotals} from './payroll-sales-metric-guard';
 import {routingIntentText} from '@/lib/routing-intent';
 import {resolvePayrollPerson} from '@/lib/connectors/payroll-person';
 import {requestedDeliverable} from '@/lib/request-plan';
@@ -42,7 +43,7 @@ export function selectAdvisoryReport<T extends {report:string;data?:unknown}>(qu
  }
  if(Array.isArray(d.consultants)&&Array.isArray(d.sales)){
    const person=resolvePayrollPerson(query,[...d.consultants.map((c:any)=>c.label),...d.sales.map((s:any)=>s.owner)]);
-   if(person.matches.length===1){const name=person.matches[0];return {...source,data:{scope_person:name,consultants:d.consultants.filter((c:any)=>c.label===name).map((c:any)=>({label:c.label,closings:c.closings,usd_minor:c.usd_minor})),sales:d.sales.filter((s:any)=>s.owner===name),metric_definitions:definitions,company_outcome_warning:d.summary?.absent_shows??null,evidence_selection:'Complete source sales rows and closing aggregates for the named consultant only. Do not infer consultant booking/show-up attribution from these sales rows.'}};}
+   if(person.matches.length===1){const name=person.matches[0];return {...source,data:{scope_person:name,consultants:d.consultants.filter((c:any)=>c.label===name).map((c:any)=>({label:c.label,closings:c.closings,usd_minor:c.usd_minor})),sales:d.sales.filter((s:any)=>s.owner===name),server_calculated_sales_totals:selectedPayrollSalesTotals({scope_person:name,sales:d.sales.filter((s:any)=>s.owner===name)}),metric_definitions:definitions,company_outcome_warning:d.summary?.absent_shows??null,evidence_selection:'Complete source sales rows and closing aggregates for the named consultant only. Do not infer consultant booking/show-up attribution from these sales rows.'}};}
  }
  return source;
 }

@@ -1,3 +1,4 @@
+import {enqueueScoringEmbeddingRecovery} from "./connectors/embedding-recovery-enqueue";
 // Shared ingest logic, used by BOTH the upload route (src/app/api/ingest/route.ts)
 // and the pull-connector runner (src/lib/connectors/pull.ts) so there is exactly
 // one code path: redaction, hash-based idempotency, and parent/child persistence.
@@ -192,7 +193,7 @@ export async function ingestOne(db: SupabaseClient, params: IngestParams): Promi
       const { data: existing, error: lookupError } = await commit(null);
       if (lookupError) throw new Error(lookupError.message);
       const found = Array.isArray(existing) ? existing[0] : existing;
-      if (found?.document_id) return { documentId: found.document_id, chunks: 0, skipped: true };
+      if (found?.document_id) { await enqueueScoringEmbeddingRecovery(db,params); return { documentId: found.document_id, chunks: 0, skipped: true }; }
     }
     if (!params.allowDuplicate) {
       const { data, error } = await db.rpc("claim_ingest_slot", { p_scope: scope, p_owner: documentId });
@@ -202,7 +203,7 @@ export async function ingestOne(db: SupabaseClient, params: IngestParams): Promi
       const { data: existing, error: lookupError } = await commit(null);
       if (lookupError) throw new Error(lookupError.message);
       const found = Array.isArray(existing) ? existing[0] : existing;
-      if (found?.document_id) return { documentId: found.document_id, chunks: 0, skipped: true };
+      if (found?.document_id) { await enqueueScoringEmbeddingRecovery(db,params); return { documentId: found.document_id, chunks: 0, skipped: true }; }
     }
     const rows = await prepareChunkRows(db, {
       orgId: params.orgId, documentId, cleanText, sourceType: params.sourceType,
@@ -216,6 +217,7 @@ export async function ingestOne(db: SupabaseClient, params: IngestParams): Promi
     if (error) throw new Error(error.message);
     const result = Array.isArray(data) ? data[0] : data;
     if (!result?.document_id) throw new Error("Document commit did not return an identity");
+    await enqueueScoringEmbeddingRecovery(db,params);
     return { documentId: result.document_id, chunks: result.chunks, skipped: result.skipped };
   } finally {
     if (claimed) {
