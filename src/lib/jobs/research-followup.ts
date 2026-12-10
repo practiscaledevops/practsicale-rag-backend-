@@ -6,11 +6,17 @@ import type {ScopeFilters} from '@/lib/auth/scope';
 const reference=/\[Completed research job: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/gi;
 const changedScope=/\b(today|yesterday|tomorrow|latest|fresh|refresh|current|new calls?|ghl|crm|payroll|attendance|fines?|appointments?|20\d{2})\b|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b|\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b[^.!?\n]{0,60}\binstead\b|\b(?:instead|different|another|new)\b[^.!?\n]{0,60}\b(?:calls?|consultants?|teams?|clients?|prospects?|niche|industry|period|month|year|source|corpus|data)\b/i;
 function continuing(query:string):boolean{
- if(changedScope.test(query)||(/\b(compare|analy[sz]e|show|count|report|fetch|use|read)\b/i.test(query)&&/\b(?:last|this|past|previous|next)\s+(?:\d+\s+)?(?:days?|weeks?|months?|years?|hours?)\b/i.test(query)))return false;
+ const deliverable=requestedDeliverable(query);
+ // A coaching delivery date does not change the historical source cohort.
+ const plannedFuture=['coaching','writing','build'].includes(deliverable)&&/\bnext\s+(?:week|month)\b/i.test(query)&&/\b(?:plan|actions?|coaching|practice|role.play|training|review)\b/i.test(query)
+  &&!/\b(?:calls?|records?|data|cohort)\s+(?:from|in|during|dated)\s+next\s+(?:week|month)\b|\bnext\s+(?:week|month)(?:'s)?\s+(?:calls?|records?|data|cohort)\b/i.test(query);
+ const relativeSource=/\b(compare|analy[sz]e|show|count|report|fetch|use|read)\b/i.test(query)&&/\b(?:last|this|past|previous|next)\s+(?:\d+\s+)?(?:days?|weeks?|months?|years?|hours?)\b/i.test(query)&&!plannedFuture;
+ if(changedScope.test(query)||relativeSource)return false;
  const anchored=/\b(it|that|this|same|these|those|above|previous|earlier|completed|saved)\b/i.test(query);
  const edit=/\b(rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
- const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan)\b/i.test(query);
- return anchored&&(edit||analysis)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
+ const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan|correct|clarify|interpret|means?|denominator)\b/i.test(query);
+ const question=/^\s*(?:do|does|did|is|are|can|could|would|should|what)\b/i.test(query);
+ return anchored&&(edit||analysis||question)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
 }
 
 /** Walk only a bounded, uninterrupted chain of genuine follow-ups in the
@@ -57,10 +63,13 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
   if(old.error||!legacy||!sameScope(record(legacy.scope),scope)||!record(legacy.researchContext))throw Error('Legacy completed research is unavailable or outside your current access.');
  }
  const latestDeliverable=latestTask?requestedDeliverable(latestTask):'general';
- const needsWideContext=!!latestTask&&/\b(scores?|averages?|mean|median|rates?|phases?|duration|statistics?|distribution|compar(?:e|ison)|consultant[ -]?breakdown|quote|verbatim|draft|wording|sentences?|paragraphs?|previous answer)\b|\b(?:all|every|full)\s+(?:(?:canonical|source|qa|saved)\s+)*(?:groups?|judgments?|rankings?|themes?|concerns?)\b/i.test(latestTask);
- const focusAnalysis=latestDeliverable==='analysis'&&!!latestTask&&/\b(leading|top|main|primary|most common|focus(?:ed)?)\b/i.test(latestTask);
- const shortAdvisory=!!latestTask&&!needsWideContext&&(latestDeliverable==='coaching'||focusAnalysis)&&(answerWordLimit(latestTask)??Infinity)<=300;
- const focusedEdit=shortAdvisory||!!latestTask&&/\b(rewrite|revise|shorten|translate|polish|warmer|tone|voice[ -]?note|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(latestTask)&&!/\b(analy[sz]e|analysis|compare|comparison|new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
+ const contextTask=latestTask?.replace(/\b(?:do|does|did|would|could)\s+(?:this|that|it|these|those)\s+mean\b/gi,'interpret');
+ const needsWideContext=!!latestTask&&/\b(scores?|averages?|mean|median|rates?|phases?|duration|statistics?|distribution|compar(?:e|ison)|consultant[ -]?breakdown|quote|verbatim|draft|wording|sentences?|paragraphs?|previous answer)\b|\b(?:all|every|full)\s+(?:(?:canonical|source|qa|saved)\s+)*(?:groups?|judgments?|rankings?|themes?|concerns?)\b/i.test(contextTask??'');
+ const focusAnalysis=latestDeliverable==='analysis'&&!!latestTask&&/\b(leading|top|main|primary|strongest|recurring|most common|focus(?:ed)?)\b/i.test(latestTask);
+ const focusInterpretation=!!latestTask&&/\b(?:does|is|are|correct|clarify|interpret)\b/i.test(latestTask)&&/\b(?:mean|means|denominator|percent|percentage|correct)\b|%/i.test(latestTask);
+ const shortAdvisory=!!latestTask&&!needsWideContext&&(latestDeliverable==='coaching'||focusAnalysis||focusInterpretation)&&(answerWordLimit(latestTask)??Infinity)<=300;
+ const focusedWriting=latestDeliverable==='writing'&&!needsWideContext&&!!latestTask&&!/\b(new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
+ const focusedEdit=shortAdvisory||focusedWriting||!!latestTask&&/\b(rewrite|revise|shorten|translate|polish|warmer|tone|voice[ -]?note|make (?:it|this|that)|turn (?:it|this|that))\b/i.test(latestTask)&&!/\b(analy[sz]e|analysis|compare|comparison|new calls?|fresh|latest|current|all concerns|every concern|all rankings|all canonical)\b/i.test(latestTask);
  let research:Record<string,unknown>;
  if(projected&&focusedEdit){
   research={};

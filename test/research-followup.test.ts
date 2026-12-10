@@ -66,3 +66,10 @@ it.each(['Explain the mean score in this same analysis under 180 words.','Compar
  const synthesis={callEvidence:{coverage:{complete:true},statistics:{department:{meanScore:30.22},phases:[{name:'discovery',mean:4}]},canonicalRanking:{rows:[['other',3]]}},guidance:[],projectionCoverage:{version:2}};
  const answer=await readCompletedResearch(db({...row,result:{...row.result,synthesisEvidence:synthesis}}),'org','key','verified',id,scope,latest);expect(answer.completedDraft).toBe('Verified draft');expect(answer.research.statistics).toEqual(synthesis.callEvidence.statistics);expect(answer.research.canonicalRanking).toEqual(synthesis.callEvidence.canonicalRanking);expect(answer.projectionCoverage?.followupMode).toBe('bounded_analysis');
 });
+
+it.each(['Using the completed 200-call saved Scoring analysis, what is the strongest recurring closing blocker, how common is it, and what can we safely conclude? Keep it under 130 words.','Does that mean 62.5% of all 200 prospects objected to the price? Correct me in at most 80 words.','Using that same saved analysis, write a 60-second public-facing video script.'])('uses bounded focus for the browser task while retaining source denominators: %s',async task=>{
+ const synthesis={callEvidence:{coverage:{selectedCalls:200},sourceRoleRankings:{closingBlockers:{roleDenominator:48,selectedDenominator:200,groups:[{count:30}]}},sourceReportJudgments:{basis:'Saved QA'},qualifications:['Not buyer psychology'],canonicalRanking:{rows:Array(200).fill(['unrelated huge inventory',1])},statistics:{fullScores:'x'.repeat(15000)}},projectionCoverage:{version:2,basis:'saved_scoring_reports'}};
+ const out=await readCompletedResearch(db({...row,result:{...row.result,synthesisEvidence:synthesis}}),'org','key','verified',id,scope,task);
+ expect(out.research.sourceRoleRankings).toEqual(synthesis.callEvidence.sourceRoleRankings);expect(out.research.qualifications).toEqual(['Not buyer psychology']);expect(out.research).not.toHaveProperty('canonicalRanking');expect(out.projectionCoverage?.followupMode).toBe('focused_edit');
+ if(!task.includes('video script'))expect(out.completedDraft).toBeUndefined();
+});
