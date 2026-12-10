@@ -52,3 +52,25 @@ it('defaults verified timestamps, preserving strict unknown-time selection',()=>
  expect(parseCallReviewFilter('latest 80 company-wide calls')).toMatchObject({latest:true,latestCount:80,verifiedTimesOnly:true});
  expect(parseCallReviewFilter('latest 80 calls including unknown times')).toMatchObject({latest:true,verifiedTimesOnly:false});
 });
+
+
+it('keeps the original writing deliverable when Other replaces the call selection',async()=>{
+ const {businessFollowup}=await import('@/lib/connectors/business-followup');
+ const {needsCallResearchJob}=await import('@/lib/request-plan');
+ const original='Analyse my last 30 calls and help me create a video answering the most repetitive concern, with thumbnail text, a 5-minute video script and YouTube title.';
+ const answer='Use all Assisted Living calls by Kate Melody on December 8, 2026 instead of the last 30. Keep the requested title, thumbnail and 5-minute video script, anonymize prospects and do not invent guarantees.';
+ const history=[{role:'user',content:original},{role:'assistant',content:planCompanyRequest(original).clarification!}];
+ const resolved=businessFollowup(answer,[...history,{role:'user',content:answer}]);
+ expect(resolved).toContain('create a video answering the most repetitive concern');
+ expect(resolved).not.toContain('my last 30 calls');
+ expect(requestedDeliverable(resolved)).toBe('writing');expect(needsCallResearchJob(resolved)).toBe(true);
+ const filter=resolveReviewFilterWithHistory(resolved,history,{referenceDate:'2026-12-10',knownConsultants:['Kate Melody'],timeZone:'Asia/Karachi'});
+ expect(filter).toMatchObject({consultants:['Kate Melody'],date:'2026-12-08',practiceType:'Assisted Living'});
+ expect(filter.latest).toBeFalsy();
+});
+it('does not inherit a call analysis brief for an unrelated Other answer',async()=>{
+ const {resolveCallClarificationReply}=await import('@/lib/request-plan');
+ const original='Analyze my last 30 calls and create a video script';
+ const history=[{role:'user',content:original},{role:'assistant',content:planCompanyRequest(original).clarification!}];
+ expect(resolveCallClarificationReply('Write a general email about our new offer.',history)).toBe('Write a general email about our new offer.');
+});

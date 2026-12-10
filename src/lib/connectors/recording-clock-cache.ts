@@ -34,7 +34,7 @@ export async function preloadRecordingClocks(db:SupabaseClient,orgId:string,rows
     if(!Number.isFinite(Date.parse(value.recording_started_at)))continue;
     const clock={startedAt:new Date(value.recording_started_at).toISOString(),url:value.recording_url,recordingId:value.recording_id};
     if(!validRecordingForSource(row,clock))continue;
-    cache.set(row.document_id,{key:recordingSourceKey(row),value:clock});loaded++;
+    cache.set(row.document_id,{key:recordingSourceKey(row),value:clock,verifiedAt:new Date(value.verified_at).toISOString()});loaded++;
    }
   }catch{signal?.throwIfAborted();}
   }));

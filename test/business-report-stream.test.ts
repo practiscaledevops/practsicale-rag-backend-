@@ -1,3 +1,4 @@
+vi.mock('@/lib/chat-setup',()=>({loadChatSetup:async(orgId:string,tier?:string)=>{const {loadSettings}=await import('@/lib/settings');const {getActivePrompt}=await import('@/lib/prompts-db');const {getModel}=await import('@/lib/llm');const {resolveVerificationModel}=await import('@/lib/verification-model');const [{settings},groundingPrompt]=await Promise.all([loadSettings(orgId),getActivePrompt(orgId,'chat')]);const resolvedModel=await getModel(tier??settings.generation.defaultTier);return{settings,groundingPrompt,resolvedModel,resolvedVerifierModel:await resolveVerificationModel(resolvedModel.modelId,resolvedModel)};}}));
 import {it,expect,vi} from 'vitest';
 const m=vi.hoisted(()=>({access:vi.fn(),hour:vi.fn(),crm:vi.fn(),roster:vi.fn(),model:vi.fn()}));
 vi.mock('@/lib/auth/context',()=>({resolveContext:async()=>({orgId:'org',key:{id:crypto.randomUUID(),capabilities:['chat'],rate_limit_per_min:100,source_types:[],data_source_ids:[],collection_ids:[]}})}));

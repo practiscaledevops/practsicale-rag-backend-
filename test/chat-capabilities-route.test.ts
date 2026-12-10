@@ -1,3 +1,4 @@
+vi.mock('@/lib/chat-setup',()=>({loadChatSetup:async(orgId:string,tier?:string)=>{const {loadSettings}=await import('@/lib/settings');const {getActivePrompt}=await import('@/lib/prompts-db');const {getModel}=await import('@/lib/llm');const {resolveVerificationModel}=await import('@/lib/verification-model');const [{settings},groundingPrompt]=await Promise.all([loadSettings(orgId),getActivePrompt(orgId,'chat')]);const resolvedModel=await getModel(tier??settings.generation.defaultTier);return{settings,groundingPrompt,resolvedModel,resolvedVerifierModel:await resolveVerificationModel(resolvedModel.modelId,resolvedModel)};}}));
 vi.mock('@/lib/connectors/shared-source-read',()=>({sharedSourceRead:(_key:string,signal:AbortSignal,work:(signal:AbortSignal)=>Promise<unknown>)=>work(signal)}));
 import {readFileSync} from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -827,3 +828,5 @@ it('clarifies unparsed latest call selection before any source lookup or model',
  const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:'Write a video using the latest thirty company-wide calls'}]});
  expect(text).toContain('Which recent calls');expect(text).toContain('options');expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();
 });
+
+it('returns a clear retryable503 without generating when the current setup cannot be verified',async()=>{const {loadSettings}=await import('@/lib/settings');vi.mocked(loadSettings).mockRejectedValueOnce(new Error('private configuration details'));const {res,text}=await send([],{messages:[{role:'user',content:QUESTION}],capabilities:ALL_CAPS});expect(res.status).toBe(503);expect(res.headers.get('retry-after')).toBe('2');expect(text).toContain('Current company configuration could not be verified');expect(text).not.toContain('private configuration details');expect(m.streamText).not.toHaveBeenCalled();});

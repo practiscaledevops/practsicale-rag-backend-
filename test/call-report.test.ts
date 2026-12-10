@@ -48,3 +48,8 @@ describe("model-independent call reports", () => {
     expect(failure.complete).toBe(false); expect(failure.note).toContain("does not mean");
   });
 });
+
+it('labels latest reports as the current verified index and retains exclusions instead of implying global completeness',()=>{
+ const text=renderCallReport([{consultant:'Kate',prospect:'Verified',date:'2026-12-10',time:'09:00',startedAt:'2026-12-10T04:00:00Z',practice:'Home Care',score:66,band:null,outcome:'Not Closed',closingType:'Low Ticket',originalOutcome:'Follow Up',duration:10}],{isReview:true,latest:true,latestCount:1,verifiedTimesOnly:true},'Asia/Karachi',true,2,{policy:'current_verified_index',requested:1,checkedRecordingTimes:10,unknownTimesExcluded:3,olderRecordsNotInspected:0,indexedClockRecords:10,totalSourceRecords:13,unindexedAtOrAfterCutoff:2,sourceMetadataCheckedAt:'2026-12-10T05:00:00Z'});
+ expect(text).toContain('CURRENT source-matching verified recording-time index');expect(text).toContain('3 unverified or undated');expect(text).toContain('NOT an exact global latest ranking');expect(text).toContain('Latest CURRENT verified-index recording start: 2026-12-10T04:00:00Z');
+});

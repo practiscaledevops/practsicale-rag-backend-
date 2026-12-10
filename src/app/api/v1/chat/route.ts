@@ -1,6 +1,6 @@
+import {loadChatSetup} from '@/lib/chat-setup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
-import {resolveVerificationModel} from '@/lib/verification-model';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
@@ -95,14 +95,12 @@ import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
 import { creativeContextSchema, creativeInstruction, isCreativeRequest, wordingOverlap, prepareCreativeContext } from "@/lib/creative-quality";
 import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
-import { getModel } from "@/lib/llm";
 import { withModelRequest,abortableModelWork,boundedModelText } from "@/lib/model-runtime";
 import { cancellableBody } from "@/lib/cancellable-stream";
 import { generationParams, MODELS } from "@/lib/models-catalog";
 import { buildContext, buildAttachmentBlock, modeInstruction, outputInstruction, isSmallTalk, SMALLTALK_SYSTEM } from "@/lib/prompts";
 import { REASONING_ORDER_INSTRUCTION, MODE_LABELS, normalizeMode, modeDef } from "@/lib/work-modes";
 import { getActivePrompt } from "@/lib/prompts-db";
-import { loadSettings } from "@/lib/settings";
 import { runRetrieval } from "@/lib/pipeline";
 import { runOrchestratedRetrieval, heuristicIntent, capabilityGates, performanceAllowed, callReviewInScope, buildDateNote, type OrchestrationOutput } from "@/lib/orchestrator";
 import { metricEventRows } from "@/lib/performance-memory";
@@ -691,17 +689,15 @@ export async function POST(req: Request) {
     }});
   }
 
-  const settingsPromise = loadSettings(ctx.orgId);
-  const [{ settings }, groundingPrompt, resolvedModel] = await Promise.all([
-    settingsPromise,
-    getActivePrompt(ctx.orgId, "chat"),
-    effectiveTier ? getModel(effectiveTier) : settingsPromise.then(({ settings }) => getModel(settings.generation.defaultTier)),
-  ]);
-  const modelId = resolvedModel.modelId;
-  const provider = modelId.startsWith("claude") ? "anthropic" : "openai";
-  // Resolve an independent judge once; the user-selected writer remains unchanged.
-  const resolvedVerifierModel = await resolveVerificationModel(modelId,resolvedModel);
-  const verifierModel = resolvedVerifierModel.modelId;
+  let setup:Awaited<ReturnType<typeof loadChatSetup>>;
+  try{setup=await loadChatSetup(ctx.orgId,effectiveTier,req.signal);}catch{
+    if(req.signal.aborted)return new Response(null,{status:499});
+    return Response.json({error:'Current company configuration could not be verified. Please retry. No answer was generated.'},{status:503,headers:{...rateLimitHeaders(rl),'retry-after':'2'}});
+  }
+  const {settings,groundingPrompt,resolvedModel,resolvedVerifierModel}=setup;
+  const modelId=resolvedModel.modelId;
+  const provider=modelId.startsWith('claude')?'anthropic':'openai';
+  const verifierModel=resolvedVerifierModel.modelId;
   const shouldDetectLearning = settings.features.learningDetection && gates.learning && looksLikeLearning(query);
   const backendSetupMs = Date.now() - startedAt;
 
@@ -775,7 +771,7 @@ export async function POST(req: Request) {
         latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
         if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||(!latestFilter.verifiedTimesOnly&&(latestEvidence.undated??0)>0)){
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
-          const latestText=latestEvidence.complete!==false&&latestEvidence.scorecard.length===0?'No calls match the requested consultant and filters in the authorized roster. No script or objections were inferred. Please check the name or change the filters.':latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated);
+          const latestText=latestEvidence.complete!==false&&latestEvidence.scorecard.length===0?'No calls match the requested consultant and filters in the authorized roster. No script or objections were inferred. Please check the name or change the filters.':latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated,latestEvidence.selectionStats);
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[]});return;
         }
@@ -852,7 +848,7 @@ export async function POST(req: Request) {
             report = await fetchCallsByFilter(db, ctx.orgId, filter, { maxCalls: 0, maxTokens: 0, timeZone, metadataOnly: true });
           }
         }
-        const text = report ? renderCallReport(report.scorecard, filter, timeZone, report.complete !== false, report.undated)
+        const text = report ? renderCallReport(report.scorecard, filter, timeZone, report.complete !== false, report.undated,report.selectionStats)
           : "I couldn't run a complete structured call lookup with the current permissions, source selection or date filter. Missing retrieved records do not mean there were zero calls. Specify a date or consultant, and use the Consultant calls scope if your access permits.";
         dataStream.writeData({ type: "call_review", count: report?.totalMatched ?? 0, note: report?.note ?? null, filter: { date: filter.date ?? null, dateFrom: filter.dateFrom ?? null, dateTo: filter.dateTo ?? null, consultants: filter.consultants ?? null, practiceType: filter.practiceType ?? null, ticketCategory: filter.ticketCategory ?? null, crmStatus: filter.crmStatus ?? null, originalOutcome: filter.originalOutcome ?? null }, timeZone });
         dataStream.write(formatDataStreamPart("text", text));

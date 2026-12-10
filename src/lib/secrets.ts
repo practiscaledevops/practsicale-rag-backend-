@@ -1,3 +1,4 @@
+import {configurationRead} from '@/lib/configuration-read';
 import {inFlightRead} from '@/lib/connectors/inflight-read';
 // Provider API-key store — lets a super-admin set/rotate OpenAI, Anthropic,
 // Cohere and Exa (link capture, see ingest-adapters/exa.ts) keys from the
@@ -86,21 +87,22 @@ async function readProviderKey(provider:Provider,epoch:number):Promise<string|un
   const hit = cache.get(provider);
   if (hit && now - hit.at < TTL_MS) return hit.value ?? envKey(provider);
 
-  let value: string | null = null;
+  let value: string | null = null;let authoritative=isDemo();
   if (!isDemo()) {
     try {
-      const { data } = await supabaseAdmin()
+      const { data,error } = await configurationRead(2500,signal=>supabaseAdmin()
         .from("provider_secrets")
         .select("ciphertext")
         .eq("provider", provider)
-        .maybeSingle();
+        .abortSignal(signal).maybeSingle());
+      if(error)throw error;authoritative=true;
       const ct = (data as { ciphertext?: string } | null)?.ciphertext;
       if (ct) value = decrypt(ct);
     } catch {
       /* fall through to env */
     }
   }
-  if((epochs.get(provider)??0)===epoch)cache.set(provider, { value, at: now });
+  if(authoritative&&(epochs.get(provider)??0)===epoch)cache.set(provider, { value, at: now });
   return value ?? envKey(provider);
 }
 
@@ -111,8 +113,7 @@ function envKey(provider: Provider): string | undefined {
 
 /** Invalidate the in-process cache for a provider (after a write). */
 export function bustProviderCache(provider?: Provider): void {
-  if (provider) cache.delete(provider);
-  else cache.clear();
+  for(const item of provider?[provider]:PROVIDERS){cache.delete(item);epochs.set(item,(epochs.get(item)??0)+1);}
 }
 
 // ---- admin operations -----------------------------------------------------
@@ -191,3 +192,6 @@ export async function providerKeyFingerprint(): Promise<string> {
   const keys = await Promise.all(PROVIDERS.map((p) => getProviderKey(p)));
   return createHash("sha256").update(keys.map((k) => k ?? "").join("|")).digest("hex").slice(0, 12);
 }
+
+/** Server-only: ciphertext from the current service-role setup snapshot. */
+export function resolveSnapshotProviderKey(provider:Provider,ciphertext:string|null|undefined):string|undefined{return (ciphertext?decrypt(ciphertext):null)??envKey(provider);}

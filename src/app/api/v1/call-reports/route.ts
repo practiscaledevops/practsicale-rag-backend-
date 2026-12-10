@@ -65,7 +65,7 @@ export async function POST(req: Request) {
       const roster = await fetchCallsByFilter(db, ctx.orgId, filter, { maxCalls: 0, maxTokens: 0, metadataOnly: true, timeZone });
       if (roster.complete === false) throw Error("Incomplete call roster");
       const after = await revision();
-      if (after.version === current.version) return Response.json({ ...current, content: renderCallReport(roster.scorecard, filter, timeZone, true, roster.undated), count: roster.totalMatched, undated: roster.undated ?? 0, filter, timeZone, checkedAt: new Date().toISOString() }, { headers });
+      if (after.version === current.version) return Response.json({ ...current, content: renderCallReport(roster.scorecard, filter, timeZone, true, roster.undated,roster.selectionStats), count: roster.totalMatched, undated: roster.undated ?? 0, filter, timeZone, checkedAt: new Date().toISOString() }, { headers });
       current = after;
     }
     throw Error("Call roster changed during read");

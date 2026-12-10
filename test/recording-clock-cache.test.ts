@@ -31,7 +31,7 @@ it('never saves null/scheduled/arbitrary source clocks and inserts verified fact
 });
 it('keeps the 200-source-fetch ceiling for true misses, not cached candidates',async()=>{
  const rows=Array.from({length:1001},(_,i)=>row('call-'+i)),db=database(rows.slice(0,1000).map((r,i)=>cached(r,i)));
- const result=await latestRecordingRows(db as any,'org',rows,undefined,1000,true);expect(result.selectionComplete).toBe(true);expect(result.rows).toHaveLength(1000);expect(m.fetch).toHaveBeenCalledTimes(1);
+ const result=await latestRecordingRows(db as any,'org',rows,undefined,1000,true);expect(result.selectionComplete).toBe(true);expect(result.rows).toHaveLength(1000);expect(m.fetch).not.toHaveBeenCalled();expect(result.selectionStats).toMatchObject({policy:'current_verified_index',unknownTimesExcluded:1});
  m.fetch.mockClear();const misses=await latestRecordingRows(database([]) as any,'org',rows.slice(0,201),undefined,201,true);expect(misses.selectionComplete).toBe(false);expect(m.fetch).not.toHaveBeenCalled();
 });
 it('canonical link order and URL variants do not create incompatible clock identity',()=>{
@@ -41,4 +41,29 @@ it('canonical link order and URL variants do not create incompatible clock ident
 it('migration enables RLS, grants only service access and denies update of immutable clocks',()=>{
  const sql=readFileSync(new URL('../supabase/migrations/20261210091555_scoring_recording_clock_cache.sql',import.meta.url),'utf8');
  expect(sql).toContain('enable row level security');expect(sql).toContain('from public,anon,authenticated');expect(sql).toContain('grant select,insert,delete');expect(sql).not.toMatch(/grant[^;]*update/i);expect(sql).toContain('foreign key(org_id,document_id)');
+});
+
+it('uses only the current verified index when enough facts exist, explicitly excluding newer unindexed membership',async()=>{
+ const rows=Array.from({length:1000},(_,i)=>row('call-'+i)),newer={...row('newer'),metadata:{...row('newer').metadata,call_date:'2026-12-11'}},db=database(rows.map((r,i)=>cached(r,i)));
+ const result=await latestRecordingRows(db as any,'org',[newer,...rows],undefined,1000,true);
+ expect(result.rows).toHaveLength(1000);expect(m.fetch).not.toHaveBeenCalled();
+ expect(result.selectionStats).toMatchObject({policy:'current_verified_index',totalSourceRecords:1001,indexedClockRecords:1000,unknownTimesExcluded:1,unindexedAtOrAfterCutoff:1});
+ expect(result.selectionStats?.clockEvidenceCheckedFrom).toBe('2026-12-10T05:00:00.000Z');
+});
+it('does not use the verified-index shortcut when unknown-time records must remain candidates',async()=>{
+ const a=row('a'),b=row('b'),db=database([cached(a)]);
+ const result=await latestRecordingRows(db as any,'org',[a,b],undefined,1,false);
+ expect(m.fetch).toHaveBeenCalledTimes(1);expect(result.rows.map(row=>row.document_id)).toContain('b');
+ expect(result.selectionStats?.policy).toBeUndefined();
+});
+it('retains all verified ties at the Nth boundary instead of arbitrarily dropping a record',async()=>{
+ const rows=[row('a'),row('b'),row('c')],db=database([cached(rows[0],10),cached(rows[1],5),cached(rows[2],5)]);
+ const result=await latestRecordingRows(db as any,'org',rows,undefined,2,true);
+ expect(result.rows).toHaveLength(3);expect(result.selectionStats?.requested).toBe(2);expect(m.fetch).not.toHaveBeenCalled();
+});
+
+it('invalidates a changed source revision before the index shortcut',async()=>{
+ const original=row('a'),changed={...original,metadata:{...original.metadata,source_updated_at:'changed'}},entry=cached(original),cache=new Map([[original.document_id,{key:recordingSourceKey(original),value:{startedAt:entry.recording_started_at,url:entry.recording_url,recordingId:entry.recording_id}}]]);
+ const result=await latestRecordingRows(database([entry]) as any,'org',[changed],cache,1,true);
+ expect(m.fetch).toHaveBeenCalledTimes(1);expect(result.rows).toHaveLength(0);expect(result.selectionStats?.policy).toBeUndefined();
 });

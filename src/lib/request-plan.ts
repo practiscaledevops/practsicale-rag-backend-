@@ -89,7 +89,14 @@ export function resolveCallClarificationReply(query:string,history:readonly {rol
  if(/which consultant|whose calls|company.wide call library/i.test(question)&&/\bmy\b/i.test(original)){
   if(/^(?:all|company[ -]wide|our company|company library)(?:\s+calls?)?[.! ]*$/i.test(query))return original.replace(/\bmy\b/gi,'the company-wide');
   if(/^(?:(?:all|the)\s+)?(?:consultants?\s+(?:ht|lt)|(?:high[ -]ticket|low[ -]ticket|ht|lt)(?:\s+consultant)?(?:\s+calls)?)$/i.test(query)||/^all (?:high|low)[ -]ticket consultant calls$/i.test(query))return original.replace(/\bmy\b/gi,/\b(?:ht|high[ -]ticket)\b/i.test(query)?'the company-wide high-ticket':'the company-wide low-ticket');
-  if(/^[a-z][a-z .'-]{1,70}[.! ]*$/i.test(query)&&!/^\s*(yes|no|okay|thanks)\b/i.test(query))return original.replace(/\bmy\b/gi,query.trim().replace(/[.!]+$/,'')+"'s");
+  // A custom answer can replace the selection while retaining the original
+  // deliverable. Requiring a recognized pending clarification plus an explicit
+  // call scope prevents unrelated later requests inheriting the old task.
+  if(/\b(?:calls?|transcripts?)\b/i.test(query)&&/\b(?:use|analy[sz]e|select|all|every|by|from|on|between)\b/i.test(query)){
+   const brief=original.replace(/\bmy\s+(?:last|latest|newest|most recent|aakhri|akhri)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?(?:[a-z][a-z-]*\s+){0,8}calls?\b/gi,'the selected calls');
+   return brief+'\nCall selection supplied by the user (replaces earlier selection): '+query;
+  }
+  if(/^[a-z][a-z .'-]{1,70}[.! ]*$/i.test(query)&&!/^\s*(yes|no|okay|thanks|write|create|draft|explain|show|tell|give|build|generate|stop|cancel)\b/i.test(query))return original.replace(/\bmy\b/gi,query.trim().replace(/[.!]+$/,'')+"'s");
  }
  return query;
 }

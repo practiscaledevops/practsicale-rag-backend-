@@ -1,4 +1,4 @@
-import {canonicalRecordingLinks,recordingSourceKey,preloadRecordingClocks,saveRecordingClock} from './recording-clock-cache';
+import {canonicalRecordingLinks,recordingSourceKey,preloadRecordingClocks,saveRecordingClock,validRecordingForSource} from './recording-clock-cache';
 import {abortableModelWork} from '@/lib/model-runtime';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {guardedFetch} from '@/lib/ingest-adapters/fetch';
@@ -7,7 +7,9 @@ import {parseFathomUrl} from '@/lib/ingest-adapters/fathom';
 import {recordedCallDate,validCallDate} from '@/lib/call-dates';
 export type CallRecord={document_id:string;metadata:Record<string,unknown>};
 export type RecordingTime={startedAt:string;url:string;recordingId:string};
-export type RecordingCache=Map<string,{key:string;value:RecordingTime|null}>;
+export type RecordingCache=Map<string,{key:string;value:RecordingTime|null;verifiedAt?:string}>;
+export type RecordingSelectionStats={requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number;policy?:'current_verified_index';indexedClockRecords?:number;totalSourceRecords?:number;unindexedAtOrAfterCutoff?:number;sourceMetadataCheckedAt?:string;clockEvidenceCheckedFrom?:string;clockEvidenceCheckedThrough?:string};
+
 /** Only the recording clock is evidence of occurrence. call.started_at can be scheduled time. */
 export function parseRecordingTime(html:string):Omit<RecordingTime,'url'>|null{
  try{const raw=html.match(/\bdata-page="([^"]+)"/)?.[1];if(!raw)return null;const call=JSON.parse(decodeEntities(raw)).props?.call;const value=call?.recording?.started_at;
@@ -29,11 +31,29 @@ async function readTime(db:SupabaseClient,orgId:string,row:CallRecord,signal?:Ab
  return {...time,url:urls[0]};}catch{return null;}
 }
 /** Rank actual instants; retain unresolved calls whose date could still place them later. No import timestamps. */
-export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1,verifiedOnly=false,signal?:AbortSignal){
+export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache=new Map(),count=1,verifiedOnly=false,signal?:AbortSignal):Promise<{rows:CallRecord[];cache:RecordingCache;selectionComplete:boolean;selectionStats?:RecordingSelectionStats}>{
  signal?.throwIfAborted();
  await preloadRecordingClocks(db,orgId,rows,cache,signal);
  const dated=rows.filter(r=>recordedCallDate(r.metadata));
  const days=[...new Set(dated.map(r=>recordedCallDate(r.metadata)!))].sort().reverse();
+ // A verified-only request selects the current source-matching verified index.
+ // Unknown/unindexed records are explicitly outside this policy, not zero calls
+ // or proof of an exact global latest ranking. Never re-fetch every unresolved
+ // recording on the interactive path when the index already satisfies N.
+ if(verifiedOnly){
+  const indexed=dated.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.key===recordingSourceKey(row)&&entry.value&&validRecordingForSource(row,entry.value)?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
+  if(indexed.length>=count){
+   indexed.sort((a,b)=>Date.parse(b.time.startedAt)-Date.parse(a.time.startedAt));
+   const threshold=Date.parse(indexed[count-1].time.startedAt),indexedIds=new Set(indexed.map(entry=>entry.row.document_id));
+   const selected=indexed.filter(entry=>Date.parse(entry.time.startedAt)>=threshold);
+   const evidenceChecks=indexed.flatMap(entry=>entry.verifiedAt?[entry.verifiedAt]:[]).sort();
+   const unindexed=rows.filter(row=>!indexedIds.has(row.document_id));
+   const unindexedAtOrAfterCutoff=unindexed.filter(row=>{const date=recordedCallDate(row.metadata);return !date||Date.parse(date+'T00:00:00Z')+36*3600000>=threshold;}).length;
+   const selectionStats:RecordingSelectionStats={requested:count,checkedRecordingTimes:indexed.length,unknownTimesExcluded:unindexed.length,olderRecordsNotInspected:0,policy:'current_verified_index',indexedClockRecords:indexed.length,totalSourceRecords:rows.length,unindexedAtOrAfterCutoff,sourceMetadataCheckedAt:new Date().toISOString(),clockEvidenceCheckedFrom:evidenceChecks[0],clockEvidenceCheckedThrough:evidenceChecks.at(-1)};
+   return {rows:selected.map(({row,time})=>({...row,metadata:{...row.metadata,call_started_at:time.startedAt,call_time_basis:'fathom_recording',call_time_source_url:time.url,call_time_recording_id:time.recordingId}})),cache,selectionComplete:true,selectionStats};
+  }
+ }
+
  if(!days.length)return {rows:[],cache,selectionComplete:true};
  const times=new Map<string,RecordingTime|null>();
  const ranked=()=>[...times.values()].flatMap(t=>t?[Date.parse(t.startedAt)]:[]).sort((a,b)=>b-a);

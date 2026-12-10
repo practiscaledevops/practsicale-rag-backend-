@@ -1,3 +1,5 @@
+import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
+import type {RecordingSelectionStats} from '@/lib/connectors/scoring-call-time';
 import {routingIntentText} from '@/lib/routing-intent';
 import { isLatestCallRequest, describeFilter, looksLikeReview, normalizeCallReportQuery, isOperationalClientReport, isCallCountRequest, isCallReportCreationRequest, isCallReportFilterFollowUp, type ReviewHistoryTurn, type ScorecardRow, type CallReviewFilter } from "@/lib/call-review";
 import { consultantSummaryContext } from "@/lib/call-report-summary";
@@ -22,7 +24,8 @@ export function wantsStructuredCallReport(query: string, history: ReviewHistoryT
     (!/\b(create|generate)\b/i.test(q) || isCallReportCreationRequest(q));
 }
 const cell = (v: unknown) => String(v ?? "Unknown").replace(/[\r\n]/g, " ").replace(/\|/g, "\\|");
-export function renderCallReport(rows: ScorecardRow[], filter: CallReviewFilter, timeZone: string, complete = true, undated = 0): string {
+export function renderCallReport(rows: ScorecardRow[], filter: CallReviewFilter, timeZone: string, complete = true, undated = 0, selectionStats?:RecordingSelectionStats): string {
+  const coverage=verifiedIndexCoverage(selectionStats);
   const label = `${describeFilter(filter)} · ${timeZone}`;
   if (!complete) return `I couldn't verify the complete call roster for ${label} because the database read was incomplete. This does not mean there were zero calls. Please retry the report.`;
   if (filter.closingCountOnly) {
@@ -34,6 +37,7 @@ export function renderCallReport(rows: ScorecardRow[], filter: CallReviewFilter,
     return [
       "**" + rows.length + " closed call records** (" + breakdown.join(", ") + ") · " + label + ".",
       "The scoring records don’t include deal amounts, so they can verify the count of closed calls only.",
+      ...(coverage?[coverage]:[]),
       ...(undated ? [undated + " closed call records lack a recorded CRM outcome date and are excluded."] : []),
     ].join("\n\n");
   }
@@ -45,8 +49,8 @@ export function renderCallReport(rows: ScorecardRow[], filter: CallReviewFilter,
   const pending = rows.filter(row => row.indexingPending).length;
   return [
     `## Call report — ${label}`, `${rows.length} ${rows.length === 1 ? "call" : "calls"} in the Brain's matching roster. Current CRM status and ticket classifications are shown separately from original call outcomes.`,
-    dateNote,
-    ...(filter.latest?[rows.length===(filter.latestCount??1)&&rows.every(row=>row.startedAt)?`Latest verified recording start: ${rows[0].startedAt}. Selected ${rows.length} call record(s). Recording evidence: ${rows[0].callTimeSource}. ${undated} undated record(s) cannot be ranked.`:`${(filter.latestCount??1)===1?'A single latest call':`The exact latest ${filter.latestCount} call set`} is not established: missing times or tied recording starts remain. ${undated} undated record(s) cannot be ranked.`]:[]),
+    dateNote, ...(coverage?[coverage]:[]),
+    ...(filter.latest?[rows.length===(filter.latestCount??1)&&rows.every(row=>row.startedAt)?`${coverage?"Latest CURRENT verified-index recording start":"Latest verified recording start"}: ${rows[0].startedAt}. Selected ${rows.length} call record(s). Recording evidence: ${rows[0].callTimeSource}. ${undated} undated record(s) cannot be ranked.`:`${(filter.latestCount??1)===1?'A single latest call':`The exact latest ${filter.latestCount} call set`} is not established: missing times or tied recording starts remain. ${undated} undated record(s) cannot be ranked.`]:[]),
     ...(filter.dateBasis === "outcome" ? [`**Client names:** ${[...new Set(rows.map(r => cell(r.prospect || "Unknown")))].join(", ")}.`, "One row per call record; repeated calls to a client are not additional clients."] : []),
     ...(pending ? [`${pending} newly received ${pending === 1 ? "call is" : "calls are"} listed with live status and ticket fields. Full report and transcript analysis are still indexing; they are not yet ready for content analysis.`] : []),
     "### Consultant-wise Summary", summary, "",

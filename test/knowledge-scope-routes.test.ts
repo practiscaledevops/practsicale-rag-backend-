@@ -1,3 +1,4 @@
+vi.mock('@/lib/chat-setup',()=>({loadChatSetup:async(orgId:string,tier?:string)=>{const {loadSettings}=await import('@/lib/settings');const {getActivePrompt}=await import('@/lib/prompts-db');const {getModel}=await import('@/lib/llm');const {resolveVerificationModel}=await import('@/lib/verification-model');const [{settings},groundingPrompt]=await Promise.all([loadSettings(orgId),getActivePrompt(orgId,'chat')]);const resolvedModel=await getModel(tier??settings.generation.defaultTier);return{settings,groundingPrompt,resolvedModel,resolvedVerifierModel:await resolveVerificationModel(resolvedModel.modelId,resolvedModel)};}}));
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // GET /api/v1/collections (scopes advertised per key) and POST /api/v1/chat

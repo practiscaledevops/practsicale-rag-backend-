@@ -1,3 +1,4 @@
+import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import {includeUnknownCallTimes} from '@/lib/request-plan';
 import {latestCallCount,resolveCallClarificationReply} from '@/lib/request-plan';
 // Structured "call review" retrieval — the EXHAUSTIVE path for a request that
@@ -30,7 +31,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { RetrievedChunk } from "@/lib/retrieval";
 import { callStatusLabel, closingTypeLabel, originalOutcomeLabel, callSequenceLabel } from "@/lib/call-status";
 import { DEFAULT_TIME_ZONE, localDate, localDateTime, resolveTimeZone, zonedDayBoundsUTC } from "@/lib/timezone";
-import {latestRecordingRows,type RecordingCache} from "@/lib/connectors/scoring-call-time";
+import {latestRecordingRows,type RecordingCache,type RecordingSelectionStats} from "@/lib/connectors/scoring-call-time";
 import { recordedCallDate, recordedCallStart, outcomeTimestamp } from "@/lib/call-dates";
 
 // ---------------------------------------------------------------------------
@@ -1041,7 +1042,7 @@ export async function fetchCallsByFilter(
   orgId: string,
   filter: CallReviewFilter,
   opts: { maxCalls: number; maxTokens: number; timeZone?: string; metadataOnly?: boolean; signal?: AbortSignal; recordingTimes?:RecordingCache }
-): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow>;recordingTimes?:RecordingCache;selectionStats?:{requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number} }> {
+): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow>;recordingTimes?:RecordingCache;selectionStats?:RecordingSelectionStats }> {
   const timeZone = resolveTimeZone(opts.timeZone);
 
 
@@ -1070,7 +1071,7 @@ export async function fetchCallsByFilter(
     }
     if (!complete) return { chunks: [], callCount: 0, note: "The call roster exceeded the report limit. Narrow the date range; this is not a complete count.", scorecard: [], totalMatched: 0, complete: false };
     let recordingTimes=opts.recordingTimes;
-    let selectionStats:{requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number}|undefined;
+    let selectionStats:RecordingSelectionStats|undefined;
     if(filter.latest){
       undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
       const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;
@@ -1089,7 +1090,7 @@ export async function fetchCallsByFilter(
     if (totalMatched === 0) {
       return { chunks: [], callCount: 0, note: `No calls found for ${describeFilter(filter)} in the Brain.`, scorecard: [], totalMatched: 0, complete: true, undated, documentIds: [], scorecardByDocument: cardByDoc };
     }
-    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: filter.latest ? `${scorecard.filter(r=>r.startedAt).length} selected call(s) have verified recording-start times. Missing times remain unresolved candidates; import and scheduled times are never used. ${undated} undated record(s) cannot be ranked.` : null, scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc,recordingTimes,selectionStats };
+    if (opts.metadataOnly) return { chunks: [], callCount: 0, note: verifiedIndexCoverage(selectionStats)??(filter.latest ? `${scorecard.filter(r=>r.startedAt).length} selected call(s) have verified recording-start times. Missing times remain unresolved candidates; import and scheduled times are never used. ${undated} undated record(s) cannot be ranked.` : null), scorecard, totalMatched, complete: true, undated, documentIds: orderedDocs, scorecardByDocument: cardByDoc,recordingTimes,selectionStats };
 
     // 2) Full chunks for the chosen calls only, in reading order (created_at ASC
     //    = summary → body by timestamp). Select just the pipeline's fields — never
@@ -1137,13 +1138,13 @@ export async function fetchCallsByFilter(
     // Note from the AUTHORITATIVE total match count (query 1), which sees calls
     // beyond the ones we fetched in full.
     const pending = scorecard.filter(row => row.indexingPending).length;
-    const note = [
+    const note = [verifiedIndexCoverage(selectionStats),
       ...(pending ? [`${pending} newly received call(s) have live metadata but transcript analysis is not ready. Do not infer their conversation content or claim to have analyzed them.`] : []),
       totalMatched > assembled.callCount
         ? `Showing ${assembled.callCount} of ${totalMatched} matching calls (the largest set that fits); ask for a specific consultant or a narrower window for the rest.`
         : null,
     ].filter(Boolean).join("\n") || null;
-    return { chunks: assembled.chunks, callCount: assembled.callCount, note, scorecard, totalMatched,recordingTimes };
+    return { chunks: assembled.chunks, callCount: assembled.callCount, note, scorecard, totalMatched,recordingTimes,selectionStats,undated };
   } catch (e) {
     console.error("[call-review] fetch error:", e instanceof Error ? e.message : e);
     return { chunks: [], callCount: 0, note: "The call database could not be read. This does not mean there were zero calls.", scorecard: [], totalMatched: 0, complete: false };

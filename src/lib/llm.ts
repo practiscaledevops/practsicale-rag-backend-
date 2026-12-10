@@ -71,7 +71,7 @@ function openAIModel(id: string, apiKey?: string): LanguageModelV1 {
 }
 
 /** Resolve a concrete model id from a tier name, an explicit id, or the default. */
-function resolveId(tierOrId?: string): string {
+export function resolveModelId(tierOrId?: string): string {
   if (isTier(tierOrId)) return TIER_ENV[tierOrId];
   if (tierOrId) return tierOrId; // explicit model id
   return TIER_ENV.recommended;
@@ -83,24 +83,17 @@ function resolveId(tierOrId?: string): string {
  * admin can rotate keys from the UI without a redeploy. Async because it reads
  * the resolved key.
  */
-export async function getModel(tierOrId?: string) {
-  const id = resolveId(tierOrId);
-  if (id.startsWith("claude")) {
-    const apiKey = await getProviderKey("anthropic");
-    return boundModel(guardSamplingParams(createAnthropic({ apiKey })(id)));
-  }
-  const apiKey = await getProviderKey("openai");
-  // The v1 provider defaults to OpenAI-compatible mode, which omits
-  // stream_options.include_usage. Official OpenAI streams then have NaN token
-  // counts: metering inserts fail and the spoke records zero usage/cost.
-  return boundModel(openAIModel(id, apiKey));
+export function modelWithProviderKey(tierOrId:string|undefined,apiKey:string|undefined){
+ const id=resolveModelId(tierOrId);
+ return boundModel(id.startsWith('claude')?guardSamplingParams(createAnthropic({apiKey})(id)):openAIModel(id,apiKey));
 }
+export async function getModel(tierOrId?:string){const id=resolveModelId(tierOrId);return modelWithProviderKey(id,await getProviderKey(id.startsWith('claude')?'anthropic':'openai'));}
 
 // ---- Env-only variants (kept for callers/scripts that don't resolve DB keys) ----
 
 /** Resolve a model from a tier name, an explicit model id, or the default (env keys). */
 export function modelForTier(tierOrId?: string) {
-  return model(resolveId(tierOrId));
+  return model(resolveModelId(tierOrId));
 }
 
 /** Choose a provider model by id using the default (env) credentials. */

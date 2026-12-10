@@ -35,3 +35,12 @@ it('stores conversation metadata without treating it as an access grant',async()
  const r=await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402',conversationId,originTurnId:'turn-1'}));
  expect(r.status).toBe(201);expect(m.create.mock.calls[0][0].params).toMatchObject({conversationId,originTurnId:'turn-1',requesterEmail:'verified@example.com'});
 });
+
+it('previews1000 current-index calls with explicit membership/age limitations and no paid start',async()=>{
+ const card={consultant:'Kate Melody'},ids=Array.from({length:1000},(_,i)=>String(i));
+ m.roster.mockResolvedValueOnce({complete:true,documentIds:ids,scorecard:ids.map(()=>card),scorecardByDocument:new Map(ids.map(id=>[id,card])),selectionStats:{policy:'current_verified_index',requested:1000,indexedClockRecords:1200,totalSourceRecords:2688,unknownTimesExcluded:1488,unindexedAtOrAfterCutoff:100,sourceMetadataCheckedAt:'2026-12-10T09:00:00Z',clockEvidenceCheckedFrom:'2026-12-10T08:00:00Z',clockEvidenceCheckedThrough:'2026-12-10T08:59:00Z'}});
+ const response=await POST(request({query:'Analyze the latest1000 company-wide calls and write a video'.replace('latest1000','latest 1000')}));
+ expect(response.status).toBe(200);const preview=(await response.json()).preview;
+ expect(preview.calls).toBe(1000);expect(preview.selectionLimitation).toContain('CURRENT verified recording-time index');expect(preview.selectionLimitation).toContain('1488 unverified or undated');expect(preview.selectionLimitation).toContain('NOT an exact global');
+ expect(m.create).not.toHaveBeenCalled();expect(m.dispatch).not.toHaveBeenCalled();expect(m.access).toHaveBeenCalledOnce();
+});
