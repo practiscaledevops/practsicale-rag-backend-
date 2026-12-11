@@ -60,7 +60,7 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
     return { reports: ['payroll'], ...ticketEarningsDates(query, timeZone, earningsContext) };
   }
   const reports = new Set<PayrollReport>();
-  const headcount = !/\b(top|best|highest|ranking|rank|leading)\b/i.test(query) && /\b(how many|number of|count|list|names|who|current|active)\b/i.test(query) && /\b(setters?|consultants?|closers?|employees?|people|staff)\b/i.test(query) && !/\b(closed|closings|sales|appointments|show[ -]?rate|show[ -]?ups?|calls|dials|attendance|absent|lateness)\b/i.test(query);
+  const headcount = !/\b(top|best|highest|ranking|rank|leading)\b/i.test(query) && /\b(how many|number of|count|list|names?|who|current|active)\b/i.test(query) && /\b(setters?|consultants?|closers?|employees?|people|staff)\b/i.test(query) && !/\b(closed|closings|sales|appointments|show[ -]?rate|show[ -]?ups?|calls|dials|attendance|absent|lateness)\b/i.test(query);
   if (headcount) reports.add('people');
   if (/\b(fines?|deductions?|penalt(?:y|ies))\b/i.test(query)) reports.add('fines');
   if (/\b(bonuses|bonus)\b/i.test(query)) reports.add('bonuses');

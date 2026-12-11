@@ -37,3 +37,17 @@ it('does not widen a named unknown closing request to company data',()=>{expect(
 
 it('compacts a named source-scoped closing total to its word cap and retains the reported count separately',()=>{const data={...namedSales.data,consultants:[{label:'Adrian Cole',booked:0,showed:0,happened:0,closings:2,usd_minor:100000}]};const answer=renderPayrollFacts('Adrian total closings in November. Under 100 words.',{...namedSales,data})!;expect(answer.trim().split(/\s+/).length).toBeLessThan(100);expect(answer).toContain('1 sales rows');expect(answer).toContain('Payroll reports 2 closings');expect(answer).toContain('does not reconcile');expect(answer).not.toContain('Client A');expect(answer).toContain('exact closing dates remain unknown');});
 it('honors even an infeasible one-word cap by clarifying instead of cutting a factual answer',()=>{expect(renderPayrollFacts('Adrian total closings. Under 2 words.',namedSales)).toBe('Clarify?');});
+
+it.each(['and how many consultants do we have give me the name','How many active consultants? Give me their names.','Give me the consultant name'])('answers both role count and singular/plural requested names: %s',query=>{
+ const answer=renderPayrollFacts(query,{...base,report:'people',data:{active:3,people:[{name:'Kate Melody',role:'consultant',status:'active'},{name:'Adrian Cole',role:'consultant',status:'active'},{name:'Ryan Carter',role:'setter',status:'active'},{name:'Former Consultant',role:'consultant',status:'inactive'}]}})!;
+ expect(answer).toContain('| consultant | 2 |');expect(answer).toContain('| Name | Sales role |');expect(answer).toContain('| Kate Melody | consultant |');expect(answer).toContain('| Adrian Cole | consultant |');expect(answer).not.toContain('Ryan Carter');expect(answer).not.toContain('Former Consultant');expect(answer).toContain('Total active people across all roles: **3**');
+});
+it('keeps a count-only people request concise',()=>{
+ const answer=renderPayrollFacts('how many consultants do we have',{...base,report:'people',data:{active:1,people:[{name:'Kate Melody',role:'consultant',status:'active'}]}})!;
+ expect(answer).toContain('| consultant | 1 |');expect(answer).not.toContain('Kate Melody');
+});
+
+it('routes a singular consultant-name request to the people roster instead of sales',async()=>{
+ const {planPayrollReports}=await import('@/lib/connectors/payroll-live');
+ expect(planPayrollReports('Give me the consultant name','Asia/Karachi')?.reports).toEqual(['people']);
+});

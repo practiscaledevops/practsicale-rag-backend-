@@ -158,7 +158,7 @@ function renderPayrollFactsBody(query:string,source:PayrollFactSource,options:Pa
     const counts=roles.length?roles:['setter','consultant','closer','manager','qa'];
     let text=table(['Current active role','People'],counts.map(r=>[r,people.filter(p=>p.role===r).length]));
     text+='\n\nTotal active people across all roles: **'+data.active+'**. Roles are Payroll sales roles; job positions can differ.';
-    if(/\b(names|list|who)\b/i.test(query)) text+='\n\n'+table(['Name','Sales role'],people.map(p=>[p.name,p.role]));
+    if(/\b(names?|list|who)\b/i.test(query)) text+='\n\n'+table(['Name','Sales role'],people.map(p=>[p.name,p.role]));
     return text+footer;
   }
   if(source.report==='fines'||source.report==='bonuses') {
