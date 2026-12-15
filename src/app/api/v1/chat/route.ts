@@ -840,7 +840,7 @@ export async function POST(req: Request) {
 
       if(latestEvidence)dataStream.writeData({type:'status',stage:'searching',label:'Loading relevant company guidance'});
       if(latestEvidence&&latestFilter.verifiedTimesOnly)latestEvidence.note=[latestEvidence.note,'Selection explicitly limited to calls with verified recording times. Calls without verified times are excluded, so this is not an exhaustive latest-call ranking of the entire library.'].filter(Boolean).join('\n');
-      const selectedGuidance=latestEvidence?await taskGuidance(ctx.orgId,query,scope):null;
+      const selectedGuidance=latestEvidence?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:requestPlan.deliverable==='coaching'&&(answerWordLimit(lastUser?.content??query)??Infinity)<=300}):null;
       if(latestEvidence&&body.modelBudgetUsd===0){
         const selected=latestEvidence.scorecard[0];
         dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+latestEvidence.scorecard.map(row=>row.consultant+' → '+row.prospect).join('; ')+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source '+(latestSavedEvidence?'Scoring report sections':'transcript chunks')+' loaded; '+(selectedGuidance?.chunks.length??0)+' company-guidance chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));

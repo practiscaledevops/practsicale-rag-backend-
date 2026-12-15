@@ -247,3 +247,5 @@ describe("structured JSON extraction", () => {
     expect(extractJson("no json here")).toBeNull();
   });
 });
+
+it('preserves founder author voice for conversion writing while ordinary public scripts use copywriter',()=>{expect(detectWorkModeHeuristic('Turn this experience into 10 LinkedIn posts about my story')).toBe('ceo_content');expect(detectWorkModeHeuristic('Transform my experience as a founder into a public video script.')).toBe('ceo_content');expect(detectWorkModeHeuristic('Turn the offer-clarity concern from these same calls into a 60-second public video script for home-care owners.')).toBe('copywriter');});

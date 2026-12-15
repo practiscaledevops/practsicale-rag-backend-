@@ -461,9 +461,9 @@ When the context includes CALL TRANSCRIPTS (chunks headed "consultant \u2192 pro
  * intent classifier is unavailable, and a sanity prior for it.
  */
 export function detectWorkModeHeuristic(query: string): WorkMode {
-  if(requestedDeliverable(query)==='writing')return 'copywriter';
   const q = (query || "").toLowerCase();
   const has = (...words: string[]) => words.some((w) => q.includes(w));
+  if(requestedDeliverable(query)==='writing')return has('my story','i learned','i removed','i did','as a founder','my experience','ceo content','founder content')?'ceo_content':'copywriter';
 
   if (has("training", "course", "curriculum", "lesson plan", "workshop", "onboarding program", "teach my")) return "training_builder";
   if (has("sop", "standard operating", "procedure", "step-by-step process", "runbook", "process doc")) return "sop_builder";

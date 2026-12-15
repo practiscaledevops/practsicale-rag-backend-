@@ -10,7 +10,7 @@ export function requestedDeliverable(query:string):Deliverable {
  const artifact=/\b(scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i;
  const writing=/\b(write|draft|rewrite|compose|develop|produce|create|generate|ready.to.record|spoken script|minimum deliverable|script ready|likho|likh do|bana(?:o|do))\b/i;
  // Critiquing an existing script is analysis; asking for a finished one is writing.
- if(artifact.test(q)&&writing.test(q)&&!/^(?:please\s+)?(?:analy[sz]e|review|critique|score)\s+(?:this|my|the|our)\s+(?:script|email|post)\b/i.test(q.trim()))return 'writing';
+ if(artifact.test(q)&&(writing.test(q)||/\b(?:turn|convert|transform)\b[^.!?\n]{0,200}\binto\b[^.!?\n]{0,100}\b(?:scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i.test(q))&&!/^(?:please\s+)?(?:analy[sz]e|review|critique|score)\s+(?:this|my|the|our)\s+(?:script|email|post)\b/i.test(q.trim()))return 'writing';
  if(/\b(coach(?:ing)?|improve|recommend(?:ations?)?|advi[cs]e|guidelines?|suggest(?:ions?)?|best practices?|tips|feedback|how to|action plan|what should)\b/i.test(q))return 'coaching';
  if(/\b(calls?|transcripts?|scorecards?|scoring reports?)\b/i.test(q)&&/\b(concerns?|objections?|blockers?|themes?|pain[ -]?points?)\b/i.test(q)&&/\b(extract|identify|take out|pull out|find|summari[sz]e|list|show|give|what (?:are|were))\b/i.test(q))return 'analysis';
  if(/\b(review|critique|analy[sz]e|analysis|why|diagnos(?:e|is)|compare|comparison|explain|root cause)\b/i.test(q))return 'analysis';

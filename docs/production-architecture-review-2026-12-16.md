@@ -41,3 +41,9 @@ No unrestricted source grant, RLS bypass, raw transcript rescoring, GHL write or
 ## Read-only source health observed in this review
 
 The registered Scoring source was active, with 72 successful and zero failed ingestion runs in the observed preceding 24 hours. There were 2,727 ready scorecard documents and 2,727 ready transcript documents. All 70,977 indexed chunks had embeddings. The 82 active playbooks and 28 business-reality objects had compiled content and document/embedding coverage. No queued/running job backlog was observed. These are a point-in-time index/queue health check, not an accuracy certification of source authors or an exact newest-clock completeness claim. Payroll remains a live bridge and is not represented by that registered-source count.
+
+## Follow-up findings during live acceptance testing
+
+The exact public-script prompt included an output privacy constraint (keep client names and employee data out). The report planner incorrectly treated employee data as a positive roster request. The routing view now strips clear output redaction directives while the original request remains intact for generation and verification; positive Payroll source requests and call-status/ticket/date filters are regression tested. Explicit turn/convert/transform-into-artifact requests resolve to writing. An existing founder-story heuristic regression was caught by the complete suite and corrected. Explicitly short coaching uses the existing bounded active-guidance profile without reducing selected-call QA evidence.
+
+A browser reload also removed manual Retry report controls from persisted known source failures. The frontend now reconstructs that manual affordance only for exact known failure responses; it does not recreate receipts, source facts or automatic retries.
