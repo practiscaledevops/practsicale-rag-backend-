@@ -1,3 +1,4 @@
+import {recordKeyUsage} from './key-usage';
 import {batchedChatAccess} from './batched-chat-access';
 import type {RateLimitResult} from '@/lib/ratelimit';
 // Request authentication and org resolution.
@@ -96,16 +97,8 @@ export async function resolveContext(req: Request, options?:{takeRateSlot?:boole
     throw new AuthError("API key has expired", 403);
   }
 
-  // Best-effort usage bump + last_used stamp. Never blocks the request, and its
-  // rejection is handled so it can't surface as an unhandled promise rejection.
-  void db
-    .from("api_keys")
-    .update({ last_used_at: new Date().toISOString(), request_count: key.request_count + 1 })
-    .eq("id", key.id)
-    .then(
-      ({ error }) => error && console.error("[auth] key usage bump failed:", error.message),
-      (e) => console.error("[auth] key usage bump error:", e)
-    );
+  // Bounded, coalesced telemetry; fresh auth/scope checks above remain request-local.
+  void recordKeyUsage(key);
 
   return { orgId: key.org_id, key };
 }

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const payrollRpc = "https://zxifguiyvzrafrqskeyq.supabase.co/rest/v1/rpc/brain_monthly_sales_closings";
-const dashboard = "https://payroll.practicescalingsystems.com/admin?tab=closings";
+const dashboard = "https://salesops.practicescalingsystems.com/admin?tab=closings";
 const minor = z.string().regex(/^-?\d{1,15}$/).transform(Number);
 const totals = z.object({
   closings: z.number().int().nonnegative(),

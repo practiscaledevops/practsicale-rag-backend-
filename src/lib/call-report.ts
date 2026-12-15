@@ -1,3 +1,4 @@
+import {requestedDeliverable} from '@/lib/request-plan';
 import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import type {RecordingSelectionStats} from '@/lib/connectors/scoring-call-time';
 import {routingIntentText} from '@/lib/routing-intent';
@@ -7,7 +8,8 @@ import { consultantSummaryContext } from "@/lib/call-report-summary";
 /** Plain operational reports use exact server rows, independent of the selected LLM. */
 export function wantsStructuredCallReport(query: string, history: ReviewHistoryTurn[] = []): boolean {
   const q = normalizeCallReportQuery(routingIntentText(query));
-  if(isLatestCallRequest(q)&&!/\b(write|draft|compose|vsl|script|post|email|coach|analy[sz]e)\b/i.test(q))return true;
+  if(['analysis','coaching','writing','build'].includes(requestedDeliverable(q)))return false;
+  if(isLatestCallRequest(q)&&!['analysis','coaching','writing','build'].includes(requestedDeliverable(q))&&!/\b(write|draft|compose|vsl|script|post|email|coach|analy[sz]e)\b/i.test(q))return true;
   if (isOperationalClientReport(q)) return true;
   if (history.length && isCallReportFilterFollowUp(q)) {
     const users=history.filter(t=>t.role === "user");

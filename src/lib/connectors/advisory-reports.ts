@@ -1,3 +1,4 @@
+import {PayrollReadFailure} from './payroll-read-recovery';
 import {isSetterActivityRequest,scopeSetterReports} from './setter-activity';
 import {createHash} from 'node:crypto';
 import {sharedSourceRead} from './shared-source-read';
@@ -26,7 +27,7 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
    try{result=await run(grant.email);}
    catch(error){
     signal.throwIfAborted();
-    if(error instanceof Error&&error.message==='Report too large for a complete answer')throw error;
+    if(error instanceof PayrollReadFailure||error instanceof Error&&error.message==='Report too large for a complete answer')throw error;
     onRetry?.(report);
     await new Promise(r=>setTimeout(r,150+Math.floor(Math.random()*150)));
     signal.throwIfAborted();

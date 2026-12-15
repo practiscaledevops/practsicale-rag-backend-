@@ -80,3 +80,5 @@ it('retains complete generic dials and team domains before a later setter correc
  expect(activity.result.data.setter_dials).toBeUndefined();
  expect(JSON.stringify(result).length).toBeLessThanOrEqual(90000);
 });
+
+it('does not wrap typed Payroll denial or exhausted transport recovery in another source retry',async()=>{const {PayrollReadFailure}=await import('@/lib/connectors/payroll-read-recovery');for(const error of [new PayrollReadFailure('http',403),new PayrollReadFailure('validation'),new PayrollReadFailure('network',undefined,true,'ECONNRESET')]){m.read.mockClear();m.identity.mockResolvedValue({email:'verified@example.com',permissions:['reporting.view']});m.read.mockRejectedValue(error);const rows=await readAdvisoryReports('Coach Team Mike',{...plan,reports:['performance']},'token',signal());expect(rows[0].available).toBe(false);expect(m.read).toHaveBeenCalledTimes(1);}});

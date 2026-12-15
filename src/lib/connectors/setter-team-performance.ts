@@ -129,7 +129,7 @@ export function renderSetterTeamReport(query:string,rows:readonly TeamSourceRow[
  }
  if(plan.metrics.includes('show_rate'))out.push('Show-up rate = reviewed show-ups / elapsed meeting contacts. Zero-denominator or unavailable rates are excluded, not treated as 0%.');
  out.push('Comparison uses current active team leaders; period results retain Payroll’s recorded team attribution. It does not reconstruct the current setter roster historically or rank consultants. '+excluded+' unattributed, unmatched or ambiguous team rows excluded. Different metrics can produce different leaders.');
- out.push('Source: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). Performance checked '+safe(perf.result.fetched_at)+'; current leaders checked '+safe(teams.result.fetched_at)+'.');
+ out.push('Source: [Sales Payroll](https://salesops.practicescalingsystems.com/admin). Performance checked '+safe(perf.result.fetched_at)+'; current leaders checked '+safe(teams.result.fetched_at)+'.');
  return out.join('\n\n');
 }
 

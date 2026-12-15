@@ -1,3 +1,5 @@
+import {payrollReportsEndpoint} from './payroll-origin';
+import {recoverPayrollRead,PayrollReadFailure} from './payroll-read-recovery';
 import {isSetterActivityRequest} from './setter-activity';
 import {readAttendanceRange} from './attendance-range';
 import {routingIntentText} from '@/lib/routing-intent';
@@ -97,7 +99,7 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
 }
 const envelope = z.object({ report: z.string(), from: z.string(), through: z.string(), date_basis: z.string(), fetched_at: z.string(), source: z.literal('Sales Payroll'), complete: z.literal(true), warnings: z.array(z.string()), data: z.unknown() });
 export type LivePayrollReport=z.infer<typeof envelope>;
-export class UnsupportedPayrollTicketReportError extends Error {}
+export class UnsupportedPayrollTicketReportError extends PayrollReadFailure {constructor(_message?:string){super('unsupported',400);}}
 
 export async function readLivePayroll(report: PayrollReport, email: string, from: string, through: string, signal: AbortSignal, person?: string):Promise<LivePayrollReport> {
   const key = process.env.PAYROLL_BRIDGE_KEY;
@@ -105,18 +107,20 @@ export async function readLivePayroll(report: PayrollReport, email: string, from
   const readKey=createHash('sha256').update(JSON.stringify([key,email,report,from,through,person??null])).digest('hex');
   return inFlightRead(readKey,signal,async()=>{
   if(report==='attendance'&&from!==through)return readAttendanceRange(from,through,(day,daySignal)=>readLivePayroll('attendance',email,day,day,daySignal),AbortSignal.timeout(45000));
-  const response = await fetch('https://payroll.practicescalingsystems.com/api/brain/reports', {
-    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000),
+  return recoverPayrollRead(async readSignal=>{
+  const response = await fetch(payrollReportsEndpoint(), {
+    method: 'POST', redirect: 'error', cache: 'no-store', signal: readSignal,
     headers: { Authorization: 'Bearer '+key, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, report, from, through, ...(person ? { person } : {}) }),
   });
   if (report === 'ticket_commissions' && response.status === 400) {
     throw new UnsupportedPayrollTicketReportError('Payroll does not support the requested ticket commission report');
   }
-  if (!response.ok) throw new Error('Payroll '+report+' unavailable or outside supported scope');
+  if (!response.ok) throw new PayrollReadFailure('http',response.status,[502,503,504].includes(response.status)&&!response.headers.has('retry-after'));
   const result = envelope.parse(await response.json());
-  if (result.report !== report || result.from !== from || result.through !== through) throw new Error('Unexpected report scope');
+  if (result.report !== report || result.from !== from || result.through !== through) throw new PayrollReadFailure('scope');
   return result;
+  });
   });
 }
 

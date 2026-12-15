@@ -115,7 +115,7 @@ export async function readPayrollScoringComparison(range: ComparisonRange, timeZ
     pay?.assumed ? `Payroll used a default ticket category for ${pay.assumed} ${pay.assumed === 1 ? "deal" : "deals"}.` : "",
     calls?.unclassified ? `The totals exclude ${calls.unclassified} Call Scoring ${calls.unclassified === 1 ? "record" : "records"} without an HT/LT classification.` : "",
     [
-      pay ? "[Sales Payroll](https://payroll.practicescalingsystems.com/admin) (Payroll reporting dates)" : "",
+      pay ? "[Sales Payroll](https://salesops.practicescalingsystems.com/admin) (Payroll reporting dates)" : "",
       calls ? `[Call Scoring](https://scoring.practicescalingsystems.com/) (indexed roster, actual call dates, ${timeZone})` : "",
     ].filter(Boolean).join(" · "),
   ].filter(Boolean).join("\n\n");

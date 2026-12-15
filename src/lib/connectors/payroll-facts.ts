@@ -17,7 +17,7 @@ type PayrollFactOptions={compact?:boolean;minimalDetails?:boolean;omitFooter?:bo
 export const payrollDetailsRequested=(query:string)=>/\b(names?|clients?|prospects?|details?|itemi[sz]ed|each (?:sale|closing|deal)|full list|complete list)\b/i.test(query.split('Follow-up requested:').at(-1)??query);
 function renderPayrollFactsBody(query:string,source:PayrollFactSource,options:PayrollFactOptions={}):string|null {
   if (advisory.test(query) && !(source.report === 'performance' && !/\b(why|improve|recommend|strategy|write|coach|compare|comparison|versus|vs)\b/i.test(query))) return null;
-  const footer = options.omitFooter?'':'\n\nSource: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). '+source.date_basis+'. Checked '+source.fetched_at+'.';
+  const footer = options.omitFooter?'':'\n\nSource: [Sales Payroll](https://salesops.practicescalingsystems.com/admin). '+source.date_basis+'. Checked '+source.fetched_at+'.';
   if (source.report === 'ticket_commissions') {
     const result = recordedCommission.parse(source.data);
     const period = '**Requested period: '+source.from+' to '+source.through+'**\n\n';

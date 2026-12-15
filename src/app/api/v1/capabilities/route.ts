@@ -12,9 +12,9 @@
 // Returns: { version, generatedAt, groups: [{id,label}], capabilities: [...] }
 //          No secrets, no org content. Cache: private, max-age=300.
 
-import { supabaseAdmin } from "@/lib/supabase";
+import {grantedManifestConnectors} from "@/lib/auth/manifest-connectors";
 import { resolveContext, AuthError } from "@/lib/auth/context";
-import { buildCapabilityManifest, type ManifestConnector } from "@/lib/capability-manifest";
+import { buildCapabilityManifest } from "@/lib/capability-manifest";
 
 export const runtime = "nodejs";
 
@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     return Response.json({ error: err.message }, { status: err.status ?? 401 });
   }
 
-  const connectors = await grantedConnectors(ctx.orgId, ctx.key.id);
+  const connectors = await grantedManifestConnectors(ctx.orgId, ctx.key.id, req.signal);
   const manifest = buildCapabilityManifest({
     capabilities: ctx.key.capabilities ?? [],
     sourceTypes: ctx.key.source_types ?? [],
@@ -39,38 +39,4 @@ export async function GET(req: Request) {
   });
 
   return Response.json(manifest, { headers: { "cache-control": "private, max-age=300" } });
-}
-
-/**
- * Active connectors granted to this key (connector_grants → connectors), scoped
- * to the key's org. Best-effort: a lookup failure (or a database without the
- * connectors tables) just omits per-connector entries.
- */
-async function grantedConnectors(orgId: string, keyId: string): Promise<ManifestConnector[]> {
-  try {
-    const db = supabaseAdmin();
-    const { data: grants, error } = await db
-      .from("connector_grants")
-      .select("connector_id")
-      .eq("org_id", orgId)
-      .eq("api_key_id", keyId);
-    if (error || !grants?.length) return [];
-    const ids = (grants as { connector_id: string | null }[])
-      .map((g) => g.connector_id)
-      .filter((id): id is string => typeof id === "string" && id.length > 0);
-    if (ids.length === 0) return [];
-
-    const { data: rows, error: rowsErr } = await db
-      .from("connectors")
-      .select("id, slug, name, kind, is_active")
-      .eq("org_id", orgId)
-      .in("id", ids);
-    if (rowsErr || !rows) return [];
-    return (rows as { id: string; slug: string | null; name: string | null; kind: string | null; is_active: boolean | null }[])
-      .filter((r) => r.is_active !== false)
-      .map((r) => ({ slug: r.slug || r.id, name: r.name ?? "", kind: r.kind ?? "http_api" }));
-  } catch (e) {
-    console.error("[v1/capabilities] connector lookup failed:", e instanceof Error ? e.message : e);
-    return [];
-  }
 }

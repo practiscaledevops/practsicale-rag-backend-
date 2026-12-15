@@ -12,6 +12,7 @@ export function requestedDeliverable(query:string):Deliverable {
  // Critiquing an existing script is analysis; asking for a finished one is writing.
  if(artifact.test(q)&&writing.test(q)&&!/^(?:please\s+)?(?:analy[sz]e|review|critique|score)\s+(?:this|my|the|our)\s+(?:script|email|post)\b/i.test(q.trim()))return 'writing';
  if(/\b(coach(?:ing)?|improve|recommend(?:ations?)?|advi[cs]e|guidelines?|suggest(?:ions?)?|best practices?|tips|feedback|how to|action plan|what should)\b/i.test(q))return 'coaching';
+ if(/\b(calls?|transcripts?|scorecards?|scoring reports?)\b/i.test(q)&&/\b(concerns?|objections?|blockers?|themes?|pain[ -]?points?)\b/i.test(q)&&/\b(extract|identify|take out|pull out|find|summari[sz]e|list|show|give|what (?:are|were))\b/i.test(q))return 'analysis';
  if(/\b(review|critique|analy[sz]e|analysis|why|diagnos(?:e|is)|compare|comparison|explain|root cause)\b/i.test(q))return 'analysis';
  if(/\b(playbooks?|frameworks?|principles?|methods?|techniques?)\b/i.test(q))return 'analysis';
  if(/\b(earnings?|earned|salary|salaries|commissions?|payroll|fines?|bonuses)\b/i.test(q))return 'report';
@@ -21,7 +22,7 @@ export function requestedDeliverable(query:string):Deliverable {
 const numbers:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,do:2,teen:3};
 export function latestCallCount(query:string):number|undefined {
  const q=routingIntentText(query);
- const m=/\b(?:last|latest|newest|most recent|recent|aakhri|akhri)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?((?:[a-z][a-z-]*\s+){0,8})calls?\b/i.exec(q);
+ const m=/\b(?:last|latest|newest|most recent|recent|aakhri|akhri)(?=\s|\d)\s*(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?((?:[a-z][a-z-]*\s+){0,8})calls?\b/i.exec(q);
  if(!m||!m[1]&&/^(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|hundred|several|few|many|all)\b/i.test(m[2])||/\b(?:days?|weeks?|months?|years?|hours?|minutes?|yesterday|today|consultants?|closers?)\b/i.test(m[2]))return undefined;
  return m[1]?(numbers[m[1].toLowerCase()]??Number(m[1])):1;
 }

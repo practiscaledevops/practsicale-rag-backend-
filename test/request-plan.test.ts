@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {latestCallCount,planCompanyRequest,requestedDeliverable} from '@/lib/request-plan';
+import {latestCallCount,planCompanyRequest,requestedDeliverable,needsCallResearchJob} from '@/lib/request-plan';
 import {resolveReviewFilterWithHistory,parseCallReviewFilter} from '@/lib/call-review';
 import {withPromptContract,PROMPT_CONTRACTS,CONTRACT_VERSION} from '@/lib/prompt-contracts';
 import {eligibleKnowledge,evidenceLabel} from '@/lib/knowledge-evidence';
@@ -74,3 +74,11 @@ it('does not inherit a call analysis brief for an unrelated Other answer',async(
  const history=[{role:'user',content:original},{role:'assistant',content:planCompanyRequest(original).clarification!}];
  expect(resolveCallClarificationReply('Write a general email about our new offer.',history)).toBe('Write a general email about our new offer.');
 });
+
+it.each(['Analyze last 10 from Low ticket calls from home care niche, and take out the concerns for not closing.','Analyze last10 from low-ticket calls from home-care niche and extract closing concerns.'])('preserves exact ten-call Home Care low-ticket analysis selection: %s',query=>{const plan=planCompanyRequest(query);expect(plan).toMatchObject({deliverable:'analysis',latestCount:10,exactSelection:true});expect(plan.clarification).toBeUndefined();const filter=parseCallReviewFilter(query);expect(filter).toMatchObject({latest:true,latestCount:10,practiceType:'Home Care',ticketCategory:'low_ticket',verifiedTimesOnly:true});expect(filter.crmStatus).toBeUndefined();});
+it.each(['Analyze last10 days of calls','Analyze last 10 weeks of calls'])('does not confuse a compact period with a latest-call count: %s',query=>expect(latestCallCount(query)).toBeUndefined());
+
+it('does not turn an unrelated word prefix into latest-call selection',()=>{expect(latestCallCount('Analyze the lasting calls concern')).toBeUndefined();expect(latestCallCount('Analyze recentring calls')).toBeUndefined();});
+
+it.each(['Take out the concerns from the last 100 low ticket home care calls','Extract objections from the latest 30 calls','What are the recurring themes in the last 50 calls?'])('routes requested large-call concern interpretation into saved analysis: %s',query=>{expect(requestedDeliverable(query)).toBe('analysis');expect(planCompanyRequest(query).latestCount).toBeGreaterThan(10);expect(needsCallResearchJob(query)).toBe(true);});
+it.each(['Show total closings this month','List current setter headcounts','What are objections?'])('does not fabricate a call-analysis scope for operational or unsourced questions: %s',query=>expect(requestedDeliverable(query)).not.toBe('analysis'));

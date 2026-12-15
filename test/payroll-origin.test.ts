@@ -1,0 +1,6 @@
+import {afterEach,it,expect,vi} from 'vitest';
+import {payrollReportsEndpoint} from '@/lib/connectors/payroll-origin';
+afterEach(()=>vi.unstubAllEnvs());
+it('uses the verified current Payroll application domain directly',()=>{vi.stubEnv('PAYROLL_REPORTS_ORIGIN','');expect(payrollReportsEndpoint()).toBe('https://salesops.practicescalingsystems.com/api/brain/reports');});
+it('accepts an explicit known same-application origin',()=>{vi.stubEnv('PAYROLL_REPORTS_ORIGIN','https://salesops.practicescalingsystems.com/');expect(payrollReportsEndpoint()).toBe('https://salesops.practicescalingsystems.com/api/brain/reports');});
+it.each(['http://salesops.practicescalingsystems.com','https://salesops.practicescalingsystems.com.attacker.test','https://user:password@salesops.practicescalingsystems.com','https://salesops.practicescalingsystems.com:444','https://salesops.practicescalingsystems.com/other','https://salesops.practicescalingsystems.com?next=elsewhere','https://salesops.practicescalingsystems.com/#elsewhere','https://127.0.0.1'])('never forwards bridge credentials to invalid origin %s',origin=>{vi.stubEnv('PAYROLL_REPORTS_ORIGIN',origin);expect(()=>payrollReportsEndpoint()).toThrow();});

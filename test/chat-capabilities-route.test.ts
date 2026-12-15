@@ -221,7 +221,7 @@ describe("Sales Payroll and Call Scoring comparison", () => {
     expect(text).toContain("| High ticket (HT) | 1 | 2 | +1 |");
     expect(text).toContain("| Low ticket (LT) | 1 | 1 | 0 |");
     expect(text).toContain("| Combined HT + LT | 2 | 3 | +1 |");
-    expect(text).toContain("[Sales Payroll](https://payroll.practicescalingsystems.com/admin)");
+    expect(text).toContain("[Sales Payroll](https://salesops.practicescalingsystems.com/admin)");
     expect(text).toContain("[Call Scoring](https://scoring.practicescalingsystems.com/)");
     expect(text).not.toContain("Per-call details");
     expect(m.orchestrate).not.toHaveBeenCalled();
@@ -232,7 +232,7 @@ describe("Sales Payroll and Call Scoring comparison", () => {
     mockComparisonReports(false);
     const { text } = await send([], { ...comparisonRequest, messages: [payrollScoringPrompt] });
     expect(text).toContain("| Combined HT + LT | 2 | Unavailable | — |");
-    expect(text).toContain("[Sales Payroll](https://payroll.practicescalingsystems.com/admin)");
+    expect(text).toContain("[Sales Payroll](https://salesops.practicescalingsystems.com/admin)");
     expect(text).not.toContain("[Call Scoring](");
   });
 
@@ -644,7 +644,7 @@ it.each(['original turn', 'saved follow-up', 'compacted follow-up'])('keeps the 
   expect(text).toContain('**Kate Melody — recorded commissions**');
   expect(text).toContain('| High ticket (HT) | 33,000.00 |');
   expect(text).toContain('| Low ticket (LT) | 22,000.00 |');
-  expect(text).toContain('[Sales Payroll](https://payroll.practicescalingsystems.com/admin)');
+  expect(text).toContain('[Sales Payroll](https://salesops.practicescalingsystems.com/admin)');
   expect(text).not.toMatch(/Another Consultant|150,000|90,000|Closed value|closing totals|19,700/);
   expect(m.streamText).not.toHaveBeenCalled();
 });

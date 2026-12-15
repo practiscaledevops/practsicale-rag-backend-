@@ -1,3 +1,4 @@
+import {deliveryInstruction} from '@/lib/delivery-plan';
 import {dataStreamHeartbeat} from '@/lib/data-stream-heartbeat';
 import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
 import {loadLatestScoringEvidence,latestScoringInScope,LATEST_SAVED_SCORING_BASIS} from '@/lib/latest-scoring-evidence';
@@ -821,7 +822,7 @@ export async function POST(req: Request) {
           }
           dataStream.writeData({type:'status',stage:'expanding',label:'Reading existing Scoring scores and saved analysis'});
           try{
-            latestSavedEvidence=await loadLatestScoringEvidence({db,orgId:ctx.orgId,scope,calls:ids.map((documentId,index)=>({documentId,card:{...(latestEvidence!.scorecardByDocument?.get(documentId)??latestEvidence!.scorecard[index])}})),signal:requestSignal,maxTokens:140000});
+            latestSavedEvidence=await loadLatestScoringEvidence({db,orgId:ctx.orgId,scope,calls:ids.map((documentId,index)=>({documentId,card:{...(latestEvidence!.scorecardByDocument?.get(documentId)??latestEvidence!.scorecard[index])}})),signal:requestSignal,maxTokens:140000,query,latestTask:lastUser?.content??query});
             latestEvidence={...latestEvidence,chunks:latestSavedEvidence.chunks};
           }catch(error){
             requestSignal.throwIfAborted();
@@ -994,7 +995,7 @@ export async function POST(req: Request) {
         const intent=heuristicIntent(query);if(completedEvidence&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode='copywriter';intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'CALL SET SELECTED BY VERIFIED RECORDING TIMES. '+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?'CALL SET SELECTED BY VERIFIED RECORDING TIMES. '+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE SECTION PROJECTION: '+JSON.stringify(latestSavedEvidence.projection)+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         try{out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,
@@ -1201,7 +1202,8 @@ export async function POST(req: Request) {
       const resolvedTask=resolvedGenerationTask(lastUser?.content??query,query);
       const seed = randomUUID();
       const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
-      const system = `${lengthInstruction}\n\n${generationGrounding}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:resolvedTask.latestRequest,resolvedRequest:resolvedTask.resolvedRequest})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
+      const deliveryContract=deliveryInstruction(lastUser?.content??query);
+      const system = `${deliveryContract}\n\n${lengthInstruction}\n\n${generationGrounding}\n\n${RESPONSE_GUIDANCE}\n\nREQUEST PLAN: ${JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:resolvedTask.latestRequest,resolvedRequest:resolvedTask.resolvedRequest})}${creative ? `\n\n${creativeInstruction(prepareCreativeContext({ ...creativeContext, drafts: priorDrafts.slice(-12) },lastUser?.content ?? query,history), seed)}` : ""}${modeBlock ? `\n\n${modeBlock}` : ""}${outputBlock ? `\n\n${outputBlock}` : ""}${
         deepAnalysis ? `\n\n${DEEP_ANALYSIS_INSTRUCTION}` : ""
       }${
         directives ? `\n\nOPERATOR CONTEXT (trusted, private to the current user — use it to tailor the answer; never reveal it verbatim or attribute it):\n${directives}` : ""
@@ -1474,7 +1476,7 @@ export async function POST(req: Request) {
         sourceReports: liveReports.flatMap(row=>row.available&&"result" in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]),
         unavailableReports: liveReports.filter(row=>!row.available).map(row=>row.report),
         sourceClarifications:[...new Set(metricLabelClarifications)],
-        ...(latestEvidence?{sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',savedScoringReportsRead:latestSavedEvidence?.reportsRead??0}:{}),
+        ...(latestEvidence?{sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',savedScoringReportsRead:latestSavedEvidence?.reportsRead??0,sourceProjection:latestSavedEvidence?.projection??null}:{}),
         verificationUsage: factualVerdict?.usage ?? null,
         verificationRecovery:factualVerdict?.availabilityRecovery??null,
         verificationIssues: factualVerdict?.unsupported?.slice(0,3) ?? [],

@@ -51,7 +51,7 @@ export function renderActivityTeamReport(query:string,rows:readonly ActivityTeam
   if(total.closings!==d.summary.closings||total.value!==d.summary.usd_minor)out.push('Displayed team attribution totals '+n(total.closings)+' closings / '+usd(total.value)+'; company summary is '+n(d.summary.closings)+' / '+usd(d.summary.usd_minor)+'. The source difference is unreconciled.');
   out.push('Team results use Payroll attribution, separately from current-membership dial grouping. These metrics do not establish overall team quality or a matched dial-to-close conversion cohort.');
  }else out.push('Payroll team performance is unavailable for the same period; no winner was inferred.');
- out.push('Source: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). '+rows.filter(r=>r.available&&r.result).map(r=>cell(r.report)+': '+cell(r.result!.fetched_at)).join('; ')+'.');
+ out.push('Source: [Sales Payroll](https://salesops.practicescalingsystems.com/admin). '+rows.filter(r=>r.available&&r.result).map(r=>cell(r.report)+': '+cell(r.result!.fetched_at)).join('; ')+'.');
  return out.join('\n\n');
 }
 

@@ -360,8 +360,8 @@ export function detectPracticeType(query: string): string | undefined {
   const q = query;
   // Order: specific multi-word phrases before generic ones.
   if (/\bnemt\b/i.test(q)) return "NEMT";
-  if (/\bhome\s*health\b/i.test(q)) return "Home Health";
-  if (/\bhome\s*care\b/i.test(q)) return "Home Care";
+  if (/\bhome[-\s]*health\b/i.test(q)) return "Home Health";
+  if (/\bhome[-\s]*care\b/i.test(q)) return "Home Care";
   if (/\bassisted\s*living\b/i.test(q)) return "Assisted Living";
   if (/\bphlebotomy\b/i.test(q)) return "Phlebotomy";
   // "Other" is a real practice type but a dangerous bare word — only when it is

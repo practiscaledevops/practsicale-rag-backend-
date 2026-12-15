@@ -27,7 +27,7 @@ export function renderMultipart(query:string,from:string,through:string,sources:
    if(!source)return 'The '+(report==='payroll'?'personal earnings':'sales closing')+' section is unavailable. This does not establish zero.';
    return renderPayrollFacts(query,{...source,report,from,through,date_basis:'Payroll reporting dates (UTC)'},{compact:report==='payroll'||!payrollDetailsRequested(query),minimalDetails:payrollDetailsRequested(query)&&answerWordLimit(query)!==null,omitFooter:true})??'This section could not be resolved.';
   };
-  const text='## Sales entries (USD)\n\n'+section('performance')+'\n\n## Personal Payroll earnings (PKR)\n\n'+section('payroll')+'\n\nSource: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). Checked sales '+(sources.performance?.fetched_at??'unavailable')+'; payslip '+(sources.payroll?.fetched_at??'unavailable')+'.';
+  const text='## Sales entries (USD)\n\n'+section('performance')+'\n\n## Personal Payroll earnings (PKR)\n\n'+section('payroll')+'\n\nSource: [Sales Payroll](https://salesops.practicescalingsystems.com/admin). Checked sales '+(sources.performance?.fetched_at??'unavailable')+'; payslip '+(sources.payroll?.fetched_at??'unavailable')+'.';
   const limit=answerWordLimit(query);
   if(limit===null||answerWords(text)<=limit)return text;
   const clarification='The complete sales, payslip and reconciliation qualifications exceed '+limit+' words. Would you prefer a totals summary or a higher word limit?';
@@ -75,7 +75,7 @@ export function renderMultipart(query:string,from:string,through:string,sources:
  if(!needs.closingLeaders&&rows.length){const count=Math.max(...rows.map(r=>r.closings));blocks.push('For comparison, the closing-count leader is '+rows.filter(r=>r.closings===count).map(r=>safe(r.label)+' — '+r.closings+' closings, USD '+money(r.usd_minor)).join('; ')+'.');}
  }else blocks.push('The consultant ranking could not be verified from the authorized reports.');
  }
- return '**Payroll report — '+from+' to '+through+'**\n\n'+blocks.join('\n\n')+'\n\nSource: [Sales Payroll](https://payroll.practicescalingsystems.com/admin). Each section uses its own current authorized report. Checked '+(Object.values(sources).map(s=>s?.fetched_at).filter(Boolean).sort().at(-1)??'unavailable')+'.';
+ return '**Payroll report — '+from+' to '+through+'**\n\n'+blocks.join('\n\n')+'\n\nSource: [Sales Payroll](https://salesops.practicescalingsystems.com/admin). Each section uses its own current authorized report. Checked '+(Object.values(sources).map(s=>s?.fetched_at).filter(Boolean).sort().at(-1)??'unavailable')+'.';
 }
 export async function readMultipart(query:string,from:string,through:string,email:string,signal:AbortSignal){
  const needs=multipartNeeds(query);const reports:('performance'|'people'|'teams'|'payroll')[]=['performance'];
