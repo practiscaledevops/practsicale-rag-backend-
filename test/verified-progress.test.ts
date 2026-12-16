@@ -1,0 +1,31 @@
+import {it,expect,vi} from 'vitest';
+import {newSeries} from '@/lib/jobs/script-batches';
+import {readVerifiedProgress,verifiedProgress} from '@/lib/jobs/verified-progress';
+import type {JobTask} from '@/lib/jobs/engine';
+const client=vi.hoisted(()=>vi.fn());
+vi.mock('@/lib/supabase',()=>({supabaseAdmin:client}));
+const copy='Title\n<spoken>Public speech.</spoken>';
+it('never returns internal notes, incomplete sections, malformed data or rejected entries',()=>{
+ const s=newSeries({count:5,minutes:0});
+ const [a,b,c,d,e]=s.items;
+ Object.assign(a,{draft:'INTERNAL'});
+ Object.assign(b,{draft:copy,verified:true,fix:'INTERNAL'});
+ Object.assign(c,{draft:'INTERNAL',verified:true});
+ Object.assign(d,{verified:true});
+ Object.assign(e,{verified:true,pending:'check',draft:copy});
+ expect(verifiedProgress(s)).toEqual([{number:2,total:5,type:'verified_script',text:'## Script 2 — Title\n\nPublic speech.'}]);
+ const long=newSeries({count:2,minutes:17});
+ Object.assign(long.items[0],{parts:[copy,copy],verified:true});
+ Object.assign(long.items[1],{parts:[copy,copy,copy],verified:true});
+ expect(verifiedProgress(long).map(x=>x.number)).toEqual([2]);
+});
+it('reads one scoped checkpoint only when the verified count changes',async()=>{
+ const task={id:'one',phase:'compose',status:'queued',label:'1 of 5 scripts verified · 2 sections saved in ongoing scripts'} as JobTask;
+ for(const cursor of [null,'1','bad'])expect(await readVerifiedProgress('o','j',[task],cursor)).toBeUndefined();
+ expect(client).not.toHaveBeenCalled();
+ const qb={from:vi.fn().mockReturnThis(),select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),in:vi.fn().mockReturnThis(),maybeSingle:vi.fn().mockResolvedValue({data:null})};
+ client.mockReturnValue(qb);
+ await readVerifiedProgress('o','j',[task],'0');
+ expect(qb.eq.mock.calls).toEqual([['org_id','o'],['job_id','j'],['id','one']]);
+ expect(qb.select).toHaveBeenCalledWith('series:result->series');
+});
