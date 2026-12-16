@@ -1,4 +1,4 @@
-import {scriptOrdinal,scriptSlice,scriptOpeningProjection} from './script-followup';
+import {scriptOrdinal,scriptSlice,scriptOpeningProjection,wantsScriptTitles,savedScriptTitles} from './script-followup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {answerWordLimit} from '@/lib/answer-length';
 import {requestedDeliverable} from '@/lib/request-plan';
@@ -20,7 +20,7 @@ function continuing(query:string):boolean{
  const edit=/\b(write|draft|generate|create|produce|compose|rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
  const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan|correct|clarify|interpret|means?|denominator)\b/i.test(query);
  const question=/^\s*(?:do|does|did|is|are|can|could|would|should|what)\b/i.test(query);
- return !!scriptOrdinal(query)||anchored&&(edit||analysis||question)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
+ return !!scriptOrdinal(query)||wantsScriptTitles(query)||anchored&&(edit||analysis||question)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
 }
 
 /** Walk only a bounded, uninterrupted chain of genuine follow-ups in the
@@ -81,10 +81,11 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
   if(shortAdvisory)delete research.statistics;
  }else research=projected??{...legacy!.researchContext,semanticConcerns:legacy!.semanticConcerns??legacy!.researchContext.semanticConcerns??null};
  const item=latestTask?scriptSlice(latestTask,saved.deliverable):undefined;
+ const titles=latestTask&&wantsScriptTitles(latestTask)?savedScriptTitles(saved.deliverable):undefined;
  const openingProjection=item&&latestTask?scriptOpeningProjection(latestTask,item):undefined;
  if(openingProjection){delete research.statistics;delete research.rankingSummary;}
  const focusedDraft=openingProjection?'Requested opening hook (historical verified draft):\n'+openingProjection.opening+'\n\nSame-point context (adjacent complete paragraph):\n'+openingProjection.context:item;
- return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:focusedDraft??(shortAdvisory?undefined:saved.deliverable),...(openingProjection?{scriptOpeningProjection:{target:'opening_hook',omittedParagraphs:openingProjection.omittedParagraphs,originalChars:openingProjection.originalChars,retainedChars:openingProjection.retainedChars},copyEditConstraint:'Rewrite only the supplied original opening hook. Preserve its point and all qualifications using the adjacent paragraph and saved evidence; do not introduce new factual claims. The remainder of the script was deliberately omitted.'}:{}),...(item?{focusedScriptNumber:scriptOrdinal(latestTask!)}:{}),research,
+ return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,...(titles?{exactSavedTitles:titles}:{}),completedDraft:titles??focusedDraft??(shortAdvisory?undefined:saved.deliverable),...(openingProjection?{scriptOpeningProjection:{target:'opening_hook',omittedParagraphs:openingProjection.omittedParagraphs,originalChars:openingProjection.originalChars,retainedChars:openingProjection.retainedChars},copyEditConstraint:'Rewrite only the supplied original opening hook. Preserve its point and all qualifications using the adjacent paragraph and saved evidence; do not introduce new factual claims. The remainder of the script was deliberately omitted.'}:{}),...(item?{focusedScriptNumber:scriptOrdinal(latestTask!)}:{}),research,
   ...(snapshot&&projected?{guidance:Array.isArray(snapshot.guidance)?snapshot.guidance:[],guidanceWarning:typeof snapshot.guidanceWarning==='string'?snapshot.guidanceWarning:null,
    projectionCoverage:{...(record(snapshot.projectionCoverage)??{}),followupMode:focusedEdit?'focused_edit':'bounded_analysis',omittedForEdit:focusedEdit?['canonicalRanking','fullCountDistribution','fullFrequencyBins','executionInventory']:[]},
    projectionNote:focusedEdit?'Focused follow-up to verified saved evidence. Aggregate ranking tables, distributions and raw inventories were omitted from this rewrite context; full source analysis remains in the referenced saved job. Focus counts, coverage, warnings, guidance and qualifications are retained.':'Uses the saved bounded synthesis evidence; full raw source analysis remains in the referenced job.'}:{followupMode:'legacy_snapshot',guidance:undefined,guidanceWarning:undefined,projectionCoverage:undefined,projectionNote:undefined}),

@@ -32,12 +32,15 @@ export async function GET(req: Request) {
   const deadlineAt = Date.now() + BUDGET_MS;
   // Independent budgets: maintenance failures cannot consume or abort the
   // ordinary job drain. Inbox workers coordinate through their shared org leases.
+  // Pick up resumed work every minute without doubling maintenance traffic.
+  // Preserve the existing maintenance cadence and authenticated manual run.
+  const maintain=req.headers.get('user-agent')!=='vercel-cron/1.0'||new Date().getUTCMinutes()%2===0;
   const results=await Promise.allSettled([
     drainTasks({deadlineAt}),
-    drainScoringEvents(Math.min(deadlineAt,Date.now()+90_000)),
-    drainScoringEmbeddingRecovery(Math.min(deadlineAt,Date.now()+60_000)),
+    maintain?drainScoringEvents(Math.min(deadlineAt,Date.now()+90_000)):Promise.resolve(null),
+    maintain?drainScoringEmbeddingRecovery(Math.min(deadlineAt,Date.now()+60_000)):Promise.resolve(null),
   ]);
   const names=['jobs','scoring_sync','embedding_recovery'];
   const unavailable=results.flatMap((result,index)=>result.status==='rejected'?[{component:names[index],error:'Background dependency unavailable; saved work is retained'}]:[]);
-  return Response.json({ran:results[0].status==='fulfilled'?results[0].value:null,scoringRefreshed:results[1].status==='fulfilled'?results[1].value:null,embeddingRepairs:results[2].status==='fulfilled'?results[2].value:null,...(unavailable.length?{unavailable}:{})},{status:results[0].status==='rejected'?503:200});
+  return Response.json({maintenanceScheduled:maintain,ran:results[0].status==='fulfilled'?results[0].value:null,scoringRefreshed:results[1].status==='fulfilled'?results[1].value:null,embeddingRepairs:results[2].status==='fulfilled'?results[2].value:null,...(unavailable.length?{unavailable}:{})},{status:results[0].status==='rejected'?503:200});
 }

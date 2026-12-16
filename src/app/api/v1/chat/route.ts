@@ -789,8 +789,21 @@ export async function POST(req: Request) {
     }});
   }
 
+  const abort = new AbortController();
+  const requestSignal = AbortSignal.any([req.signal, abort.signal, AbortSignal.timeout(Math.max(1, startedAt + GENERATION_DEADLINE_MS - Date.now()))]);
+  // No cached grants. Reauthorize the saved source in parallel with loading
+  // model configuration. Read that job only after current permission succeeds.
+  const reopen=completedJobId?(async()=>{
+    if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
+    const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
+    return readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
+  })():null;
+  // A failed lookup can settle before setup completes. Keep the same rejected
+  // promise for the stream to fail closed, including on a disconnected client.
+  reopen?.catch(()=>{});
   let setup:Awaited<ReturnType<typeof loadChatSetup>>;
   try{setup=await loadChatSetup(ctx.orgId,effectiveTier,req.signal);}catch{
+    abort.abort();
     if(req.signal.aborted)return new Response(null,{status:499});
     return Response.json({error:'Current company configuration could not be verified. Please retry. No answer was generated.'},{status:503,headers:{...rateLimitHeaders(rl),'retry-after':'2'}});
   }
@@ -801,8 +814,6 @@ export async function POST(req: Request) {
   const shouldDetectLearning = settings.features.learningDetection && gates.learning && looksLikeLearning(query);
   const backendSetupMs = Date.now() - startedAt;
 
-  const abort = new AbortController();
-  const requestSignal = AbortSignal.any([req.signal, abort.signal, AbortSignal.timeout(Math.max(1, startedAt + GENERATION_DEADLINE_MS - Date.now()))]);
   const response = createDataStreamResponse({
     headers: {
       "x-model": modelId, "x-provider": provider, ...rateLimitHeaders(rl),
@@ -853,12 +864,9 @@ export async function POST(req: Request) {
         } catch { requestSignal.throwIfAborted(); }
       }
 
-      let completedEvidence:Awaited<ReturnType<typeof readCompletedResearch>>|null=null;
-      if(completedJobId){
-       if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
-       const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
-       completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
-       const metadata=completedEvidence.focusedScriptNumber?exactScriptMetadata(lastUser?.content??query,completedEvidence.completedDraft):undefined;
+      let completedEvidence=await reopen;
+      if(completedJobId&&completedEvidence){
+       const metadata=completedEvidence.exactSavedTitles??(completedEvidence.focusedScriptNumber?exactScriptMetadata(lastUser?.content??query,completedEvidence.completedDraft):undefined);
        const answer=!hasAttachments&&!body.refreshSource&&(metadata??savedCountAnswer(lastUser?.content??query,completedEvidence));
        if(answer){
         dataStream.write(formatDataStreamPart('text',answer+completedResearchMarker(completedJobId)));
@@ -867,6 +875,7 @@ export async function POST(req: Request) {
          evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,
          faithfulness:metadata?'Copied from the selected saved script':'Exact counts from the same completed Scoring snapshot',warnings:[],
          timing:{totalMs:Date.now()-startedAt,generationMs:0,qualityMs:0}});
+        dataStream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
         return;
        }
       }
@@ -1127,7 +1136,7 @@ export async function POST(req: Request) {
         const intent=heuristicIntent(query);if((completedEvidence||latestEvidence)&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode=writingWorkMode(query);intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
-        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?(usingPinnedSelection?'PINNED CALL MEMBERSHIP, CURRENT REAUTHORIZED SOURCE FACTS. ':'CALL SET SELECTED BY VERIFIED RECORDING TIMES. ')+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE SECTION PROJECTION: '+JSON.stringify(latestSavedEvidence.projection)+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks:selectedContext,annotated,intent,mode:mode==='auto'?intent.workMode:mode,auto:requestedMode==='auto',lanes:[],contextBlock:buildDateNote(timeZone,Date.now(),timeZoneFromUser)+'\n\n'+(latestEvidence?(usingPinnedSelection?'PINNED CALL MEMBERSHIP, CURRENT REAUTHORIZED SOURCE FACTS. ':'CALL SET SELECTED BY VERIFIED RECORDING TIMES. ')+(latestSavedEvidence?LATEST_SAVED_SCORING_BASIS+' SOURCE SECTION PROJECTION: '+JSON.stringify(latestSavedEvidence.projection)+' SOURCE STRUCTURED SCORING FIELDS: '+JSON.stringify(latestSavedEvidence.structuredReports):'Explicit independent transcript audit: call facts and client claims must come only from these selected transcript sources.')+' Company documents below provide guidance, not additional call facts. Source call metadata: '+JSON.stringify(latestEvidence.scorecard)+'\nSELECTION LIMITATIONS: '+(latestEvidence.note??'None recorded'):completedEvidence?'COMPLETED BACKGROUND RESEARCH EVIDENCE: '+JSON.stringify(completedEvidence):'Payroll facts are supplied in the current structured reports below. These indexed company documents provide guidance only; they cannot replace missing live business figures.')+'\n'+buildContext(selectedContext)+((selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning)?'\nGUIDANCE LIMITATION: '+(selectedGuidance?.warning??structuredGuidance?.warning??completedGuidance?.warning):''),performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       } else if (settings.features.orchestrator) {
         try{out = await boundedRetrieval(() => runOrchestratedRetrieval({
           orgId: ctx.orgId, query, history: retrievalHistory, callHistory, scope, settings, requestedMode, allowedModes,

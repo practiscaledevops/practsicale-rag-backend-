@@ -13,3 +13,17 @@ it('starts ordinary jobs immediately while scoring and maintenance remain pendin
  let release!:()=>void;m.repair.mockImplementation(()=>new Promise(resolve=>{release=()=>resolve({discovered:0,repaired:0});}));
  const pending=GET(new Request('http://local/api/cron/jobs',{headers:{authorization:'Bearer test-secret'}}));expect(m.jobs).toHaveBeenCalledOnce();expect(m.scoring).toHaveBeenCalledOnce();expect(m.jobs.mock.calls[0][0].deadlineAt-Date.now()).toBeGreaterThan(220_000);release();expect((await pending).status).toBe(200);
 });
+
+it.each([1,2])('resumes jobs on minute %i while retaining maintenance cadence',async minute=>{
+ vi.useFakeTimers();
+ try{
+  vi.setSystemTime(Date.UTC(2026,11,16,0,minute));
+  const response=await GET(new Request('http://local/api/cron/jobs',{headers:{authorization:'Bearer test-secret','user-agent':'vercel-cron/1.0'}}));
+  const payload=await response.json();
+  expect(payload.ran).toBe(4);
+  expect(m.jobs).toHaveBeenCalledOnce();
+  expect(payload.maintenanceScheduled).toBe(minute===2);
+  expect(m.repair).toHaveBeenCalledTimes(minute===2?1:0);
+  expect(m.scoring).toHaveBeenCalledTimes(minute===2?1:0);
+ }finally{vi.useRealTimers();}
+});

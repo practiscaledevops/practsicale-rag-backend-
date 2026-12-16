@@ -43,3 +43,15 @@ export function scriptOpeningProjection(task:string,body:string){
  if([opening,context].some(p=>p.length>2400||/^\s*(?:#|\[|<|\*\*|\d+:\d+|(?:hook|opening|scene|internal|evidence|source)\s*:)/i.test(p)||!/[.!?]["'”’)]?$/.test(p)))return;
  return {opening,context,retainedText:opening+'\n\n'+context,omittedParagraphs:paragraphs.length-2,originalChars:body.length,retainedChars:opening.length+context.length};
 }
+
+/** An exact list request is a read of verified output. Do not summarize
+ * hundreds of pages again or pay for a new generation to copy headings. */
+export function wantsScriptTitles(task:string){
+ return /^(?:please )?(?:give me|show me|show|list|repeat|what are) (?:only |just )?(?:all (?:the )?|the )?(?:exact |original )?(?:script titles|titles (?:of|for|from) (?:all |these |those |the )*scripts)(?: only)?$/i.test(task.toLowerCase().trim().replace(/[?.!]+$/,'').replace(/\s+/g,' '));
+}
+export function savedScriptTitles(text:string){
+ const all=[...text.matchAll(/^## Script (\d+) [—–-] ([^\r\n]+)\r?$/gm)];
+ if(!all.length||all.some((h,i)=>Number(h[1])!==i+1))return;
+ const list=all.map(h=>h[1]+'. '+h[2].trim()).join('\n');
+ if(list.length<90000)return list;
+}
