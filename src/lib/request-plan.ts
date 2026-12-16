@@ -13,6 +13,7 @@ export function requestedDeliverable(query:string):Deliverable {
  if(artifact.test(q)&&(writing.test(q)||/\b(?:turn|convert|transform)\b[^.!?\n]{0,200}\binto\b[^.!?\n]{0,100}\b(?:scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i.test(q))&&!/^(?:please\s+)?(?:analy[sz]e|review|critique|score)\s+(?:this|my|the|our)\s+(?:script|email|post)\b/i.test(q.trim()))return 'writing';
  if(/\b(coach(?:ing)?|improve|recommend(?:ations?)?|advi[cs]e|guidelines?|suggest(?:ions?)?|best practices?|tips|feedback|how to|action plan|what should)\b/i.test(q))return 'coaching';
  if(/\b(calls?|transcripts?|scorecards?|scoring reports?)\b/i.test(q)&&/\b(concerns?|objections?|blockers?|themes?|pain[ -]?points?)\b/i.test(q)&&/\b(extract|identify|take out|pull out|find|summari[sz]e|list|show|give|what (?:are|were))\b/i.test(q))return 'analysis';
+ if(/\b(consolidated|consolidate|combined|combine)\b[^.!?\n]{0,100}\b(concerns?|pain[ -]?points?|objections?|blockers?)\b|\b(concerns?|pain[ -]?points?)\b[^.!?\n]{0,120}\b(?:calls?|niche)\b/i.test(q))return 'analysis';
  if(/\b(review|critique|analy[sz]e|analysis|why|diagnos(?:e|is)|compare|comparison|explain|root cause)\b/i.test(q))return 'analysis';
  if(/\b(playbooks?|frameworks?|principles?|methods?|techniques?)\b/i.test(q))return 'analysis';
  if(/\b(earnings?|earned|salary|salaries|commissions?|payroll|fines?|bonuses)\b/i.test(q))return 'report';
@@ -109,4 +110,11 @@ export function needsCallResearchJob(query:string):boolean {
  if(needsExhaustiveAnalysis(query)||(/\baudit\b/i.test(query)&&!['writing','coaching','build'].includes(requestedDeliverable(query))))return false;
  return ['writing','coaching','analysis','build'].includes(requestedDeliverable(query))&&/\b(calls?|transcripts?)\b/i.test(positive)
   && ((latestCallCount(positive)??0)>10||/\b(?:all|every|entire|whole|hundreds? of|thousands? of)\s+(?:(?!calls?\b|transcripts?\b)[a-z][a-z-]*\s+){0,6}(?:calls?|transcripts?|call (?:library|corpus|database))\b/i.test(positive));
+}
+
+/** Narrow implicit deliverables that can continue an active call-analysis task. */
+export function isCallDeliverableContinuation(query:string):boolean{
+ const q=routingIntentText(query);
+ if(/\b(?:consolidated|consolidate|combined|combine)\b[^.!?\n]{0,120}\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(q))return true;
+ return /^(?:please\s+)?(?:generate|write|create|produce)(?:\s+me)?\s+(?:\d+|ten|five|three)\s+(?:complete\s+|distinct\s+|video\s+)*scripts?\b/i.test(q)&&! /\b(?:about|instead|different|for (?!\d|five|ten)|on (?!those|these))\b/i.test(q);
 }

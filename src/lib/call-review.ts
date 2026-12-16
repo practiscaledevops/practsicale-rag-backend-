@@ -1,6 +1,6 @@
 import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import {includeUnknownCallTimes} from '@/lib/request-plan';
-import {latestCallCount,resolveCallClarificationReply} from '@/lib/request-plan';
+import {latestCallCount,resolveCallClarificationReply,isCallDeliverableContinuation} from '@/lib/request-plan';
 // Structured "call review" retrieval — the EXHAUSTIVE path for a request that
 // names a date, a consultant, and/or a practice type and is about reviewing
 // calls. Normal retrieval is SEMANTIC: it surfaces the most relevant few calls,
@@ -636,7 +636,7 @@ export function isReviewFollowUp(query: string): boolean {
 // Words a bare filter-swap fragment may carry besides the filter itself
 // ("and David's?", "what about NEMT?", "now the NEMT ones", "same for last week").
 const FRAGMENT_FILLER = new Set<string>([
-  "and", "what", "about", "how", "now", "then", "also", "too", "same", "for", "on", "from", "of", "in", "to",
+  "give", "me", "please", "show", "get", "and", "what", "about", "how", "now", "then", "also", "too", "same", "for", "on", "from", "of", "in", "to",
   "the", "a", "ones", "one", "only", "just", "instead", "again", "plus", "or", "but", "so", "ok", "okay",
   "calls", "call", "transcripts", "transcript", "his", "her", "their", "those", "these", "them", "with",
   "yesterday", "yesterdays", "today", "todays", "last", "this", "past", "previous", "prior", "recent", "current",
@@ -675,6 +675,7 @@ function mergeFilters(own: CallReviewFilter, prior: CallReviewFilter, query: str
   const out: CallReviewFilter = { isReview: false };
   if (own.dateBasis || (!/\bcalls?\b/i.test(query) && prior.dateBasis)) out.dateBasis = own.dateBasis ?? prior.dateBasis;
   const allCalls = /\ball\s+calls?\b/i.test(query);
+  if(prior.latest&&!allCalls){out.latest=true;out.latestCount=prior.latestCount;out.verifiedTimesOnly=prior.verifiedTimesOnly;}
   const dateSrc = own.date || own.dateFrom ? own : WIDEN_DATE_RE.test(query) ? null : prior;
   if (dateSrc?.dateFrom && dateSrc.dateTo) {
     out.dateFrom = dateSrc.dateFrom;
@@ -701,6 +702,7 @@ function resolveTurn(query: string, active: CallReviewFilter | null, prevWasRevi
   const own = parseCallReviewFilter(query, opts);
   if (!active || own.latest) return own;
   if(active.latest && prevWasReview && GENERATION_RE.test(query) && /\b(that|this|same|above|previous|those|these)\s+calls?\b|\b(them|in par|un par)\b/i.test(query))return {...mergeFilters(own,active,query),latest:true,latestCount:active.latestCount,isReview:true};
+  if(active.latest&&prevWasReview&&isCallDeliverableContinuation(query))return {...mergeFilters(own,active,query),isReview:true};
   // An action on earlier results continues the review right after it; past an
   // unrelated turn only a call-specific action ("audit them", "compare those calls") does.
   const action =

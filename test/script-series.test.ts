@@ -1,0 +1,90 @@
+import {describe,it,expect,vi} from 'vitest';
+import {readScript,timedScriptSeries,writeScriptSeries} from '@/lib/script-series';
+
+const draft=(n:number,words=700,marker='')=>({
+  text:'A question for audience '+n+'\n<spoken>\n'+Array.from({length:words},(_,j)=>marker+'item'+n+'word'+j).join(' ')+'\n</spoken>\nEvidence note',
+  finishReason:'stop',
+});
+const setup=()=>{
+  const published:string[]=[];
+  const controller=new AbortController();
+  const verify=vi.fn(async(_text:string)=>({checked:true,grounded:true,unsupported:[] as string[]}));
+  const args={signal:controller.signal,spec:{count:10,minutes:5},deadline:Date.now()+245000,
+    verify,issues:(_text:string)=>[] as string[],progress:vi.fn(),publish:(text:string)=>published.push(text)};
+  return {args,controller,published};
+};
+const indexOf=(task:string)=>Number(/Write only script (\d+) of/.exec(task)?.[1]??0);
+const plan={text:Array.from({length:10},(_,i)=>'New angle '+i).join('\n'),finishReason:'stop'};
+
+describe('timed script requests',()=>{
+  it.each(['generate 10 video scripts 5 minutes','Write ten five-minute YouTube scripts','From our last 3 calls, create 10 distinct ready-to-record video scripts of 5 mins each'])('separates requested output count and duration from call filters: %s',request=>{
+    expect(timedScriptSeries(request)).toEqual({count:10,minutes:5});
+  });
+  it.each(['Create one 5 minute script from the latest 10 calls','Write 10 hooks for a 5 minute video script','write 10 video scripts 5 minutes combined','Do not generate 10 video scripts 5 minutes','Review 10 five-minute scripts','Write 10 scripts 1.5 minutes each','write 8-10 scripts 5 minutes','Write 10 video scripts 5 minutes with 300 words total','Rewrite script 10 for 5 minutes','Write 10 video script ideas for 5 minutes'])('does not multiply a different brief: %s',request=>{
+    expect(timedScriptSeries(request)).toBeNull();
+  });
+  it('counts spoken text only and rejects ambiguous boundaries',()=>{
+    expect(readScript(draft(1,659).text)?.words).toBe(659);
+    expect(readScript(draft(1).text+'\n<spoken>extra</spoken>')).toBeNull();
+    expect(readScript('Title\n<spoken>Speech [not-a-source]</spoken>')).toBeNull();
+  });
+});
+it('checks ten items individually, corrects just one and publishes in order with bounded concurrency',async()=>{
+  const {args,published}=setup();
+  let active=0,peak=0;
+  const calls=Array(11).fill(0);
+  const result=await writeScriptSeries({...args,generate:async task=>{
+    const i=indexOf(task);calls[i]++;
+    if(!i)return plan;
+    active++;peak=Math.max(active,peak);
+    if(i===1)await new Promise(resolve=>setImmediate(resolve));
+    else await Promise.resolve();
+    active--;
+    return i===2&&calls[i]===1?draft(i,310,'short'):draft(i);
+  }});
+  expect(peak).toBe(4);
+  expect(result).toEqual({verified:10,retries:1,words:Array(10).fill(700)});
+  expect(calls).toEqual([1,1,2,1,1,1,1,1,1,1,1]);
+  expect(args.verify).toHaveBeenCalledTimes(10);
+  expect(published.join('')).not.toContain('shortitem');
+  expect(published.map(s=>s.trim().split(' — ')[0])).toEqual(Array.from({length:10},(_,i)=>'## Script '+(i+1)));
+});
+it('never releases a factual failure, false citation, incomplete text or unsupported result as verified',async()=>{
+  const {args,published}=setup();
+  args.issues=text=>text.includes('badcitation')?['bad citation']:[];
+  args.verify.mockImplementation(async text=>({checked:!text.includes('unavailable'),grounded:!text.includes('unsafe'),unsupported:text.includes('unsafe')?['unsupported']:[]}));
+  const result=await writeScriptSeries({...args,generate:async task=>{
+    const i=indexOf(task);
+    if(!i)return plan;
+    if(i===2)return {...draft(i,700,'clipped'),finishReason:'length'};
+    return draft(i,700,({1:'unsafe',3:'badcitation',4:'unavailable'} as Record<number,string>)[i]);
+  }});
+  expect(result.verified).toBe(6);
+  expect(published.join('')).not.toMatch(/unsafe|badcitation|clipped|unavailable/);
+  expect(published.join('')).toContain('6 of 10 scripts verified');
+  expect(published.join('')).toContain('1, 2, 3, 4');
+});
+it('recovers a per-item timeout without restarting the series',async()=>{
+  const {args}=setup();
+  let attempts=0;
+  const result=await writeScriptSeries({...args,generate:async task=>{
+    const i=indexOf(task);
+    if(i===4&&!attempts++)throw new DOMException('timeout','TimeoutError');
+    return i?draft(i):plan;
+  }});
+  expect(result.verified).toBe(10);
+  expect(result.retries).toBe(1);
+});
+it('propagates Stop to every worker and never releases abandoned text',async()=>{
+  const {args,controller,published}=setup();
+  let starts=0;
+  await expect(writeScriptSeries({...args,generate:async (task,_limit,signal)=>{
+    if(!indexOf(task))return plan;
+    if(++starts===4)controller.abort();
+    await Promise.resolve();
+    signal.throwIfAborted();
+    return draft(3);
+  }})).rejects.toHaveProperty('name','AbortError');
+  expect(starts).toBe(4);
+  expect(published).toEqual([]);
+});

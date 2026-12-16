@@ -56,4 +56,10 @@ Specific writing modes survive downstream classification, and a script-to-call-c
 
 An isolated public-arithmetic adapter smoke tested all eleven previously selectable models without RAG/company content. Ten passed; GPT-5 returned a provider deprecation404. The retired ID remains historically recognizable but is unavailable for selection/SDK generation, with an actionable error and no silent replacement. Frontend catalog parsing now respects backend nested availability. This does not certify company-grounded answers across ten models. The separate company-evidence model sweep was rejected by automatic approval review and was not run.
 
-Nullable response_metadata storage and a same-signature SECURITY INVOKER atomic-save update are prepared for reload provenance. An isolated PostgreSQL fixture passed16 ownership, identity, concurrency and compatibility assertions. Production application was rejected by automatic approval review because exact consequential DDL/live-function replacement authorization is required. No schema change was applied; older schemas retain text saves and omit optional receipts. The migration remains a reviewed final approval step.
+Migration 20261216081534 added bounded, nullable response_metadata and updated the same-signature SECURITY INVOKER atomic save. The isolated PostgreSQL fixture passed 16 assertions. After application, the live checks confirmed unchanged RLS policies and grants. A three-call coaching conversation retained the same selection on a drill follow-up after reload. Both saved answer hashes matched.
+
+## Multi-turn call analysis and long writing
+
+An explicit ticket switch rebuilds the prior user selection, including call count and niche. A consolidation or writing request rechecks the signed call set against current permissions and facts. If only a legacy clarification is available, the resolver labels a fresh selection. A coaching audience alone no longer triggers Payroll.
+
+Timed series use a shared evidence snapshot, up to four concurrent writers and ordered publication. Each script must pass its own spoken-length, duplication and grounding checks. The chat deadline bounds retries. A partial response discloses missing script numbers. A disconnected in-flight series has no durable resume guarantee. Existing saved batch research remains separate.

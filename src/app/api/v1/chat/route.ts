@@ -1,3 +1,4 @@
+import {resolveCallTaskContinuity} from '@/lib/call-task-continuity';
 import {ModelRetiredError,retiredModelReason} from '@/lib/model-lifecycle';
 import {continuesCallSelection,callSelectionFiltersChanged,hasCurrentCallSelectionLineage,issueCallSelectionReference,readCallSelectionReference,type CallSelectionReference} from '@/lib/call-selection-reference';
 import {fetchPinnedCallSelection} from '@/lib/pinned-call-selection';
@@ -111,7 +112,8 @@ import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
 import { creativeContextSchema, creativeInstruction, isCreativeRequest, wordingOverlap, prepareCreativeContext } from "@/lib/creative-quality";
 import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
-import { withModelRequest,abortableModelWork,boundedModelText } from "@/lib/model-runtime";
+import {timedScriptSeries,writeScriptSeries} from '@/lib/script-series';
+import { withTrustedGenerateTimeout,withModelRequest,abortableModelWork,boundedModelText } from "@/lib/model-runtime";
 import { cancellableBody } from "@/lib/cancellable-stream";
 import { generationParams, MODELS } from "@/lib/models-catalog";
 import { buildContext, buildAttachmentBlock, modeInstruction, outputInstruction, isSmallTalk, SMALLTALK_SYSTEM } from "@/lib/prompts";
@@ -421,7 +423,8 @@ export async function POST(req: Request) {
   // truncate it to the smaller model prompt window or clarification loses scope.
   const businessScopeHistory=[...olderUserTurns,...turns];
   const setterTeam=resolveSetterTeamRequest(lastUser?.content??"",businessScopeHistory);
-  const query: string = setterTeam?.query??businessFollowup(lastUser?.content ?? "", businessScopeHistory);
+  const callTaskContinuity=resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
+  const query: string = setterTeam?.query??callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory);
   const routingQuery=routingIntentText(query);
   // What the orchestrator sees: the recent window plus the summary as a leading
   // pseudo-turn, so call-review follow-ups ("audit them") keep the filter the
@@ -448,7 +451,8 @@ export async function POST(req: Request) {
   }
 
   const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
-  const requestedSameCalls=continuesCallSelection(lastUser?.content??query);
+  const legacyCallAnalysisChoice=!!callTaskContinuity?.implicitSelection&&!body.callSelectionToken&&/what would you like[^?]{0,120}(?:call analysis|provide)/i.test([...businessScopeHistory].reverse().find(turn=>turn.role==='assistant')?.content??'');
+  const requestedSameCalls=continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
   if(requestedSameCalls&&!completedJobId&&!body.callSelectionToken)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call membership was not saved with this older reply. Choose a fresh selection or identify the calls; I will not silently replace those same calls with today’s latest calls.',['Select the latest '+(planCompanyRequest(query,callHistory).latestCount??1)+' calls again','[input] Specify call IDs or a selection'])));}});
   const inheritedPlan=planCompanyRequest(query,callHistory);
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
@@ -804,6 +808,7 @@ export async function POST(req: Request) {
        completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
       }
       const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
+      if(callTaskContinuity)Object.assign(latestFilter,callTaskContinuity.filter);
       const sourceStages:{callSelectionMs:number|null;savedScoringReadMs:number|null;callGuidanceMs:number|null}={callSelectionMs:null,savedScoringReadMs:null,callGuidanceMs:null};
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
       let requestedLatestCount=latestFilter.latestCount??1;
@@ -831,6 +836,7 @@ export async function POST(req: Request) {
          latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
          if(latestEvidence.complete!==false&&latestEvidence.documentIds?.length===requestedLatestCount){try{callSelectionToken=issueCallSelectionReference(binding,latestEvidence.documentIds,latestFilter,Date.now(),{content:body.messages.filter(turn=>turn.role==='user').at(-1)?.content??lastUser?.content??query,...(body.messages.filter(turn=>turn.role==='user').at(-1)?.createdAt?{createdAt:body.messages.filter(turn=>turn.role==='user').at(-1)!.createdAt}:{})});}catch{/* Invalid source identities cannot issue a reusable cohort reference. */}}
         }
+        if(legacyCallAnalysisChoice&&latestEvidence)latestEvidence.note=[latestEvidence.note,'Fresh selection using the latest call count, ticket, niche and explicit status supplied in previous USER requests. Older exact call membership was not saved; no historical membership is claimed.'].filter(Boolean).join(' ');
         sourceStages.callSelectionMs=Date.now()-callSelectionStartedAt;
         if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||(!latestFilter.verifiedTimesOnly&&(latestEvidence.undated??0)>0)){
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
@@ -1273,7 +1279,55 @@ export async function POST(req: Request) {
         dataStream.write(formatDataStreamPart("text", text));
       };
 
-      for (let step = 0; step < maxSteps; step++) {
+      const series=creative && verifyBeforeRelease && !wordLimit
+        ? timedScriptSeries(lastUser?.content??query) : null;
+      let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
+      if(series){
+        const fp=(await verificationPromptPromise).prompt;
+        if(!fp)throw Error('Verification policy is unavailable');
+        await sourcesReady;
+        const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
+        let usage:FaithfulnessVerdict['usage'];
+        seriesResult=await writeScriptSeries({
+          spec:series,signal:requestSignal,deadline,progress,
+          generate:async(instruction,limit,signal)=>{
+            const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
+              model:resolvedModel,system,messages:[...baseMessages,{role:'user',content:instruction}],
+              ...generationParams(modelId,{maxTokens:limit,temperature:settings.generation.temperature}),
+              abortSignal:signal,maxRetries:0,
+            })),signal);
+            firstModelTextAt??=Date.now();
+            promptTokens+=draft.usage.promptTokens??0;
+            completionTokens+=draft.usage.completionTokens??0;
+            return {text:draft.text,finishReason:draft.finishReason};
+          },
+          issues:text=>[
+            ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
+            ...resolvedTaskIssues(query,text,liveReports),...payrollMetricIssues(query,text,liveReports),
+          ],
+          verify:async(text,signal)=>{
+            const verdict=await verifyWithAvailabilityRecovery({
+              signal,canRetry:()=>deadline-Date.now()>30000,
+              onRetry:()=>progress('Rechecking a script after a temporary interruption'),
+              verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
+                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
+                {question:query, trustedPolicy:verificationPolicy(groundingPrompt)+' Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'},resolvedVerifierModel),
+            });
+            if(verdict?.usage){
+              const u=verdict.usage;
+              usage={model:u.model,inputTokens:(usage?.inputTokens??0)+u.inputTokens,outputTokens:(usage?.outputTokens??0)+u.outputTokens,estimatedCostUsd:(usage?.estimatedCostUsd??0)+u.estimatedCostUsd};
+            }
+            return verdict;
+          },
+          publish:text=>{fullText+=text;writeAnswerText(text);},
+        });
+        generationRetries=seriesResult.retries;
+        withheld=seriesResult.verified!==series.count;
+        factualVerdict={checked:true,grounded:!withheld,unsupported:[],usage};
+        verificationLabel=seriesResult.verified+' of '+series.count+' scripts checked individually against supplied evidence';
+      }
+
+      for (let step = 0; !series && step < maxSteps; step++) {
         // Fit each step into the time left (keep a margin to close the stream).
         // The first step has no observed rate yet, so it assumes a conservative
         // one — a long orchestration must not leave step 0 a budget the wall
@@ -1366,7 +1420,7 @@ export async function POST(req: Request) {
       let qualityRepairModel:string|undefined;
       let repairCostAdjustmentUsd=0;
       const metricLabelClarifications:string[]=[];
-      if (creative && creativeContext.freshness === "fresh" && overlap.repeated && Date.now() < deadline - 75_000) {
+      if (!series && creative && creativeContext.freshness === "fresh" && overlap.repeated && Date.now() < deadline - 75_000) {
         dataStream.writeData({ type: "status", stage: "quality", label: "Reworking repeated wording" });
         try {
           const revision = await generateText({ model: resolvedModel, system, maxRetries: 0,
@@ -1391,7 +1445,10 @@ export async function POST(req: Request) {
       const originalQuote = canQuoteOriginal
         ? quoteOriginalSources(originalSources, validateCitations(fullText, retrievedIds).valid)
         : "";
-      if (verifyBeforeRelease && originalQuote && quoteFits) {
+      if (seriesResult) {
+        // Individual scripts were checked before publication. Aggregate rewrites could truncate the series.
+        revised=seriesResult.retries>0;
+      } else if (verifyBeforeRelease && originalQuote && quoteFits) {
         // Release only the original source text. The uncited model draft stays
         // private, so there is no generated claim for the verifier to check.
         fullText = fullOriginalQuote;
@@ -1475,7 +1532,7 @@ export async function POST(req: Request) {
         }
       }
       const qualityMs = Date.now() - qualityStartedAt;
-      if (!releaseWhileGenerating) {
+      if (!releaseWhileGenerating && !seriesResult) {
         await sourcesReady;
         writeAnswerText(fullText);
       }
@@ -1487,6 +1544,7 @@ export async function POST(req: Request) {
         citationMetadataMs,
         generationMs,
         qualityMs,
+        ...(seriesResult?{scriptsVerified:seriesResult.verified,spokenWords:seriesResult.words}:{}),
         firstModelTextMs: firstModelTextAt === undefined ? null : firstModelTextAt - startedAt,
         firstAnswerTextMs: firstAnswerTextAt === undefined ? null : firstAnswerTextAt - startedAt,
         totalMs: Date.now() - startedAt,
@@ -1624,14 +1682,14 @@ const ChatBodySchema = z
       .array(
         z.object({
           role: z.enum(["user", "assistant", "system"]),
-          content: z.string().max(40_000),
+          content: z.string().max(90_000),
           // When the turn was sent (ISO). Only anchors relative dates in call-review
           // continuity; never reaches the model.
           createdAt: z.string().max(64).optional(),
         })
       )
       .min(1)
-      .max(200),
+      .max(200).refine(rows=>rows.every(m=>m.role==="assistant"||m.content.length<=40_000),"User and system messages are limited to 40000 characters"),
     callSelectionToken:z.string().min(1).max(8192).optional(),
     model: z.string().max(64).optional(),
     mode: z.string().max(64).optional(),

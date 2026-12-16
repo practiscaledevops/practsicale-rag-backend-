@@ -1,3 +1,4 @@
+import {payrollTeamDataRequested} from './payroll-team-intent';
 import {payrollReportsEndpoint} from './payroll-origin';
 import {recoverPayrollRead,PayrollReadFailure} from './payroll-read-recovery';
 import {isSetterActivityRequest} from './setter-activity';
@@ -68,7 +69,7 @@ export function planPayrollReports(query: string, timeZone: string, earningsCont
   if (/\b(bonuses|bonus)\b/i.test(query)) reports.add('bonuses');
   if (/\b(pay rules?|payroll rules?|commission rules?|current rules?|pay policy)\b/i.test(query)) reports.add('rules');
   if (/\b(people|employees?|headcount|roster|positions?)\b/i.test(query)&&(!/\b(attendance|absent|lateness)\b/i.test(query)||/\b(roster|headcount|positions?|employee list|people directory)\b/i.test(query))) reports.add('people');
-  if (/\bteams?\b/i.test(query)) reports.add('teams');
+  if (payrollTeamDataRequested(query)) reports.add('teams');
   if (/\b(attendance|absent|lateness)\b/i.test(query)) reports.add('attendance');
   if (/\b(payroll cost|salaries|salary|payslips?|payroll report|earnings?|earning|earned|earns|commission)\b/i.test(query)) reports.add('payroll');
   if (!headcount && /\b(setters?|appointments?|show[ -]?ups?|no[ -]?shows?|dials?)\b/i.test(query)) reports.add('activity');
