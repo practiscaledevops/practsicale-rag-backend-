@@ -25,6 +25,10 @@ it('accepts verified dates for otherwise undated reports only with current evide
  expect(selectScoringDays([d],new Map([['d',{...entry,key:'stale'}]]),1).rows).toHaveLength(0);
 });
 it('separates date-based batches from a requested exact recording-time ranking',()=>{
+ const detail=parseCallReviewFilter('Analyze the latest 30 company-wide calls by Scoring date across all outcomes. Use the saved Call Scoring reports. Give me the current Closed and Not Closed counts, one supported coaching priority and a short coaching script. Under 120 words.');
+ expect(detail.consultants).toBeUndefined();
+ expect(detail.crmStatus).toBeUndefined();
+ expect(parseCallReviewFilter('last 30 calls by Kate Melody by Scoring date').consultants).toEqual(['Kate Melody']);
  expect(parseCallReviewFilter('Analyse my last 30 calls')).toMatchObject({byScoringDay:true,verifiedTimesOnly:false});
  expect(parseCallReviewFilter('Analyse last 30 calls with verified recording times only')).toMatchObject({verifiedTimesOnly:true});
 });

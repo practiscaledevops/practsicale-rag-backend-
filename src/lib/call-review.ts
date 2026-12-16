@@ -492,7 +492,10 @@ export function parseCallReviewFilter(
   const crmStatus = statuses.size === 1 ? [...statuses][0] : undefined;
   // "Call 2+" and "original Follow Up outcome" are different source fields.
   const originalOutcome = /\bfollow[-\s]*ups?\b/i.test(q) && !/\b(?:including|include|columns?|and|with)\b/i.test(q) ? "FOLLOW_UP" as const : undefined;
-  let consultants = detectConsultants(q);
+  // "calls by Scoring date" is a sort instruction. Keep named consultants
+  // elsewhere in the query, including "calls by Kate Melody by call date".
+  const peopleQuery=q.replace(/\bby\s+(?:the\s+)?(?:(?:call\s+)?scoring(?:\s+app)?|recording|call|source|original call)\s+(?:date|time|day|timestamp)\b/gi,' ');
+  let consultants = detectConsultants(peopleQuery);
   // Fallback: match KNOWN consultant names case-insensitively, so a lowercase
   // first name ("audit of james calls") still resolves. The DB match is an
   // ILIKE substring, so "james" correctly covers every "James ...".
