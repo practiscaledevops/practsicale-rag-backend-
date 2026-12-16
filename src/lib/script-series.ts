@@ -10,7 +10,10 @@ const numeric = (s:string) => Number(s) || numberNames.indexOf(s);
 /** Apply only to an explicit request for several complete timed scripts. Never
  * derive output count from call counts, ordinal edits, or the minutes field. */
 export function timedScriptSeries(request: string): ScriptSpec|null {
-  const task = request.toLowerCase().replace(/[‐‑–—-]/g,' ');
+  // In conversational Urdu, "5 5 minutes" means five minutes each.
+  // Only normalize a repeated duration after the noun, never the script count.
+  const task = request.toLowerCase().replace(/[‐‑–—-]/g,' ')
+    .replace(/(\bscripts?\s+(?:of\s+)?)(\d{1,2})\s+\2(?=\s*min(?:ute)?s?\b)/g,'$1$2');
   if (/\b(?:do not|don't|no need to|instead of|avoid|without)\s+(?:writing|generating|write|generate|creating|create)\b|\b(?:total|combined|altogether|in all|per minute|wpm|words?|seconds?|secs?)\b|\b(?:ideas?|outlines?|topics?|hooks?)\s+only\b/.test(task)) return null;
   if (/\b\d+\s*(?:[-–—]|to)\s*\d+\b/i.test(request))return null;
   const item = /\b(\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*min(?:ute)?s?\s+)?(?:(?:distinct|complete|different|separate|full|ready to record|short|youtube|video|ad|sales|vsl|reel)\s+){0,7}scripts?\b/.exec(task);

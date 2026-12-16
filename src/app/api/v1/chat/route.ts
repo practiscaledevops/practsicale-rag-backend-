@@ -837,7 +837,7 @@ export async function POST(req: Request) {
          latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
          if(latestEvidence.complete!==false&&latestEvidence.documentIds?.length===requestedLatestCount){try{callSelectionToken=issueCallSelectionReference(binding,latestEvidence.documentIds,latestFilter,Date.now(),{content:body.messages.filter(turn=>turn.role==='user').at(-1)?.content??lastUser?.content??query,...(body.messages.filter(turn=>turn.role==='user').at(-1)?.createdAt?{createdAt:body.messages.filter(turn=>turn.role==='user').at(-1)!.createdAt}:{})});}catch{/* Invalid source identities cannot issue a reusable cohort reference. */}}
         }
-        if(legacyCallAnalysisChoice&&latestEvidence)latestEvidence.note=[latestEvidence.note,'Fresh selection using the latest call count, ticket, niche and explicit status supplied in previous USER requests. Older exact call membership was not saved; no historical membership is claimed.'].filter(Boolean).join(' ');
+        if((legacyCallAnalysisChoice||callTaskContinuity?.freshRetry)&&latestEvidence)latestEvidence.note=[latestEvidence.note,'Fresh selection using the latest call count, ticket, niche and explicit status supplied in previous USER requests. Older exact call membership was not saved; no historical membership is claimed.'].filter(Boolean).join(' ');
         sourceStages.callSelectionMs=Date.now()-callSelectionStartedAt;
         if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||(!latestFilter.verifiedTimesOnly&&(latestEvidence.undated??0)>0)){
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
@@ -1246,19 +1246,20 @@ export async function POST(req: Request) {
           : Promise.resolve(null);
 
       // Reusable policy precedes dynamic request facts; actual provider cache hits are not assumed.
+      const currentBrief=callTaskContinuity?.resumedTask??lastUser?.content??query;
       const creative = isCreativeRequest(query);
       const creativeContext = prepareCreativeContext(creativeContextSchema.parse(body.creative ?? {}),lastUser?.content ?? query,history);
       // Current-thread answers are included even when the caller has no saved draft memory.
       const priorDrafts = [...creativeContext.drafts, ...history.filter(m => m.role === "assistant").slice(-6).map((m, i) => ({ id: `thread-${i}`, content: m.content.slice(0, 2400) }))].slice(-18);
-      const wordLimit=answerWordLimit(lastUser?.content??query);
+      const wordLimit=answerWordLimit(currentBrief);
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
-      const resolvedTask=resolvedGenerationTask(lastUser?.content??query,query);
+      const resolvedTask=resolvedGenerationTask(currentBrief,query);
       const seed = randomUUID();
       const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
       const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
         /\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(query)&&
         !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(lastUser?.content??query);
-      const deliveryContract=[deliveryInstruction(lastUser?.content??query),conciseThemes?'For this thematic question, read all selected reports, then start with a short synthesis. Group related concerns in a compact list with evidence references. Aim for 180–260 words unless more are needed for accuracy or specifically requested. State scope and material limitations once. Avoid an unsolicited call-by-call report.':''].filter(Boolean).join('\n');
+      const deliveryContract=[deliveryInstruction(currentBrief),conciseThemes?'For this thematic question, read all selected reports, then start with a short synthesis. Group related concerns in a compact list with evidence references. Aim for 180–260 words unless more are needed for accuracy or specifically requested. State scope and material limitations once. Avoid an unsolicited call-by-call report.':''].filter(Boolean).join('\n');
       const system = assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
@@ -1304,7 +1305,7 @@ export async function POST(req: Request) {
       };
 
       const series=creative && verifyBeforeRelease && !wordLimit
-        ? timedScriptSeries(lastUser?.content??query) : null;
+        ? timedScriptSeries(currentBrief) : null;
       let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
       if(series){
         const fp=(await verificationPromptPromise).prompt;
@@ -1593,7 +1594,7 @@ export async function POST(req: Request) {
         verificationUsage: factualVerdict?.usage ?? null,
         verificationRecovery:factualVerdict?.availabilityRecovery??null,
         verificationIssues: factualVerdict?.unsupported?.slice(0,3) ?? [],
-        warnings: [...creativeContext.warnings, ...(creative && overlap.repeated ? ["Substantial wording overlap remains; limited source material may constrain variation."] : [])],
+        warnings: [...creativeContext.warnings, ...(callTaskContinuity?.freshRetry && latestEvidence ? ['Fresh selection using your previous filters and current access. Earlier call membership may differ.'] : []), ...(creative && overlap.repeated ? ["Substantial wording overlap remains; limited source material may constrain variation."] : [])],
       });
       dataStream.write(
         formatDataStreamPart("finish_message", { finishReason, usage: { promptTokens, completionTokens } })

@@ -7,6 +7,9 @@ export function requestedDeliverable(query:string):Deliverable {
  const q=routingIntentText(query).split('Follow-up requested:').at(-1)??routingIntentText(query);
  if(/^\s*(?:please\s+)?(?:create|generate|write|build)\s+(?:(?:a|the|full|complete|daily|weekly|monthly)\s+){0,4}(?:call|calls|payroll|sales)\s+report\b/i.test(q))return 'report';
  if(/\b(?:build|create|develop|design)\s+(?:(?:a|an|the|our|full|complete|new|sales|team)\s+){0,4}(?:training|course|curriculum|sop|workflow|reporting system)\b/i.test(q))return 'build';
+ // A request for a set of new video scripts is a writing task even without
+ // the verb "write". Keep lookup, analysis and quotation requests separate.
+ if(/^(?:please\s+)?(?:give|make|send|prepare|build|produce|develop)\s+(?:me\s+)?(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:\d+[ -]min(?:ute)?s?|youtube|video|complete|distinct|separate|full|different|ad|sales)\s+)*scripts?\b(?!\s+(?:from|in|by|ideas?|outlines?|examples?)\b)/i.test(q.trim()))return 'writing';
  const artifact=/\b(scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i;
  const writing=/\b(write|draft|rewrite|compose|develop|produce|create|generate|ready.to.record|spoken script|minimum deliverable|script ready|likho|likh do|bana(?:o|do))\b/i;
  // Critiquing an existing script is analysis; asking for a finished one is writing.
@@ -128,5 +131,6 @@ export function isCallDeliverableContinuation(query:string):boolean{
 
  const q=routingIntentText(query);
  if(/\b(?:consolidated|consolidate|combined|combine)\b[^.!?\n]{0,120}\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(q))return true;
- return /^(?:please\s+)?(?:generate|write|create|produce)(?:\s+me)?\s+(?:\d+|ten|five|three)\s+(?:complete\s+|distinct\s+|video\s+)*scripts?\b/i.test(q)&&! /\b(?:about|instead|different|for (?!\d|five|ten)|on (?!those|these))\b/i.test(q);
+ return /^(?:please\s+)?(?:generate|write|create|produce|give|make|send|prepare|develop)(?:\s+me)?\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:\d+[ -]min(?:ute)?s?|complete|distinct|separate|full|youtube|video|ad|sales)\s+)*scripts?\b/i.test(q)
+   && !/\b(?:about|instead|different|from (?!these|those|the same)|of (?!\d|five|ten)|for (?!\d|five|ten)|on (?!those|these)|topic|hiring|campaign|library|playbook|ideas?|outlines?)\b/i.test(q);
 }

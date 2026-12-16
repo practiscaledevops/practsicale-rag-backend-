@@ -983,3 +983,31 @@ it('grounds an exact quote and drill on script 10, even after an earlier incorre
  expect(events(text).find(e=>e.type==='mode')?.mode).toBe('sales_coach');
  expect(m.payroll).not.toHaveBeenCalled();
 });
+
+it.each([true,false])('resumes writing instead of a plain roster for legacy Home Care retries (button %s)',async(button)=>{
+ const ids=Array.from({length:10},(_,i)=>'34333333-3333-4333-8333-'+String(i).padStart(12,'0'));
+ const card={date:'2026-12-15',practice:'Home Care',consultant:'Consultant',prospect:'Private',outcome:'Pending'};
+ const retry='Select the latest 10 calls again';
+ const content=['concerns, and pain points of the clients, from home care niche, Last 10 calls.','Earlier concerns.','give me ht','What would you like me to provide from the call analysis?','A consolidated list of client concerns and pain points','Only a partial list.','generate 10 video scripts 5 minutes','The previous call selection is expired, invalid, outside your current identity/source scope, or superseded by a newer selection attempt.',retry];
+ if(!button)content.push('## Call report — Latest 10 call selection · Asia/Karachi','give me 10 youtube video scripts of 5 5 minutes');
+ const messages=content.map((content,i)=>({role:i%2?'assistant':'user',content}));
+ m.readDocumentDates.mockResolvedValue({data:[],error:null});
+ m.savedScoring.mockResolvedValue({basis:'saved_scoring_reports',reportsRead:10,reportIds:ids,structuredReports:[],chunks:[{id:'ht-evidence',document_id:'qa-report',source_type:'call_score',parent_id:null,metadata:{},content:'Client concerns from selected high ticket records.'}]});
+ m.scoring.mockResolvedValueOnce({complete:true,documentIds:ids,scorecard:ids.map(()=>card),chunks:[]});
+ const {settings}=await (await import('@/lib/settings')).loadSettings('org');
+ const old=settings.features.faithfulnessCheck;
+ const judge=vi.spyOn(await import('@/lib/faithfulness'),'checkFaithfulness').mockResolvedValue({checked:true,grounded:true,unsupported:[]});
+ const writer=vi.spyOn(await import('ai'),'generateText').mockImplementation(async (params:any)=>{
+   const i=/Write only script (\d+) of/.exec(params.messages.at(-1).content)?.[1];
+   const text=i?'Film '+i+'\n<spoken>\n'+Array.from({length:675},(_,j)=>'film'+i+'word'+j).join(' ')+'\n</spoken>':'Plan';
+   return {text,finishReason:'stop',usage:{promptTokens:5,completionTokens:3}} as any;
+ });
+ try{
+   settings.features.faithfulnessCheck=true;
+   const {text}=await send([],{messages,capabilities:ALL_CAPS,callSelectionToken:'older.invalid'});
+   expect(m.scoring.mock.calls[0]?.[2]).toMatchObject({latestCount:10,practiceType:'Home Care',ticketCategory:'high_ticket'});
+   expect(m.pinned).not.toHaveBeenCalled();
+   expect(m.payroll).not.toHaveBeenCalled();
+   expect(events(text).find(e=>e.type==='generation_receipt')).toMatchObject({callSelectionMode:'fresh_latest',savedScoringReportsRead:10,timing:{scriptsVerified:10}});
+ }finally{settings.features.faithfulnessCheck=old;judge.mockRestore();writer.mockRestore();}
+});

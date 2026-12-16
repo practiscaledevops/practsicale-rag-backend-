@@ -20,3 +20,26 @@ it('replays chained edits while blocking a different topic or a new brief',()=>{
  expect(resolveCallTaskContinuity('Make it shorter',[...turns,{role:'user',content:writing},{role:'assistant',content:'## Script 1 — Title'}],options)).toBeNull();
  expect(resolveCallTaskContinuity('Make it shorter',[...turns,{role:'user',content:'Write a hiring memo'},{role:'assistant',content:'The memo.'}],options)).toBeNull();
 });
+import {timedScriptSeries} from '@/lib/script-series';
+import {wantsStructuredCallReport} from '@/lib/call-report';
+const resend='Select the latest 10 calls again';
+const colloquial='give me 10 youtube video scripts of 5 5 minutes';
+const blocked=[...consolidatedTurns,{role:'user',content:writing},{role:'assistant',content:'The previous call selection is expired, invalid, outside your current identity/source scope, or superseded by a newer selection attempt.'}];
+it('recovers the pending series on the existing retry action and reconstructs its full selection',()=>{
+ const found=resolveCallTaskContinuity(resend,blocked,options);
+ expect(found).toMatchObject({filter:{latestCount:10,ticketCategory:'high_ticket',practiceType:'Home Care'},freshRetry:true,implicitSelection:false,resumedTask:writing});
+ expect(requestedDeliverable(found!.query)).toBe('writing');
+ expect(wantsStructuredCallReport(found!.query)).toBe(false);
+ expect(timedScriptSeries(found!.resumedTask!)).toEqual({count:10,minutes:5});
+ expect(resolveCallTaskContinuity('Select the latest 5 calls again',blocked,options)).toBeNull();
+});
+it('recovers HT and Home Care from the older generic report, never treats generic roster as the HT cohort',()=>{
+ const previous=[...blocked,{role:'user',content:resend},{role:'assistant',content:'## Call report — Latest 10 call selection · Asia/Karachi'}];
+ const found=resolveCallTaskContinuity(colloquial,previous,options);
+ expect(found).toMatchObject({freshRetry:true,implicitSelection:false,filter:{latestCount:10,ticketCategory:'high_ticket',practiceType:'Home Care'}});
+ expect(requestedDeliverable(found!.query)).toBe('writing');
+ expect(wantsStructuredCallReport(found!.query)).toBe(false);
+ expect(timedScriptSeries(colloquial)).toEqual({count:10,minutes:5});
+ expect(resolveCallTaskContinuity(colloquial,consolidatedTurns,options)?.implicitSelection).toBe(true);
+ expect(resolveCallTaskContinuity('give me 10 youtube video scripts from the library',previous,options)).toBeNull();
+});
