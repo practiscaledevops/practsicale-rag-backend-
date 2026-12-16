@@ -1446,6 +1446,7 @@ export async function POST(req: Request) {
 
       const series=creative && verifyBeforeRelease && !wordLimit
         ? scriptSpec??timedScriptSeries(currentBrief) : null;
+      const scriptReadyMs:Array<{number:number;ms:number}>=[];
       let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
       if(series){
         const fp=(await verificationPromptPromise).prompt;
@@ -1459,6 +1460,11 @@ export async function POST(req: Request) {
           'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning].filter(Boolean).join('\n\n'):'';
         seriesResult=await writeScriptSeries({
           spec:series,assignments,signal:requestSignal,deadline,progress,
+          onVerified:(number,total,text)=>{
+            requestSignal.throwIfAborted();
+            scriptReadyMs.push({number,ms:Date.now()-startedAt});
+            if(req.headers.get('x-verified-scripts')==='1')dataStream.writeData({type:'verified_script',number,total,text});
+          },
           generate:async(instruction,limit,signal,firstDraftTopic)=>{
             const writerSystem=forTopic&&firstDraftTopic?generationSystem(common+'\n\n'+forTopic(firstDraftTopic)):system;
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
@@ -1726,7 +1732,7 @@ export async function POST(req: Request) {
         citationMetadataMs,
         generationMs,
         qualityMs,
-        ...(seriesResult?{scriptsVerified:seriesResult.verified,spokenWords:seriesResult.words}:{}),
+        ...(seriesResult?{scriptsVerified:seriesResult.verified,spokenWords:seriesResult.words,scriptReadyMs}:{}),
         firstModelTextMs: firstModelTextAt === undefined ? null : firstModelTextAt - startedAt,
         firstAnswerTextMs: firstAnswerTextAt === undefined ? null : firstAnswerTextAt - startedAt,
         totalMs: Date.now() - startedAt,

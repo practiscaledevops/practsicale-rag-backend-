@@ -41,17 +41,45 @@ it('publishes in order, retries only a failed item and retains the right spoken 
 });
 it('does not release unchecked, wrong-format, fabricated or rejected entries',async()=>{
  const {input,published}=setup();
+ const live=vi.fn();input.onVerified=live;
  input.generate=async t=>numberOf(t)===2?{text:'bad text',finishReason:'stop'}:draft(numberOf(t));
  input.issues=t=>t.includes('Item 1')?['bad citation']:[];
  input.verify=async t=>t.includes('Item 3')?null:{checked:true,grounded:true,unsupported:t.includes('Item 4')?['bad quote']:[]};
  expect((await writeScriptSeries(input)).verified).toBe(1);
+ expect(live.mock.calls).toEqual([[5,5,published[0]]]);
  expect(published.join('')).not.toMatch(/Item [1-4]|bad text/);
  expect(published.join('')).toContain('1, 2, 3, 4');
 });
 it('honors stop before releasing an in-flight answer',async()=>{
  const {input,controller,published}=setup();
+ const live=vi.fn();input.onVerified=live;
  input.verify=async()=>{controller.abort();return {checked:true,grounded:true,unsupported:[]}};
- await expect(writeScriptSeries(input)).rejects.toThrow();expect(published).toEqual([]);
+ await expect(writeScriptSeries(input)).rejects.toThrow();expect(published).toEqual([]);expect(live).not.toHaveBeenCalled();
+});
+it('shows the next verified entry during a slow first review and saves the exact originals in agenda order',async()=>{
+ const {input,published}=setup();
+ let release!:()=>void;
+ const waiting=new Promise<void>(resolve=>{release=resolve});
+ const live=new Map<number,string>();
+ input.generate=async task=>{
+   const n=numberOf(task),entry=draft(n);
+   if(n===2)entry.text=entry.text.replace('### A. Identification','**A. Identification**');
+   return entry;
+ };
+ input.verify=async text=>{
+   if(text.includes('Item 1'))await waiting;
+   return {checked:true,grounded:true,unsupported:[]};
+ };
+ input.onVerified=(number,total,text)=>{
+   expect(total).toBe(5);
+   expect(live.has(number)).toBe(false);
+   live.set(number,text);
+   if(number===2){expect(published).toHaveLength(0);release();}
+ };
+ const result=await writeScriptSeries(input);
+ expect(result.retries).toBe(0);
+ expect([...live.keys()].indexOf(2)).toBeLessThan([...live.keys()].indexOf(1));
+ expect(published.join('')).toBe([1,2,3,4,5].map(i=>live.get(i)).join('\n\n'));
 });
 it('allows later edits after a reminder but blocks any subsequent independent selection',()=>{
  const b={orgId:'a',keyId:'b',secret:'test',scope:{sourceTypes:[],dataSourceIds:[],collectionIds:[]}};

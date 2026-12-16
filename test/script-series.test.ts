@@ -32,8 +32,13 @@ describe('timed script requests',()=>{
 it('checks ten items individually, corrects just one and publishes in order with bounded concurrency',async()=>{
   const {args,published}=setup();
   let active=0,peak=0;
+  const live=new Map<number,string>();
   const calls=Array(11).fill(0);
-  const result=await writeScriptSeries({...args,generate:async task=>{
+  const result=await writeScriptSeries({...args,onVerified:(number,total,text)=>{
+    expect(total).toBe(10);
+    expect(live.has(number)).toBe(false);
+    live.set(number,text);
+  },generate:async task=>{
     const i=indexOf(task);calls[i]++;
     if(!i)return plan;
     active++;peak=Math.max(active,peak);
@@ -43,6 +48,9 @@ it('checks ten items individually, corrects just one and publishes in order with
     return i===2&&calls[i]===1?draft(i,310,'short'):draft(i);
   }});
   expect(peak).toBe(4);
+  expect([...live.keys()][0]).not.toBe(1);
+  expect(live.size).toBe(10);
+  expect(published.map(s=>s.trim())).toEqual(Array.from({length:10},(_,i)=>live.get(i+1)));
   expect(result).toEqual({verified:10,retries:1,words:Array(10).fill(700)});
   expect(calls).toEqual([1,1,2,1,1,1,1,1,1,1,1]);
   expect(args.verify).toHaveBeenCalledTimes(10);

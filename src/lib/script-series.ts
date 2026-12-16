@@ -14,6 +14,8 @@ export type SeriesInput = {
   verify: (text:string, signal:AbortSignal, assignment:string)=>Promise<FaithfulnessVerdict|null>;
   issues: (text:string)=>string[];
   progress: (label:string)=>void;
+  /** Immediate, verified UI updates. Only publish() writes the ordered conversation. */
+  onVerified?: (number:number, total:number, text:string)=>void;
   publish: (text:string)=>void;
 };
 const formats = ['an unexpected question','a decision checklist','a myth and a correction','a hypothetical comparison','a step-by-step demonstration','a common mistake and a better alternative','a short self-assessment','a before-you-commit walkthrough','a question-and-answer conversation','a practical experiment','a warning sign and a remedy','a planning exercise'];
@@ -53,13 +55,26 @@ export async function writeScriptSeries(input:SeriesInput) {
   const words:(number|null)[]=state.items.map(()=>null);
   let next=0,verified=0,attempts=0,writes=0,checks=0;
   let label='';
+  const notified=new Set<number>();
   function release(flush=false){
+    input.signal.throwIfAborted();
+    if(input.onVerified){
+      for(const [i,row] of state.items.entries()){
+        if(!row.verified||notified.has(i))continue;
+        const text=renderVerified(state,i);
+        if(!text)continue;
+        input.signal.throwIfAborted();
+        notified.add(i);
+        input.onVerified(i+1,count,text);
+      }
+    }
     while(next<count&&(state.items[next].verified||flush)){
       const i=next++;
       const text=renderVerified(state,i);
       if(!text)continue;
       const row=state.items[i];
       words[i]=(row.parts??[row.draft!]).reduce((total,p)=>total+readScript(p)!.words,0);
+      input.signal.throwIfAborted();
       input.publish((verified++?'\n\n':'')+text);
     }
   }

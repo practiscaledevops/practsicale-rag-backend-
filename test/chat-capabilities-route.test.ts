@@ -974,12 +974,19 @@ it('keeps exact HT Home Care membership through consolidation and the large writ
  try{
     turns.push({role:'assistant',content:'Consolidated source findings.'},{role:'user',content:writing});
     m.resolveContext.mockResolvedValueOnce(key);
-    const third=await chat(post({capabilities:ALL_CAPS,callSelectionToken:token,messages:turns}));
+    const liveRequest=post({capabilities:ALL_CAPS,callSelectionToken:token,messages:turns});
+    liveRequest.headers.set('x-verified-scripts','1');
+    const third=await chat(liveRequest);
     thirdText=await third.text();
     expect(writer).toHaveBeenCalledTimes(11);
     expect(judge).toHaveBeenCalledTimes(10);
     expect(judge.mock.calls.every(([context])=>context.includes('These ten selected HT reports'))).toBe(true);
-    expect(thirdText.match(/## Script \d+ —/g)).toHaveLength(10);
+    const live=events(thirdText).filter(e=>e.type==='verified_script').sort((a,b)=>Number(a.number)-Number(b.number));
+    const saved=thirdText.split('\n').filter(line=>line.startsWith('0:')).map(line=>JSON.parse(line.slice(2))).join('');
+    expect(saved.match(/## Script \d+ —/g)).toHaveLength(10);
+    expect(live.map(e=>e.number)).toEqual([1,2,3,4,5,6,7,8,9,10]);
+    expect(live.every(e=>e.total===10)).toBe(true);
+    expect(live.map(e=>e.text).join('\n\n')).toBe(saved);
     expect(events(thirdText).find(e=>e.type==='generation_receipt')).toMatchObject({timing:{scriptsVerified:10}});
  }finally{settings.features.faithfulnessCheck=previous;judge.mockRestore();writer.mockRestore();}
  expect(events(thirdText).find(e=>e.type==='mode')?.mode).toBe('copywriter');expect(events(thirdText).find(e=>e.type==='generation_receipt')?.callSelectionMode).toBe('same_membership_current_facts');expect(m.pinned.mock.calls[1][2]).toEqual(ids);expect(m.scoring).toHaveBeenCalledOnce();expect(m.savedScoring).toHaveBeenCalledTimes(3);expect(m.payroll).not.toHaveBeenCalled();
