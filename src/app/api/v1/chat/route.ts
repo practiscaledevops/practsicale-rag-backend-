@@ -23,10 +23,10 @@ import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
 import {seriesSource} from '@/lib/jobs/series-source';
-import {exactScriptMetadata} from '@/lib/jobs/script-followup';
+import {isAnchoredScriptHookEdit,resolveScriptEditContinuation,exactScriptMetadata} from '@/lib/jobs/script-followup';
 import {savedCountAnswer} from '@/lib/jobs/saved-count-answer';
 import {completedResearchReference,completedResearchMarker,readCompletedResearch} from '@/lib/jobs/research-followup';
-import {completedResearchSources,completedGuidanceFor,scopedCompletedEvidence} from '@/lib/jobs/completed-research-sources';
+import {completedResearchSources,parallelCompletedGuidance,scopedCompletedEvidence} from '@/lib/jobs/completed-research-sources';
 import {needsCallResearchJob} from '@/lib/request-plan';
 import {clarificationWithOptions,latestSelectionChoices} from '@/lib/request-plan';
 import {taskGuidance} from '@/lib/task-guidance';
@@ -466,6 +466,8 @@ export async function POST(req: Request) {
   }
 
   const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
+  const continuedScriptEdit=completedJobId?resolveScriptEditContinuation(lastUser?.content??query,callHistory,completedJobId):undefined;
+  if(isAnchoredScriptHookEdit(lastUser?.content??query)&&!continuedScriptEdit)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('Which script number should I use? I could not safely link that same script to the immediately preceding rewrite in the same saved result. No older script or full job was substituted.',['[input] Script number and saved result'])));stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));}});
   const legacyCallAnalysisChoice=!!callTaskContinuity?.implicitSelection&&!body.callSelectionToken&&/what would you like[^?]{0,120}(?:call analysis|provide)/i.test([...businessScopeHistory].reverse().find(turn=>turn.role==='assistant')?.content??'');
   const requestedSameCalls=selectedEdit||selectedPayrollCheck||continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
   if(requestedSameCalls&&!completedJobId&&!body.callSelectionToken)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call membership was not saved with this older reply. Choose a fresh selection or identify the calls; I will not silently replace those same calls with today’s latest calls.',['Select the latest '+(planCompanyRequest(query,callHistory).latestCount??1)+' calls again','[input] Specify call IDs or a selection'])));}});
@@ -792,11 +794,11 @@ export async function POST(req: Request) {
   const abort = new AbortController();
   const requestSignal = AbortSignal.any([req.signal, abort.signal, AbortSignal.timeout(Math.max(1, startedAt + GENERATION_DEADLINE_MS - Date.now()))]);
   // No cached grants. Reauthorize the saved source in parallel with loading
-  // model configuration. Read that job only after current permission succeeds.
+  // model configuration. Hold all evidence until current permission and owner checks succeed.
   const reopen=completedJobId?(async()=>{
     if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
-    const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
-    return readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
+    const email=requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
+    return readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,continuedScriptEdit?.task??lastUser?.content??query,requestSignal,continuedScriptEdit);
   })():null;
   // A failed lookup can settle before setup completes. Keep the same rejected
   // promise for the stream to fail closed, including on a disconnected client.
@@ -879,6 +881,10 @@ export async function POST(req: Request) {
         return;
        }
       }
+      // Owner/auth checks above are complete; overlap reference eligibility and
+      // independent scoped guidance with the remaining local planning work.
+      const completedContext=completedEvidence?parallelCompletedGuidance(completedResearchSources(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,completedEvidence,AbortSignal.any([requestSignal,AbortSignal.timeout(5000)])),typeof completedEvidence.projectionCoverage?.followupMode==='string'?completedEvidence.projectionCoverage.followupMode==='focused_edit':undefined,()=>taskGuidance(ctx.orgId,query,scope)):null;
+      completedContext?.catch(()=>{});
       const latestFilter=numberedDraftCandidate&&!completedEvidence?{isReview:false}:resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       if(callTaskContinuity)Object.assign(latestFilter,callTaskContinuity.filter);
       const sourceStages:{callSelectionMs:number|null;savedScoringReadMs:number|null;callGuidanceMs:number|null}={callSelectionMs:null,savedScoringReadMs:null,callGuidanceMs:null};
@@ -1106,8 +1112,9 @@ export async function POST(req: Request) {
       const onStatus = (s: { stage: string; label: string; count?: number; mode?: string; lanes?: string[] }) =>
         dataStream.writeData({ type: "status", ...s });
 
-      const savedSources=completedEvidence?await completedResearchSources(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,completedEvidence,AbortSignal.any([requestSignal,AbortSignal.timeout(5000)])):null;
-      const completedGuidance=savedSources?await completedGuidanceFor(savedSources,()=>taskGuidance(ctx.orgId,query,scope)):null;
+      const preparedCompleted=await completedContext;
+      const savedSources=preparedCompleted?.sources??null;
+      const completedGuidance=preparedCompleted?.guidance??null;
       if(completedEvidence&&savedSources)completedEvidence=scopedCompletedEvidence(completedEvidence,savedSources.chunks);
       const structuredGuidance=!completedEvidence&&!latestEvidence&&livePlan&&!livePlan.unsupported&&payrollAggregateOnly(query)
         ? synthesis ? await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:!deepAnalysis && (answerWordLimit(lastUser?.content??query)??Infinity)<=300}) : {chunks:[],warning:undefined}

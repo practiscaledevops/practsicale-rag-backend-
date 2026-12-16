@@ -1,3 +1,4 @@
+import {parallelCompletedGuidance} from '@/lib/jobs/completed-research-sources';
 import {it,expect,vi} from 'vitest';
 import {completedResearchSources,completedGuidanceFor,scopedCompletedEvidence} from '@/lib/jobs/completed-research-sources';
 import {knowledgeScopeDef} from '@/lib/knowledge-scopes';
@@ -61,3 +62,8 @@ it('does not convert raw transcript evidence to scorecard evidence or allow a fo
  const wrong=database({rows:[forged]});await expect(completedResearchSources(wrong.db,'org',scope,knowledgeScopeDef('all'),saved,AbortSignal.timeout(5000))).rejects.toThrow('Saved call');
  const savedMode=evidence();const transcriptOnly=database({rows:[{...forged,data_source_id:'source-call_score',documents:{...forged.documents,data_source_id:'source-call_score'}}]});await expect(completedResearchSources(transcriptOnly.db,'org',scope,knowledgeScopeDef('all'),savedMode,AbortSignal.timeout(5000))).rejects.toThrow('Saved call');
 });
+
+
+it('overlaps substantive scoped guidance with source eligibility without releasing either early',async()=>{let allow!:(value:any)=>void;const gate=new Promise<any>(resolve=>{allow=resolve;});const fresh=vi.fn(async()=>({chunks:[{id:'fresh',content:'Current authorized guidance'}] as any}));let released=false;const pending=parallelCompletedGuidance(gate,false,fresh).then(value=>{released=true;return value;});await Promise.resolve();expect(fresh).toHaveBeenCalledOnce();expect(released).toBe(false);allow({chunks:[],focused:false});expect((await pending).guidance.chunks[0].id).toBe('fresh');});
+it('does no fresh read for focused edits and propagates revoked eligibility despite an early guidance result',async()=>{const fresh=vi.fn(async()=>({chunks:[]}));await parallelCompletedGuidance(Promise.resolve({chunks:[],focused:true}),true,fresh);expect(fresh).not.toHaveBeenCalled();await expect(parallelCompletedGuidance(Promise.reject(Error('Source revoked')),false,fresh)).rejects.toThrow('Source revoked');expect(fresh).toHaveBeenCalledOnce();});
+it('preserves a fresh guidance failure instead of publishing unchecked or stale guidance',async()=>{await expect(parallelCompletedGuidance(Promise.resolve({chunks:[],focused:false}),false,async()=>{throw Error('Current guidance unavailable');})).rejects.toThrow('Current guidance unavailable');});

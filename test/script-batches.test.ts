@@ -62,3 +62,53 @@ it('propagates a user stop instead of retrying it as a model failure',async()=>{
  await expect(advanceSeries(s,io)).rejects.toThrow(JobStoppedError);
  expect(io.write).toHaveBeenCalledTimes(1);
 });
+
+it('checks a fast draft and refills its slot while another writer is still busy',async()=>{
+ const {s,io}=testing();
+ const write=io.write.getMockImplementation()!;
+ let release!:()=>void;
+ const gate=new Promise<void>(r=>release=r);
+ const saved=new Set<number>();
+ let running=0,peak=0,firstDone=false,overlap=false;
+ io.save=async()=>{for(const [i,item] of s.items.entries())if(item.draft)saved.add(i+1);};
+ io.write.mockImplementation(async(task,limit,plan)=>{
+  if(plan)return write(task,limit,plan);
+  const i=Number(/Write only script (\d+)/.exec(task)![1]);running++;peak=Math.max(peak,running);
+  if(i===1){await gate;firstDone=true;}
+  if(i===9){overlap=!firstDone&&s.items.some(item=>item.verified);release();}
+  const draft=await write(task,limit,plan);running--;return draft;
+ });
+ const check=io.check.getMockImplementation()!;
+ io.check.mockImplementation(async(text,assignment)=>{
+  expect(saved.has(Number(/Script (\d+)/.exec(text)![1]))).toBe(true);
+  return check(text,assignment);
+ });
+ const result=await advanceSeries(s,{...io,width:20,background:true});
+ expect(result.answer).toContain('## Script 10');
+ expect(peak).toBe(8);
+ expect(overlap).toBe(true);
+ expect(io.write).toHaveBeenCalledTimes(11);
+ expect(io.check).toHaveBeenCalledTimes(10);
+});
+
+it('does not dispatch work after losing the reservation checkpoint',async()=>{
+ const {s,io}=testing();
+ s.agenda=s.items.map((_,i)=>'Angle '+i);
+ io.save=async()=>{throw Error('lease lost');};
+ await expect(advanceSeries(s,io)).rejects.toThrow('lease lost');
+ expect(io.write).not.toHaveBeenCalled();
+ expect(io.check).not.toHaveBeenCalled();
+});
+
+it('does not overlap commits or explicit-budget generations',async()=>{
+ const {s,io}=testing();
+ let commits=0,peak=0,providers=0;
+ io.save=async()=>{peak=Math.max(++commits,peak);await new Promise(r=>setImmediate(r));commits--;};
+ const write=io.write.getMockImplementation()!;
+ io.write.mockImplementation(async(...a)=>{
+  if(++providers>1)throw Error('explicit budget exceeded');
+  const draft=await write(...a);providers--;return draft;
+ });
+ expect((await advanceSeries(s,{...io,background:true,width:1})).answer).toContain('## Script 10');
+ expect(peak).toBe(1);
+});

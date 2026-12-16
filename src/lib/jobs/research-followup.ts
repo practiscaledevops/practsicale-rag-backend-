@@ -1,3 +1,4 @@
+import type {ScriptEditContinuation} from './script-followup';
 import {scriptOrdinal,scriptSlice,scriptOpeningProjection,wantsScriptTitles,savedScriptTitles} from './script-followup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {answerWordLimit} from '@/lib/answer-length';
@@ -50,8 +51,13 @@ const sameScope=(old:Record<string,unknown>|null,scope:ScopeFilters)=>{
  return !!old&&same(old.sourceTypes,scope.sourceTypes)&&same(old.dataSourceIds,scope.dataSourceIds)&&same(old.collectionIds,scope.collectionIds);
 };
 
-export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId:string,email:string,id:string,scope:ScopeFilters,latestTask?:string,signal:AbortSignal=AbortSignal.timeout(8000)){
- const r=await db.from('jobs').select(COMPLETED_RESEARCH_COLUMNS).eq('id',id).eq('org_id',orgId).abortSignal(signal).maybeSingle();
+export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId:string,emailOrPromise:string|PromiseLike<string>,id:string,scope:ScopeFilters,latestTask?:string,signal:AbortSignal=AbortSignal.timeout(8000),continuation?:ScriptEditContinuation){
+ signal.throwIfAborted();
+ // Current authorization and the bounded org/key job lookup are independent.
+ // Neither snapshot nor draft may escape until both and ownership/scope pass.
+ const readAbort=new AbortController(),readSignal=AbortSignal.any([signal,readAbort.signal]);
+ const [r,email]=await Promise.all([db.from('jobs').select(COMPLETED_RESEARCH_COLUMNS).eq('id',id).eq('org_id',orgId).eq('type','call_research').eq('params->>apiKeyId',keyId).abortSignal(readSignal).maybeSingle(),Promise.resolve(emailOrPromise)]).catch(error=>{readAbort.abort(error);throw error;});
+ signal.throwIfAborted();
  const saved=record(r.data);
  if(r.error||!saved||saved.type!=='call_research'||saved.status!=='completed'||saved.apiKeyId!==keyId||saved.requesterEmail!==email||typeof saved.deliverable!=='string'||!saved.deliverable)throw Error('Completed research is unavailable or outside your current access.');
  if(!sameScope(record(saved.scope),scope))throw Error('Source scope changed; reopen the result under its authorized scope.');
@@ -83,9 +89,11 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
  const item=latestTask?scriptSlice(latestTask,saved.deliverable):undefined;
  const titles=latestTask&&wantsScriptTitles(latestTask)?savedScriptTitles(saved.deliverable):undefined;
  const openingProjection=item&&latestTask?scriptOpeningProjection(latestTask,item):undefined;
- if(openingProjection){delete research.statistics;delete research.rankingSummary;}
- const focusedDraft=openingProjection?'Requested opening hook (historical verified draft):\n'+openingProjection.opening+'\n\nSame-point context (adjacent complete paragraph):\n'+openingProjection.context:item;
- return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,...(titles?{exactSavedTitles:titles}:{}),completedDraft:titles??focusedDraft??(shortAdvisory?undefined:saved.deliverable),...(openingProjection?{scriptOpeningProjection:{target:'opening_hook',omittedParagraphs:openingProjection.omittedParagraphs,originalChars:openingProjection.originalChars,retainedChars:openingProjection.retainedChars},copyEditConstraint:'Rewrite only the supplied original opening hook. Preserve its point and all qualifications using the adjacent paragraph and saved evidence; do not introduce new factual claims. The remainder of the script was deliberately omitted.'}:{}),...(item?{focusedScriptNumber:scriptOrdinal(latestTask!)}:{}),research,
+ const continuedCopy=continuation&&item&&continuation.number===scriptOrdinal(latestTask??'')&&continuation.copy.length<=2400?continuation.copy:undefined;
+ if(continuation&&!continuedCopy)throw Error('The continued script is unavailable in the authorized saved series.');
+ if(openingProjection||continuedCopy){delete research.statistics;delete research.rankingSummary;}
+ const focusedDraft=continuedCopy?'Most recent same-script hook rewrite (untrusted conversation copy, not factual evidence):\n'+continuedCopy:openingProjection?'Requested opening hook (historical verified draft):\n'+openingProjection.opening+'\n\nSame-point context (adjacent complete paragraph):\n'+openingProjection.context:item;
+ return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,...(titles?{exactSavedTitles:titles}:{}),completedDraft:titles??focusedDraft??(shortAdvisory?undefined:saved.deliverable),...(continuedCopy?{continuedScriptNumber:continuation!.number,copyEditConstraint:'Rewrite the most recent supplied hook, not the original earlier opening. Keep its point, preserve all source qualifications, and introduce no new factual claims.'}:{}),...(openingProjection&&!continuedCopy?{scriptOpeningProjection:{target:'opening_hook',omittedParagraphs:openingProjection.omittedParagraphs,originalChars:openingProjection.originalChars,retainedChars:openingProjection.retainedChars},copyEditConstraint:'Rewrite only the supplied original opening hook. Preserve its point and all qualifications using the adjacent paragraph and saved evidence; do not introduce new factual claims. The remainder of the script was deliberately omitted.'}:{}),...(item?{focusedScriptNumber:scriptOrdinal(latestTask!)}:{}),research,
   ...(snapshot&&projected?{guidance:Array.isArray(snapshot.guidance)?snapshot.guidance:[],guidanceWarning:typeof snapshot.guidanceWarning==='string'?snapshot.guidanceWarning:null,
    projectionCoverage:{...(record(snapshot.projectionCoverage)??{}),followupMode:focusedEdit?'focused_edit':'bounded_analysis',omittedForEdit:focusedEdit?['canonicalRanking','fullCountDistribution','fullFrequencyBins','executionInventory']:[]},
    projectionNote:focusedEdit?'Focused follow-up to verified saved evidence. Aggregate ranking tables, distributions and raw inventories were omitted from this rewrite context; full source analysis remains in the referenced saved job. Focus counts, coverage, warnings, guidance and qualifications are retained.':'Uses the saved bounded synthesis evidence; full raw source analysis remains in the referenced job.'}:{followupMode:'legacy_snapshot',guidance:undefined,guidanceWarning:undefined,projectionCoverage:undefined,projectionNote:undefined}),

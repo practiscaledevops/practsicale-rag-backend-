@@ -119,7 +119,7 @@ export const callResearchHandler:JobHandler={
      }
     };
     const result=await advanceSeries(series,{
-     save:checkpoint,enough:enoughTime,width:automatic?4:1,halted:()=>!!state.error,
+     save:checkpoint,enough:enoughTime,background:true,width:automatic?8:1,halted:()=>!!state.error,
      write:async(assignment,maxTokens,plan)=>{
       const timeout=plan?30000:110000;
       const value=await run(()=>withTrustedGenerateTimeout(timeout,()=>generateText({

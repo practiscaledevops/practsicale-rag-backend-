@@ -68,3 +68,18 @@ export function scopedCompletedEvidence<T extends Evidence>(evidence:T,chunks:Re
  const allowed=new Set(chunks.map(c=>c.id));
  return{...evidence,snapshotPolicyNote:'The completed draft is retained as historical output, not current company policy. Only currently eligible saved references are included below; omitted guidance must not be reconstructed from the draft.',guidance:chunks.filter(c=>c.source_type==='document'&&c.metadata.evidence_basis==='completed_job_snapshot').map(c=>({id:c.id,content:c.content})),research:{...evidence.research,focusConcerns:Array.isArray(evidence.research.focusConcerns)?evidence.research.focusConcerns.map(raw=>{const group=object(raw);return group?{...group,evidence:Array.isArray(group.evidence)?group.evidence.filter(raw=>allowed.has(object(raw)?.chunkId)):[]}:raw;}):evidence.research.focusConcerns}};
 }
+
+/** Start independent, currently scoped guidance while source-reference eligibility
+ * is checked. A focused edit never starts fresh retrieval. No result is released
+ * until the reference gate has succeeded; an early guidance rejection is handled. */
+export async function parallelCompletedGuidance(
+ sourceWork:Promise<{chunks:RetrievedChunk[];focused:boolean;warning?:string}>,
+ focusedHint:boolean|undefined,
+ fresh:()=>Promise<{chunks:RetrievedChunk[];warning?:string}>
+){
+ const pending=focusedHint===false?Promise.resolve().then(fresh):null;
+ pending?.catch(()=>{});
+ const sources=await sourceWork;
+ const guidance=await completedGuidanceFor(sources,()=>pending??fresh());
+ return {sources,guidance};
+}

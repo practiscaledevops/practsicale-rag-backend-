@@ -1,0 +1,24 @@
+import {it,expect,vi} from 'vitest';
+import {withActiveProviderStop} from '@/lib/jobs/active-provider-stop';
+import {JobStoppedError} from '@/lib/jobs/job-stop-error';
+const check=vi.hoisted(()=>vi.fn());
+vi.mock('@/lib/jobs/job-stop',()=>({requireRunningJob:check}));
+it('shares only running status reads within one job, and checks again after completion',async()=>{
+ const job={org_id:'one',id:'job'};
+ const work=vi.fn(async()=>true);
+ let done!:()=>void;
+ const gate=new Promise<void>(resolve=>{done=resolve;});
+ check.mockImplementation(()=>gate);
+ const controller=new AbortController();
+ const first=withActiveProviderStop(job,work,{signal:controller.signal}).catch(e=>e);
+ const others=Promise.all([job,job,{...job,id:'other'},{...job,org_id:'two'}].map(j=>withActiveProviderStop(j,work)));
+ await new Promise(r=>setImmediate(r));
+ expect(check).toHaveBeenCalledTimes(3);
+ controller.abort(new Error('disconnected'));done();
+ expect((await first).message).toBe('disconnected');
+ expect(await others).toEqual([true,true,true,true]);
+ check.mockRejectedValueOnce(new JobStoppedError());
+ await expect(withActiveProviderStop(job,work)).rejects.toBeInstanceOf(JobStoppedError);
+ expect(check).toHaveBeenCalledTimes(4);
+ expect(work).toHaveBeenCalledTimes(4);
+});

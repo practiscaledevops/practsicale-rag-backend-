@@ -14,6 +14,7 @@ export type SeriesIO={
  save:()=>Promise<void>;
  enough:(ms:number)=>boolean;
  width:number;
+ background?:boolean;
  write:(instruction:string,limit:number,plan:boolean)=>Promise<{finishReason:string;text:string}>;
  check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[]}>;
  halted:()=>boolean;
@@ -100,7 +101,7 @@ async function planWindow(s:SeriesCheckpoint,io:SeriesIO){
  return true;
 }
 
-/** Commit a wave before dispatch. Retry only the failed write or check, and
+/** Commit reservations before dispatch. Retry only the failed write or check, and
  * never expose a partial script as a finished answer. */
 export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
  const {count}=s.spec;
@@ -169,45 +170,65 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
    repair(row,['The spoken copy measured '+parsed.words+' words. Aim for '+140*duration+' words. '+(parsed.words<130*duration?'Add a specific example and a practical walkthrough.':'Tighten examples and remove repetition.')]);
   }
  };
- // A serial commit chain prevents older writes overwriting newer checkpoints.
- const width=Math.max(1,Math.min(io.width,4));
+ // Interactive requests keep the small pool. Only the durable worker
+ // can opt into eight slots. Explicit budgets supply width 1.
+ const width=Math.min(Math.max(1,Math.floor(io.width)||1),io.background?8:4);
+ // Never race checkpoint writes. Combine reservations made in one turn,
+ // but changes made during a save must be committed in the next save.
+ let chain=Promise.resolve(),queued:Promise<void>|undefined;
+ function persist(){
+  if(!queued){
+   queued=chain=chain.then(async()=>{queued=undefined;await io.save();});
+  }
+  return queued;
+ }
  while(!io.halted()){
-  const incomplete=s.items.flatMap((r,i)=>r.verified?[]:[i]);
+  const available=()=>s.items.flatMap((r,i)=>r.verified?[]:[i]);
+  const incomplete=available();
   if(!incomplete.length)return {answer:s.items.map((_,i)=>renderVerified(s,i)).join('\n\n')};
   const planned=s.agenda?.length??0;
-  if(planned<count&&incomplete[0]>=planned){
+  const exhausted=(i:number)=>s.items[i].draft?s.items[i].checks>=maxAttempts:s.items[i].writes>=maxAttempts;
+  if(planned<count&&!incomplete.some(i=>i<planned&&!exhausted(i))){
    if(!await planWindow(s,io))return {};
    continue;
   }
-  const due=incomplete.filter(i=>i<planned).filter(i=>{
-   const row=s.items[i];return row.draft?row.checks<maxAttempts&&io.enough(50000):row.writes<maxAttempts&&io.enough(125000);
-  }).sort((a,b)=>Number(!!s.items[b].draft)-Number(!!s.items[a].draft)).slice(0,width);
-  if(!due.length){
-   const exhausted=incomplete.filter(i=>s.items[i].draft?s.items[i].checks>=maxAttempts:s.items[i].writes>=maxAttempts);
-   if(planned<count && exhausted.length===incomplete.filter(i=>i<planned).length){
-    if(!await planWindow(s,io))return {};
-    continue;
+  const busy=new Set<number>();
+  let interrupted=false;
+  const due=(i:number)=>i<planned&&!busy.has(i)&&!exhausted(i)&&io.enough(s.items[i].draft?50000:125000);
+  const next=()=>{
+   // Check a saved draft before generating more work. Start independent
+   // videos early so the last long video cannot hold up a whole page.
+   const ids=available().filter(due);
+   return ids.find(i=>s.items[i].draft)??ids.find(i=>!s.items[i].parts?.length)??ids[0];
+  };
+  async function runSlot(){
+   while(!interrupted&&!io.halted()){
+    const i=next();
+    if(i===undefined)return;
+    busy.add(i);
+    const row=s.items[i];
+    if(row.draft){row.checks++;row.pending='check';}
+    else{row.writes++;row.pending='write';}
+    await persist();
+    try{
+     if(!io.halted())await single(i);
+    }catch(error){
+     interrupted=true;
+     if(isJobStoppedError(error)||io.halted())throw error;
+    }
+    delete row.pending;
+    await persist();
+    busy.delete(i);
    }
-   return exhausted.length===incomplete.length?{error:seriesProgress(s)+'. Unverified script numbers '+exhausted.map(i=>i+1).join(', ')+'. Verified scripts are saved.'}:{};
   }
-  for(const i of due){
-   const row=s.items[i];
-   if(row.draft){row.checks++;row.pending='check';}
-   else{row.writes++;row.pending='write';}
-  }
-  await io.save();
-  let chain=Promise.resolve(),interrupted=false;
-  const wave=await Promise.allSettled(due.map(async i=>{
-   try{await single(i);}
-   catch(error){
-    if(isJobStoppedError(error)||io.halted())throw error;
-    interrupted=true;
-   }
-   delete s.items[i].pending;
-   chain=chain.then(io.save);await chain;
-  }));
-  for(const result of wave)if(result.status==='rejected')throw result.reason;
-  if(interrupted)return {};
+  const results=await Promise.allSettled(Array.from({length:width},runSlot));
+  for(const result of results)if(result.status==='rejected')throw result.reason;
+  if(interrupted||io.halted())return {};
+  const left=available();
+  if(!left.length)continue;
+  if(left.every(exhausted))return {error:seriesProgress(s)+'. Unverified script numbers '+left.map(i=>i+1).join(', ')+'. Verified scripts are saved.'};
+  if(planned<count&&!left.some(i=>i<planned&&!exhausted(i)))continue;
+  return {};
  }
  return {};
 }

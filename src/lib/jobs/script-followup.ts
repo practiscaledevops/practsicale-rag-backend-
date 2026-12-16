@@ -32,9 +32,12 @@ export function exactScriptMetadata(task:string,completedDraft:unknown){
 
 /** Narrow copy edit, not factual analysis: retain complete opening and its next
  * paragraph as the same-point check. Never truncate a sentence or paragraph. */
+export function isScriptOpeningEdit(task:string){
+ return /\b(?:rewrite|revise|edit|make|change)\b/i.test(task)&&/\b(?:opening|first)\s+hook\b|\bopening\b/i.test(task)&&/\b(?:only|just)\b/i.test(task)
+  &&!/\b(?:quote|verbatim|exact|full|entire|whole|compare|analysis|analy[sz]e|audit|facts?|check|proof|sources?|calls?|transcripts?|scores?|rates?|phases?|statistics?|all scripts?|closing|conclusion|remainder|middle|body)\b|\brest of\b|\b(?:all|every)\s+(?:claims?|examples?|points?|details?|paragraphs?|sections?)\b/i.test(task);
+}
 export function scriptOpeningProjection(task:string,body:string){
- if(!scriptOrdinal(task)||!/\b(?:rewrite|revise|edit|make|change)\b/i.test(task)||!/\b(?:opening|first)\s+hook\b|\bopening\b/i.test(task)||!/\b(?:only|just)\b/i.test(task))return;
- if(/\b(?:quote|verbatim|exact|full|entire|whole|compare|analysis|analy[sz]e|audit|facts?|check|proof|sources?|calls?|transcripts?|scores?|rates?|phases?|statistics?|all scripts?|closing|conclusion)\b/i.test(task))return;
+ if(!scriptOrdinal(task)||!isScriptOpeningEdit(task))return;
  const clean=body.trim().replace(/^## Script \d+ [—–-] [^\r\n]+\r?\n+/,'').replace(/^\**thumbnail(?: text)?\**:\**[^\r\n]*\r?\n+/i,'').trim();
  const paragraphs=clean.split(/\r?\n\s*\r?\n/).map(p=>p.trim()).filter(Boolean);
  if(paragraphs.length<3)return;
@@ -55,3 +58,26 @@ export function savedScriptTitles(text:string){
  const list=all.map(h=>h[1]+'. '+h[2].trim()).join('\n');
  if(list.length<90000)return list;
 }
+
+export type ScriptEditContinuation={number:number;task:string;copy:string};
+/** Resolve a short same-hook rewrite only inside an uninterrupted, same-job
+ * edit chain. Prior assistant text is copy to edit, never source facts/grants. */
+export function resolveScriptEditContinuation(task:string,history:readonly {role:string;content:string}[],jobId:string):ScriptEditContinuation|undefined{
+ const anchored=isAnchoredScriptHookEdit;
+ if(!anchored(task))return;
+ const turns=history.filter(t=>t.role==='user'||t.role==='assistant').slice(-20);
+ if(turns.at(-1)?.role==='user'&&turns.at(-1)?.content.trim()===task.trim())turns.pop();
+ let copy:string|undefined;
+ for(let step=0;step<8;step++){
+  const answer=turns.pop(),request=turns.pop();
+  if(answer?.role!=='assistant'||request?.role!=='user')return;
+  const jobs=[...answer.content.matchAll(/\[Completed research job: ([a-f0-9-]{36})\]/gi)].map(m=>m[1]);
+  if(!jobs.length||jobs.some(id=>id!==jobId))return;
+  if(copy===undefined){copy=answer.content.replace(/\[Completed research job: [a-f0-9-]{36}\]/gi,'').trim();if(!copy||copy.length>2400||/^\s*(?:I (?:could not|couldn't|cannot)|Please (?:paste|upload)|The .* unavailable)\b/i.test(copy)||/^## Script /m.test(copy))return;}
+  const number=scriptOrdinal(request.content);
+  if(number){if(!isScriptOpeningEdit(request.content))return;return {number,copy,task:task.replace(/\b(?:that|this|the|previous)\s+(?:same\s+)?script\b|\bsame script\b/i,'script '+number)};}
+  if(!anchored(request.content))return;
+ }
+}
+
+export function isAnchoredScriptHookEdit(q:string){return !scriptOrdinal(q)&&/\b(?:that|this|the|previous)\s+(?:same\s+)?script\b|\bsame script\b/i.test(q)&&isScriptOpeningEdit(q);}

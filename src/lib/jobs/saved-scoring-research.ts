@@ -151,7 +151,7 @@ export const savedScoringResearchHandler:JobHandler={
     if(!automatic)return {...state,error:'Interrupted script provider outcome on an explicit budget. Verified scripts retained.'};
    }
    const result=await advanceSeries(state.series,{
-    save,enough,width:automatic?4:1,halted:()=>!!state.error,
+    save,enough,background:true,width:automatic?8:1,halted:()=>!!state.error,
     write:async(instruction,limit,plan)=>{
      await access();
      const timeout=plan?30000:SAVED_SCORING_WRITING_TIMEOUT_MS;
