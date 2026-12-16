@@ -13,8 +13,12 @@ export function recordingSourceKey(row:CallRecord):string {
 }
 export function recordingSourceFingerprint(row:CallRecord):string{return createHash('sha256').update(recordingSourceKey(row)).digest('hex');}
 export function validRecordingForSource(row:CallRecord,value:RecordingTime):boolean{
- const urls=canonicalRecordingLinks(row.metadata),date=recordedCallDate(row.metadata),time=Date.parse(value.startedAt);
- if(urls.length!==1||value.url!==urls[0]||!/^\d+$/.test(value.recordingId)||!Number.isSafeInteger(Number(value.recordingId))||Number(value.recordingId)<=0||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value.startedAt)||!Number.isFinite(time))return false;
+ const urls=canonicalRecordingLinks(row.metadata);
+ return urls.length===1&&value.url===urls[0]&&validRecordingInstant(row,value);
+}
+function validRecordingInstant(row:CallRecord,value:RecordingTime):boolean{
+ const date=recordedCallDate(row.metadata),time=Date.parse(value.startedAt);
+ if(!/^\d+$/.test(value.recordingId)||!Number.isSafeInteger(Number(value.recordingId))||Number(value.recordingId)<=0||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value.startedAt)||!Number.isFinite(time))return false;
  if(date){const delta=time-Date.parse(date+'T00:00:00Z');if(delta< -14*3600000||delta>=36*3600000)return false;}
  return true;
 }
@@ -22,12 +26,24 @@ export function validRecordingForSource(row:CallRecord,value:RecordingTime):bool
  * from the old feed. Never accept that URL on a generic live-clock write.
  * Both the signed-in feed import and cache reads bind the exact source revision. */
 export function validIndexedRecording(row:CallRecord,value:RecordingTime):boolean{
- if(canonicalRecordingLinks(row.metadata).length)return validRecordingForSource(row,value);
- const m=row.metadata;
+ const m=row.metadata,links=canonicalRecordingLinks(m);
+ if(links.length===1&&validRecordingForSource(row,value))return true;
  if(typeof m.source_record_id!=='string'||!m.source_record_id||
-   typeof m.source_updated_at!=='string'||!Number.isFinite(Date.parse(m.source_updated_at))||
-   !/^https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+$/.test(value.url))return false;
- return validRecordingForSource({...row,metadata:{...m,recording_links:[value.url]}},value);
+   typeof m.source_updated_at!=='string'||!Number.isFinite(Date.parse(m.source_updated_at)))return false;
+ // Only the exact-revision, authenticated Scoring feed may resolve a header
+ // or private transcript ID. Generic live writes remain single-link only.
+ const privateUrl='https://fathom.video/calls/'+value.recordingId;
+ const isPrivate=value.url===privateUrl;
+ if(!isPrivate&&!/^https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+$/.test(value.url))return false;
+ const fields=[...(Array.isArray(m.recording_links)?m.recording_links:[]),m.fathom_url].filter((u):u is string=>typeof u==='string');
+ if(links.length){
+   const relevant=[...new Set(fields.filter(u=>!!parseFathomUrl(u)))];
+   if(relevant.length!==1)return false;
+   const raw=relevant[0].trim();
+   const compound=raw.split(/\s+/).filter(u=>/^https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+$/.test(u));
+   if(raw!==privateUrl&&!(compound.length>=2&&compound.includes(value.url)))return false;
+ }
+ return validRecordingInstant(row,value);
 }
 const cached=z.object({org_id:z.string(),document_id:z.string(),source_fingerprint:z.string().regex(/^[a-f0-9]{64}$/),policy_version:z.literal(RECORDING_CLOCK_POLICY),recording_started_at:z.string(),recording_url:z.string(),recording_id:z.string(),verified_at:z.string()});
 /** Soft misses preserve source lookup behavior during rollout/outage. This is not an authorization cache. */

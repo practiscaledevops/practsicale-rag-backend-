@@ -1,6 +1,10 @@
+import {isSelectedPayrollCoverage} from './selected-payroll-coverage';
 import { z } from "zod";
 import { detectConsultants, detectPracticeType, resolveDate, resolveDateRange, type ScorecardRow } from "@/lib/call-review";
 import { needsSynthesis } from "@/lib/response-guidance";
+import {planBusinessSources} from "./business-source-plan";
+import {latestCallCount} from '@/lib/request-plan';
+import {routingIntentText} from "@/lib/routing-intent";
 import { localDate, todayIn } from "@/lib/timezone";
 
 type Turn = { role: string; content: string; createdAt?: string };
@@ -27,13 +31,18 @@ export function resolvePayrollScoringComparison(turns: readonly Turn[], timeZone
     ? requests.slice(0, -1).reverse().find(turn => !differenceFollowUp.test(turn.content.trim()) && !/^(?:thanks|thank you|ok|okay|got it)[.!\s]*$/i.test(turn.content.trim()))
     : latest;
   if (!request) return null;
-  const text = request.content;
-  if (needsSynthesis(text) || !/\bpayroll\b/i.test(text) || !/\bcall[ -]scoring\b/i.test(text) ||
-    !/\b(?:ht|high[ -]ticket)\b/i.test(text) || !/\b(?:lt|low[ -]ticket)\b/i.test(text) ||
-    !/\b(?:compare|comparison|vs|versus|difference|gap|reconcile|match)\b/i.test(text) ||
-    !/\b(?:calls?|closings?|closed)\b/i.test(text) ||
-    /\b(?:commissions?|earnings?|salary|revenue|closed value)\b/i.test(text)) return null;
-  const filters = text.replace(/\b(?:(?:sales )?payroll|call[ -]scoring(?: app)?)\b/gi, " ");
+  const text = routingIntentText(request.content);
+  if(isSelectedPayrollCoverage(text))return null;
+  const sourcePlan=planBusinessSources(text);
+  if(!sourcePlan.payrollScoring)return null;
+  // Named multi-source intent must never silently collapse into one source.
+  const unsupported={clarification:'I can compare dated workspace-wide HT/LT record counts from Sales Payroll and Call Scoring, with each source defined separately. Which dates and count scope should I use? Other metrics or per-call joins need a supported reader; no sources have been combined.'};
+  if(sourcePlan.sources.includes('crm')||needsSynthesis(text)||latestCallCount(text)!==undefined||
+    !/\b(?:calls?|closings?|closed|counts?|totals?|records?|deals?)\b/i.test(text)||
+    /\b(?:commissions?|earnings?|salary|revenue|closed value|amounts?|scores?|percent(?:age)?|rates?|transcripts?|concerns?|objections?|scripts?)\b/i.test(text))return unsupported;
+  const ht=/\b(?:ht|high[ -]ticket)\b/i.test(text),lt=/\b(?:lt|low[ -]ticket)\b/i.test(text);
+  if(ht!==lt)return {clarification:'Should I compare both HT and LT record counts? This reader currently compares the two categories together; no single-ticket filter was silently broadened.'};
+  const filters = text.replace(/\b(?:(?:sales )?payroll|call[ -]scoring(?: app)?|scoring(?: app)?)\b/gi, " ");
   if (/\b(?:ghl|go[ -]?high[ -]?level|teams?|consultants?|setters?|closers?|pending|not[ -]closed|lost|disqualified|hours?|minutes?|by each|(?:only|just) (?:my|our)|per (?:person|rep))\b/i.test(filters) ||
     detectPracticeType(filters) || detectConsultants(filters).length) {
     return { clarification: "This comparison supports workspace-wide HT/LT counts by date. I couldn’t apply the additional filters across both sources." };

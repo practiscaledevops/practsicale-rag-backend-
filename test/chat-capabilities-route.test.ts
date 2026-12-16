@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // learning detector and model are mocked (no network); the route runs for real.
 const m = vi.hoisted(() => ({
   bridge: false,
+  selectedPayrollCoverage:vi.fn(),
   pinned:vi.fn(),
   completed: vi.fn(),
   payroll: vi.fn(),
@@ -74,6 +75,7 @@ vi.mock('@/lib/latest-scoring-evidence',async orig=>({...await orig<typeof impor
 vi.mock('@/lib/jobs/research-followup',async orig=>({...await orig<typeof import('@/lib/jobs/research-followup')>(),readCompletedResearch:m.completed}));
 vi.mock('@/lib/jobs/completed-research-sources',async orig=>({...await orig<typeof import('@/lib/jobs/completed-research-sources')>(),completedResearchSources:async()=>({chunks:[{id:'ch-1',document_id:'doc-1',source_type:'call_score',content:'Saved QA concern with its qualification.',metadata:{evidence_basis:'completed_job_snapshot'}}],focused:true})}));
 vi.mock('@/lib/pinned-call-selection',async orig=>({...await orig<typeof import('@/lib/pinned-call-selection')>(),fetchPinnedCallSelection:m.pinned}));
+vi.mock('@/lib/connectors/selected-payroll-coverage',async orig=>({...await orig<typeof import('@/lib/connectors/selected-payroll-coverage')>(),selectedPayrollCoverage:m.selectedPayrollCoverage}));
 import { POST as chat } from "@/app/api/v1/chat/route";
 import { GET as readCitation } from "@/app/api/v1/citations/[id]/route";
 import { demoSavedAnswerSources as savedSources } from "@/lib/demo/stream";
@@ -1029,4 +1031,21 @@ it('bounds optional guidance even if it never settles and the selected saved bod
  const realTimeout=AbortSignal.timeout.bind(AbortSignal);const timeout=vi.spyOn(AbortSignal,'timeout').mockImplementation(ms=>realTimeout(ms===10000?10:ms));
  const id='11111111-1111-4111-8111-000000000011';m.scoring.mockResolvedValueOnce({complete:true,documentIds:[id],scorecard:[{date:'2026-12-15',consultant:'Consultant',prospect:'Selected',practice:'Home Care',outcome:'Not Closed'}],chunks:[]});m.savedScoring.mockRejectedValueOnce(Error('body unavailable'));
  try{const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Write a script using latest1 Home Care call.'}]});expect(text).toContain('complete current saved Scoring analysis is unavailable');expect(guidance).toHaveBeenCalledOnce();expect(m.streamText).not.toHaveBeenCalled();}finally{guidance.mockRestore();timeout.mockRestore();}
+});
+
+
+describe('typed multi-source routing safety',()=>{
+ it.each(['Compare Payroll and Scoring call counts in November 2026','Show totals from both Sales Payroll and Call Scoring for November 2026'])('executes both typed readers: %s',async content=>{mockComparisonReports();const {text}=await send([],{...comparisonRequest,messages:[{role:'user',content}]});expect(m.payroll).toHaveBeenCalledOnce();expect(m.scoring).toHaveBeenCalledOnce();expect(m.streamText).not.toHaveBeenCalled();expect(events(text).find(e=>e.type==='source_plan')).toMatchObject({sources:['payroll','call-scoring'],operation:'workspace_ticket_record_counts',join:'none',status:'attempted'});});
+ it('does not collapse unsupported source metrics into the Payroll-only path',async()=>{m.bridge=true;const {text}=await send([],{...comparisonRequest,messages:[{role:'user',content:'Compare Payroll revenue and Call Scoring scores for November 2026'}]});expect(text).toContain('Other metrics or per-call joins need a supported reader');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();});
+ it.each([{knowledgeScope:'playbook'},{knowledgeScope:'calls'},{capabilities:['chat.knowledge']}])('preserves selected scope and capability denial %j',async restriction=>{m.bridge=true;const {text}=await send([],{...comparisonRequest,...restriction,messages:[{role:'user',content:'Compare Payroll and Scoring call counts in November 2026'}]});expect(text).toContain('needs access to both');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();});
+ it('does not run the second source when active identity is unavailable',async()=>{m.bridge=true;m.requireSourceIdentity.mockRejectedValueOnce(Error('inactive'));const {text}=await send([],{...comparisonRequest,messages:[{role:'user',content:'Compare Payroll and Scoring call counts in November 2026'}]});expect(text).toContain('couldn’t verify');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();});
+});
+
+
+describe('selected-call Payroll metadata cross-check',()=>{
+ const task='For these same calls, check Sales Payroll transcript coverage';
+ it('uses the exact membership cross-check with no generation, transcript hydration or generic business report',async()=>{m.bridge=true;m.selectedPayrollCoverage.mockResolvedValueOnce({selectedCalls:2,payrollRecords:1,transcriptTextRecords:1,transcriptLinkRecords:0,scoreDifferences:0,rows:[],checkedAt:'2026-12-16T00:00:00Z'});const {res,text}=await send([],{capabilities:ALL_CAPS,callSelectionToken:'signed-reference',messages:[{role:'user',content:'Analyze latest2 low-ticket calls'},{role:'user',content:task}]});expect(res.headers.get('x-model')).toBe('none');expect(m.selectedPayrollCoverage).toHaveBeenCalledWith(expect.objectContaining({selectionToken:'signed-reference',scope:{sourceTypes:[],dataSourceIds:[],collectionIds:[]}}));expect(text).toContain('1 of 2 selected Scoring calls');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.savedScoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();expect(events(text).find(e=>e.type==='generation_receipt')).toMatchObject({callSelectionToken:'signed-reference',sourceBasis:'selected_call_payroll_coverage'});});
+ it.each([{knowledgeScope:'playbook'},{knowledgeScope:'calls'},{capabilities:['chat.knowledge']}])('does not widen selected knowledge/capability gates %j',async restriction=>{m.bridge=true;await send([],{capabilities:ALL_CAPS,...restriction,callSelectionToken:'signed-reference',messages:[{role:'user',content:task}]});expect(m.selectedPayrollCoverage).not.toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();});
+ it('requires the original key Payroll gate and refuses legacy absent membership',async()=>{await send([],{capabilities:ALL_CAPS,callSelectionToken:'signed-reference',messages:[{role:'user',content:task}]});expect(m.selectedPayrollCoverage).not.toHaveBeenCalled();m.bridge=true;const {text}=await send([],{capabilities:ALL_CAPS,messages:[{role:'user',content:task}]});expect(text).toContain('membership was not saved');expect(m.selectedPayrollCoverage).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();});
+ it('does not turn a failed cross-check into model guesses or empty totals',async()=>{m.bridge=true;m.selectedPayrollCoverage.mockRejectedValueOnce(Error('denied'));const {text}=await send([],{capabilities:ALL_CAPS,callSelectionToken:'signed-reference',messages:[{role:'user',content:task}]});expect(text).toContain('could not be verified');expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();});
 });

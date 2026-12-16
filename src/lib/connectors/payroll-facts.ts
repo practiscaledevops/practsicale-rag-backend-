@@ -1,3 +1,4 @@
+import {rosterStatusSelection,matchesRosterStatus} from './roster-status';
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {payrollPersonHint,resolvePayrollPerson} from './payroll-person';
 import {isPayrollTicketEarningsRequest} from './payroll-live';
@@ -154,11 +155,12 @@ function renderPayrollFactsBody(query:string,source:PayrollFactSource,options:Pa
     if(/\b(yesterday|last|ago|20\d{2})\b/i.test(query)) return null;
     const data=z.object({active:z.number().int(),people:z.array(z.object({name:z.string().nullable(),role:z.string().nullable(),status:z.string()}))}).parse(source.data);
     const roles=['setter','consultant','closer'].filter(r=>new RegExp('\\b'+r+'s?\\b','i').test(query));
-    const people=data.people.filter(p=>p.status==='active'&&(!roles.length||roles.includes(p.role??'')));
+    const status=rosterStatusSelection(query,'active');
+    const people=data.people.filter(p=>matchesRosterStatus(p.status,status)&&(!roles.length||roles.includes(p.role??'')));
     const counts=roles.length?roles:['setter','consultant','closer','manager','qa'];
-    let text=table(['Current active role','People'],counts.map(r=>[r,people.filter(p=>p.role===r).length]));
-    text+='\n\nTotal active people across all roles: **'+data.active+'**. Roles are Payroll sales roles; job positions can differ.';
-    if(/\b(names?|list|who)\b/i.test(query)) text+='\n\n'+table(['Name','Sales role'],people.map(p=>[p.name,p.role]));
+    let text=table([status==='all'?'Current role · all supplied statuses':'Current '+status+' role','People'],counts.map(r=>[r,people.filter(p=>p.role===r).length]));
+    text+=status==='active'?'\n\nTotal active people across all roles: **'+data.active+'**. Roles are Payroll sales roles; job positions can differ.':'\n\nRequested '+(status==='all'?'all supplied employment statuses':'inactive employment status')+'. Selected people: **'+people.length+'**. Roles are current Payroll sales roles; job positions can differ. This is not historical headcount.';
+    if(/\b(names?|list|who)\b/i.test(query)) text+='\n\n'+table(status==='active'?['Name','Sales role']:['Name','Sales role','Status'],people.map(p=>status==='active'?[p.name,p.role]:[p.name,p.role,p.status]));
     return text+footer;
   }
   if(source.report==='fines'||source.report==='bonuses') {

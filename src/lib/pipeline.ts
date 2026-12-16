@@ -1,3 +1,4 @@
+import {embed} from '@/lib/embeddings';
 // The unified retrieval pipeline. ONE place that ties together every retrieval
 // stage, driven by the org's RagSettings and its editable prompts:
 //
@@ -103,6 +104,11 @@ export async function runRetrieval(opts: {
   }
   const rewritten = queries.length > 1 || queries[0] !== query;
 
+  // Rewritten query vectors do not depend on source routing. Start the SAME
+  // embeddings while the router runs; all reads still wait for its scope.
+  // Settled outcomes observe every failure even if routing throws first.
+  const vectorWork=features.llmRouter?Promise.allSettled(queries.map(q=>embed(q))):null;
+
   // 2. Route → narrow source types WITHIN the key's allowed set (never widen).
   let sourceTypes = scope.sourceTypes;
   if (features.llmRouter) {
@@ -116,16 +122,20 @@ export async function runRetrieval(opts: {
     }
   }
 
+  const vectors=vectorWork?await vectorWork:null;
+  if(vectors){const failed=vectors.find(v=>v.status==='rejected');if(failed?.status==='rejected')throw failed.reason;}
+
   // 3. Hybrid search per sub-query, then interleave so each topic is represented.
   emit({
     stage: "searching",
     label: queries.length > 1 ? `Searching ${queries.length} topics` : "Searching the knowledge base",
   });
   const perQuery = await Promise.all(
-    queries.map((q) =>
+    queries.map((q,i) =>
       hybridSearchScoped({
         orgId,
         query: q,
+        ...(vectors?.[i]?.status==='fulfilled'?{queryEmbedding:vectors[i].value}:{}),
         scope,
         sourceTypes,
         matchCount: retrieval.matchCount,

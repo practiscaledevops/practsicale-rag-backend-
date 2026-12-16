@@ -1,3 +1,4 @@
+import {isSelectedPayrollCoverage} from './connectors/selected-payroll-intent';
 import {requestedDeliverable} from './request-plan';
 import {parseCallReviewFilter} from './call-review';
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
@@ -33,7 +34,7 @@ export function hasCurrentCallSelectionLineage(reference:CallSelectionReference,
  if(matches.length!==1)return false;
  for(const turn of users.slice(matches[0]+1)){
   const q=selectionScopeIntent(turn.content);
-  if(parseCallReviewFilter(q).latest||callSelectionFiltersChanged(turn.content,reference.filter)||/\b(?:refresh|reselect|new calls?|different calls?|latest again|payroll|ghl|crm)\b/i.test(q))return false;
+  if(parseCallReviewFilter(q).latest||callSelectionFiltersChanged(turn.content,reference.filter)||(!isSelectedPayrollCoverage(turn.content)&&/\b(?:refresh|reselect|new calls?|different calls?|latest again|payroll|ghl|crm)\b/i.test(q)))return false;
  }
  return true;
 }

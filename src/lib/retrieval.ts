@@ -20,6 +20,8 @@ export interface RetrievedChunk {
 // database never returns a chunk the key is not allowed to see.
 export async function hybridSearchScoped(opts: {
   orgId: string;
+  /** Internal precomputed query vector; scope is still enforced inside SQL. */
+  queryEmbedding?: number[];
   query: string;
   scope: ScopeFilters;
   matchCount?: number;
@@ -32,7 +34,7 @@ export async function hybridSearchScoped(opts: {
   sourceTypes?: string[];
 }): Promise<RetrievedChunk[]> {
   const db = supabaseAdmin();
-  const query_embedding = await embed(opts.query);
+  const query_embedding = opts.queryEmbedding ?? await embed(opts.query);
   // When no embeddings provider is configured, embed() returns a zero vector.
   // In that case the semantic leg is pure noise (all distances equal), so we
   // turn it OFF (semantic_weight 0) and let the lexical leg decide — otherwise

@@ -1,3 +1,4 @@
+import {isSelectedPayrollCoverage,selectedPayrollCoverage,renderSelectedPayrollCoverage} from '@/lib/connectors/selected-payroll-coverage';
 import {concernBrief,CONCERN_CHECK,CONCERN_FORMAT,reviseConcernList} from '@/lib/concern-brief';
 import {expandEvidenceCitations} from '@/lib/expand-evidence-citations';
 import {resolveCallTaskContinuity} from '@/lib/call-task-continuity';
@@ -33,6 +34,7 @@ import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
+import {planBusinessSources} from "@/lib/connectors/business-source-plan";
 import { readPayrollScoringComparison, resolvePayrollScoringComparison } from "@/lib/connectors/payroll-scoring-comparison";
 import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-report";
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
@@ -429,6 +431,7 @@ export async function POST(req: Request) {
   const callTaskContinuity=resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
   const query: string = setterTeam?.query??callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory);
   const routingQuery=routingIntentText(query);
+  const selectedPayrollCheck=isSelectedPayrollCoverage(lastUser?.content??query);
   // What the orchestrator sees: the recent window plus the summary as a leading
   // pseudo-turn, so call-review follow-ups ("audit them") keep the filter the
   // conversation had before it was compacted. Its classifier / rewriter read
@@ -455,7 +458,7 @@ export async function POST(req: Request) {
 
   const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
   const legacyCallAnalysisChoice=!!callTaskContinuity?.implicitSelection&&!body.callSelectionToken&&/what would you like[^?]{0,120}(?:call analysis|provide)/i.test([...businessScopeHistory].reverse().find(turn=>turn.role==='assistant')?.content??'');
-  const requestedSameCalls=continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
+  const requestedSameCalls=selectedPayrollCheck||continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
   if(requestedSameCalls&&!completedJobId&&!body.callSelectionToken)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call membership was not saved with this older reply. Choose a fresh selection or identify the calls; I will not silently replace those same calls with today’s latest calls.',['Select the latest '+(planCompanyRequest(query,callHistory).latestCount??1)+' calls again','[input] Specify call IDs or a selection'])));}});
   const inheritedPlan=planCompanyRequest(query,callHistory);
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
@@ -463,19 +466,27 @@ export async function POST(req: Request) {
   const payrollQuestion=completedJobId?null:payrollScopeClarification(lastUser?.content??query,businessScopeHistory);
   const scopeQuestion=setterTeam?.clarification??payrollQuestion;
   const clarification=scopeQuestion?clarificationWithOptions(scopeQuestion.question,scopeQuestion.options):requestPlan.clarification;
-  if(clarification&&!completedJobId){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+  if(clarification&&!completedJobId&&!selectedPayrollCheck){return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
     stream.writeData({type:'request_plan',deliverable:requestPlan.deliverable,needsClarification:true});
     stream.write(formatDataStreamPart('text',clarification));
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
-  if(needsCallResearchJob(query)&&!completedJobId)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+  if(needsCallResearchJob(query)&&!completedJobId&&!selectedPayrollCheck)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
    stream.write(formatDataStreamPart('text','This request runs in the saved background workflow. Your original brief, call filters and requested deliverable are preserved. It prepares the authorized selection and starts automatically; progress appears below your latest message and in the Agents panel, and the finished result is added to this chat.'));
    stream.writeData({type:'research_job_offer',query,title:'Analyze calls and create requested deliverable'});
    stream.writeData({type:'generation_receipt',model:'none',engine:'background request planner',mode:'background workflow',creative:false,faithfulness:'No source analysis or paid generation has started'});
   }});
   // Exact business reports bypass prompt/model setup and all paid retrieval.
   const businessAllowed = payrollAccess(ctx.orgId, ctx.key.id) && gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off";
+  if(selectedPayrollCheck)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+   let text='This cross-check requires both current Payroll reporting access and unrestricted Call Scoring access. No selected calls were replaced or inferred.';let result:Awaited<ReturnType<typeof selectedPayrollCoverage>>|null=null;
+   if(businessAllowed&&knowledgeScope.id!=='calls'&&latestScoringInScope(scope)&&body.callSelectionToken){
+    try{result=await selectedPayrollCoverage({db:supabaseAdmin(),orgId:ctx.orgId,keyId:ctx.key.id,scope,secret:(req.headers.get('authorization')??'').replace(/^Bearer\s+/i,''),selectionToken:body.callSelectionToken,userToken:req.headers.get('x-chatbot-user-token'),history:callHistory,signal:AbortSignal.any([req.signal,AbortSignal.timeout(20000)])});text=renderSelectedPayrollCoverage(result);}
+    catch{req.signal.throwIfAborted();text='The selected-call Payroll cross-check could not be verified. Current admin/reporting permission, saved membership or current source coverage may be unavailable. Restore the intended selection/access or retry; no name matches, replacement calls, transcript bodies or zero totals were used.';}
+   }
+   stream.write(formatDataStreamPart('text',text));stream.writeData({type:'generation_receipt',model:'none',engine:'selected-call Payroll metadata cross-check',sourceBasis:'selected_call_payroll_coverage',mode:'cross-source coverage',creative:false,evidenceDocuments:result?.selectedCalls??0,evidenceChunks:0,faithfulness:result?'Exact source identity metadata cross-check; no transcript review':'Cross-check unavailable; no facts inferred',...(result?{callSelectionToken:body.callSelectionToken,callSelectionMode:'same_membership_current_facts'}:{})});stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
+  }});
   if(isNicheCallLookup(routingIntentText(lastUser?.content??''))){
     return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
       let text='Call lookup requires access to Call Scoring in the selected source scope.',complete=false;
@@ -542,6 +553,7 @@ export async function POST(req: Request) {
           }
         }
         stream.write(formatDataStreamPart("text", text));
+        stream.writeData({type:'source_plan',sources:['payroll','call-scoring'],operation:'workspace_ticket_record_counts',join:'none',status:'clarification' in payrollScoring?'needs_clarification':businessAllowed&&knowledgeScope.id!=='calls'?'attempted':'access_required'});
         stream.write(formatDataStreamPart("finish_message", { finishReason: "stop", usage: { promptTokens: 0, completionTokens: 0 } }));
       },
     });
@@ -639,13 +651,15 @@ export async function POST(req: Request) {
     });
   }
 
+  const businessSources=planBusinessSources(query);
   const businessSource=requestedBusinessSource(query);
+  const payrollSourceRequested=businessSources.kind==='automatic'||businessSources.sources.includes('payroll');
   const comparison = /\b(payroll)\b/i.test(routingQuery) && /\b(ghl|crm)\b/i.test(routingQuery) && /\b(compare|comparison|versus|vs|conflict|difference|reconcile|match)\b/i.test(routingQuery);
   const hourly = /\b(calls?|dials?|activity|sales|closed|closings?|appointments?|meetings?|show[ -]?ups?|no[ -]?shows?|fines?|bonuses?|attendance|payroll)\b/i.test(routingQuery) && /\b(hours?|minutes?)\b|\b\d{1,2}:\d{2}\b/i.test(routingQuery);
   const crmReport=businessSource==='crm'&&!comparison&&!hourly&&!crmMatch;
   const userTurns = recentTurns.filter(turn => turn.role === 'user');
   const setterTeamPlan=setterTeamReportPlan(query);
-  let directPlan = businessAllowed && businessSource!=='call-scoring'
+  let directPlan = businessAllowed && payrollSourceRequested && businessSource!=='call-scoring'
     ? planPayrollReports(query, timeZone, {
       sentAt: userTurns.at(-1)?.createdAt,
       previousTurns: [...olderUserTurns, ...userTurns.slice(0, -1)],
@@ -782,7 +796,7 @@ export async function POST(req: Request) {
         dataStream.writeData({ type: "route", requested: requestedSel, tier: effectiveTier ?? "recommended", model: modelId });
       }
 
-      const livePlan = !completedJobId && businessSource!=='call-scoring' && businessSource!=='crm' && process.env.PAYROLL_BRIDGE_KEY && payrollAccess(ctx.orgId, ctx.key.id) &&
+      const livePlan = !completedJobId && payrollSourceRequested && (businessSources.kind==='multiple'||businessSource!=='call-scoring' && businessSource!=='crm') && process.env.PAYROLL_BRIDGE_KEY && payrollAccess(ctx.orgId, ctx.key.id) &&
         gates.callReview && callReviewInScope(scope) && knowledgeScope.retrieval.callReview !== "off"
         ? planPayrollReports(query, timeZone) : null;
       // Only the simple company-wide total uses the legacy deterministic renderer.
@@ -829,12 +843,17 @@ export async function POST(req: Request) {
         }
         const callSelectionStartedAt=Date.now();
         const db=supabaseAdmin();
-        const actor=req.headers.get('x-chatbot-user-token')?await requireSourceIdentity(req.headers.get('x-chatbot-user-token'),requestSignal):null;
+        // The existing org/key and call scope gates above authorize the roster.
+        // No documents are read for a pinned selection until its actor is verified.
+        const [actor,rosterNames]=await Promise.all([
+          req.headers.get('x-chatbot-user-token')?requireSourceIdentity(req.headers.get('x-chatbot-user-token'),requestSignal):null,
+          requestedSameCalls&&body.callSelectionToken?null:knownConsultants(db,ctx.orgId)
+        ]);
         const binding={orgId:ctx.orgId,keyId:ctx.key.id,scope,actor,secret:(req.headers.get('authorization')??'').replace(/^Bearer\s+/i,'')};
         let pinned:CallSelectionReference|null=null;
         if(requestedSameCalls&&body.callSelectionToken){try{const reference=readCallSelectionReference(body.callSelectionToken,binding);if(!callSelectionFiltersChanged(lastUser?.content??query,reference.filter)){if(!hasCurrentCallSelectionLineage(reference,callHistory))throw Error('Saved call selection was superseded by a newer selection attempt');pinned=reference;}}catch(error){dataStream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call selection is expired, invalid, outside your current identity/source scope, or superseded by a newer selection attempt. Restore or select the intended calls explicitly; no older or replacement cohort was used.',['Select the latest '+requestedLatestCount+' calls again','[input] Specify the calls'])));return;}}
         if(pinned){try{latestEvidence=await fetchPinnedCallSelection(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);Object.assign(latestFilter,pinned.filter);requestedLatestCount=pinned.ids.length;callSelectionToken=body.callSelectionToken;usingPinnedSelection=true;}catch{requestSignal.throwIfAborted();dataStream.write(formatDataStreamPart('text','A call or source in the saved selection is missing, inactive or unavailable under current access. No replacement call was selected. Restore access or explicitly select fresh calls.'));return;}}else{
-         const names=await knownConsultants(db,ctx.orgId);
+         const names=rosterNames??await knownConsultants(db,ctx.orgId);
          Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
          dataStream.writeData({type:'status',stage:'searching',label:'Selecting the requested calls by recording time'});
          latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});

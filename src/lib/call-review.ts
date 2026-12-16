@@ -1,3 +1,4 @@
+import {latestSnapshotEligible,latestRecordingSnapshot} from '@/lib/connectors/latest-recording-snapshot';
 import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import {includeUnknownCallTimes} from '@/lib/request-plan';
 import {latestCallCount,resolveCallClarificationReply,isCallDeliverableContinuation} from '@/lib/request-plan';
@@ -1072,7 +1073,12 @@ export async function fetchCallsByFilter(
     //    day is fully enumerated even though we deep-read only a subset.
     // One document per transcript, not dozens of repeated chunk metadata rows.
     // Page explicitly: a single large limit is still clipped by PostgREST's row cap.
-    let idRows: { document_id: string; metadata: Record<string, unknown> }[] = [];
+    const fast=latestSnapshotEligible(filter,opts)?await latestRecordingSnapshot(db,orgId,filter,opts.signal):null;
+    let idRows:{document_id:string;metadata:Record<string,unknown>}[]=fast?.rows??[];
+    let recordingTimes=fast?.cache??opts.recordingTimes;
+    let selectionStats:RecordingSelectionStats|undefined=fast?.selectionStats;
+    if(fast)undated=fast.selectionStats.undatedRecordsExcluded??0;
+    if(!fast){
     let complete = false;
     for (let offset = 0; offset < 10_000; offset += 500) {
       const baseQuery = applyCallReviewFilter(db.from("documents").select("id, metadata"), orgId, filter, timeZone);
@@ -1084,11 +1090,10 @@ export async function fetchCallsByFilter(
       if ((page ?? []).length < 500) { complete = true; break; }
     }
     if (!complete) return { chunks: [], callCount: 0, note: "The call roster exceeded the report limit. Narrow the date range; this is not a complete count.", scorecard: [], totalMatched: 0, complete: false };
-    let recordingTimes=opts.recordingTimes;
-    let selectionStats:RecordingSelectionStats|undefined;
     if(filter.latest){
       undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
       const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;if(selectionStats?.policy==='current_verified_index')undated=selectionStats.undatedRecordsExcluded??undated;
+    }
     }
     const orderedDocs: string[] = [];
     const cardByDoc = new Map<string, ScorecardRow>();

@@ -1,3 +1,4 @@
+import {rosterStatusSelection,matchesRosterStatus} from './roster-status';
 import {z} from 'zod';
 export const isSetterActivityRequest=(query:string)=>/\bsetters?\b/i.test(query)&&/\b(dials?|dialing|dialling|connected|activity)\b/i.test(query);
 const object=(x:unknown):Record<string,any>=>x&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,any>:{};
@@ -35,7 +36,8 @@ export function scopeSetterReports<T extends Row>(query:string,rows:T[]):T[]{
   const conflictingRoles=roster.some(p=>p.sales_role!=null&&p.role!=null&&p.sales_role!==p.role);
   if(duplicatePeople||duplicateMapping||duplicateActivity||conflictingRoles)data=fail('Payroll/CRM identities or sales-role classifications are ambiguous. No duplicate activity was added.');
   else{
-   const setters=roster.filter(p=>(p.sales_role??p.role)==='setter'&&(!/\bactive setters?\b/i.test(query)||p.status==='active'));
+   const status=rosterStatusSelection(query,'all');
+   const setters=roster.filter(p=>(p.sales_role??p.role)==='setter'&&matchesRosterStatus(p.status,status));
    const mapped=setters.filter(p=>!!p.ghl_user_id),unmapped=setters.filter(p=>!p.ghl_user_id),byCrm=new Map(activityRows.map(p=>[p.ghl_user_id,p]));
    const details=mapped.map(p=>({employee_id:p.id,name:p.name??'Not recorded',ghl_user_id:p.ghl_user_id!,dials:byCrm.get(p.ghl_user_id!)?.dials??0,connected_calls:byCrm.get(p.ghl_user_id!)?.connected_calls??0}));
    const subtotal=details.reduce((n,p)=>n+p.dials,0),connected=details.reduce((n,p)=>n+p.connected_calls,0);
@@ -45,7 +47,7 @@ export function scopeSetterReports<T extends Row>(query:string,rows:T[]):T[]{
     const bucket=teamRows.get(label)??{team:label,dials:0,connected_calls:0,setters:0};bucket.dials+=d.dials;bucket.connected_calls+=d.connected_calls;bucket.setters++;teamRows.set(label,bucket);
    }
    const setterCrm=new Set(mapped.map(p=>p.ghl_user_id)),ranked=[...teamRows.values()].sort((a,b)=>b.dials-a.dials||a.team.localeCompare(b.team));
-   data={population:'Current Payroll setter sales roles'+(/\bactive setters?\b/i.test(query)?', active only':', all supplied statuses'),setter_activity_available:unmapped.length===0,setter_dials:unmapped.length?null:subtotal,verified_mapped_setter_dials:subtotal,verified_mapped_setter_connected_calls:connected,classified_setters:setters.length,source_role_conflict_setters:setters.filter(p=>!!p.role_conflict).length,mapped_setters:mapped.length,unmapped_setters:unmapped.length,unmapped_setter_names:unmapped.map(p=>p.name??'Not recorded'),excluded_nonsetter_or_unmatched_crm_rows:activityRows.filter(p=>!setterCrm.has(p.ghl_user_id)).length,setter_activity:details,current_team_activity:tr.success?ranked:null,team_activity_basis:'Mapped setter activity grouped by current team membership only; not historical activity-time attribution or overall team quality. Payroll source-attributed team closings/revenue are a separate report.',coverage:unmapped.length?'Mapped subtotal only; unlinked setters prevent a complete setter total. Do not call the subtotal the full total.':'All current classified setters have recorded CRM mappings. Missing activity rows mean zero tracked dials in the complete supplied CRM window; no live refresh is implied.',qualification};
+   data={population:'Current Payroll setter sales roles'+(status==='all'?', all supplied statuses':', '+status+' only'),setter_activity_available:unmapped.length===0,setter_dials:unmapped.length?null:subtotal,verified_mapped_setter_dials:subtotal,verified_mapped_setter_connected_calls:connected,classified_setters:setters.length,source_role_conflict_setters:setters.filter(p=>!!p.role_conflict).length,mapped_setters:mapped.length,unmapped_setters:unmapped.length,unmapped_setter_names:unmapped.map(p=>p.name??'Not recorded'),excluded_nonsetter_or_unmatched_crm_rows:activityRows.filter(p=>!setterCrm.has(p.ghl_user_id)).length,setter_activity:details,current_team_activity:tr.success?ranked:null,team_activity_basis:'Mapped setter activity grouped by current team membership only; not historical activity-time attribution or overall team quality. Payroll source-attributed team closings/revenue are a separate report.',coverage:unmapped.length?'Mapped subtotal only; unlinked setters prevent a complete setter total. Do not call the subtotal the full total.':'All current classified setters have recorded CRM mappings. Missing activity rows mean zero tracked dials in the complete supplied CRM window; no live refresh is implied.',qualification};
   }
  }
  return rows.map(r=>r===a?{...r,result:{...a.result!,data}}:r) as T[];

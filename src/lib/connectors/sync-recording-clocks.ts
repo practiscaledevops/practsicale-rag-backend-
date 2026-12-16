@@ -11,7 +11,7 @@ const ENDPOINT = 'https://scoring.practicescalingsystems.com/api/public/reports'
 const instant = z.string().datetime({offset:true}).refine(s=>!!validCallDate(s.slice(0,10)) && Number.isFinite(Date.parse(s)));
 const fact = z.object({
   report_id:z.string().uuid(), status:z.literal('verified'), started_at:instant,
-  recording_url:z.string().regex(/^https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+$/),
+  recording_url:z.string().regex(/^https:\/\/fathom\.video\/(?:share\/[A-Za-z0-9_-]+|calls\/[1-9]\d*)$/),
   recording_id:z.string().regex(/^[1-9]\d*$/), checked_at:instant, source_updated_at:instant,
 }).strict();
 const pageSchema = z.object({ok:z.literal(true),recording_times_version:z.literal(1),data:z.array(fact).max(500)});
