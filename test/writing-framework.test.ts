@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {directFrameworkTask,draftingChecklist,rankFramework,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
+import {earlierWritingBriefs,directFrameworkTask,draftingChecklist,rankFramework,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
 import {compositionPrompt} from '@/lib/jobs/writing-guidance';
 
 const scope={sourceTypes:[],collectionIds:[],dataSourceIds:[]};
@@ -85,4 +85,16 @@ describe('scoped framework retrieval',()=>{
   expect(directFrameworkTask('Rewrite the hook',writingDirection('Rewrite the hook',[{role:'user',content:old}]))).toBe(false);
   expect(directFrameworkTask('Write a simple email',writingDirection('Write a simple email'))).toBe(false);
  });
+});
+
+it('shares user-specified audience across a hook edit and a new channel without admitting assistant claims',()=>{
+ const first='Write a main VSL for US home care agency owners. Use our saved VSL framework.';
+ const edit='Rewrite only the opening hook. Keep the same audience, offer and framework.';
+ const follow='Now write a weekly roundup email for these agency owners. Use our weekly roundup framework.';
+ const chain=[{role:'user',content:'Earlier unrelated report'},{role:'user',content:first},
+  {role:'assistant',content:'Unsubstantiated client results'},{role:'user',content:edit},{role:'assistant',content:'Generated hook'}];
+ expect(earlierWritingBriefs(follow,chain)).toEqual([first,edit]);
+ expect(earlierWritingBriefs('Write a new email for accountants.',chain)).toEqual([]);
+ expect(earlierWritingBriefs(follow,[...chain,{role:'user',content:'Show the payroll roster'}])).toEqual([]);
+ expect(earlierWritingBriefs(follow,[])).toEqual([]);
 });

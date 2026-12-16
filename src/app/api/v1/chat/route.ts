@@ -48,7 +48,7 @@ import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-repo
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
 import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
-import {frameworkRule,frameworkCheck,directFrameworkTask,draftingChecklist,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
+import {frameworkRule,frameworkCheck,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
@@ -1677,8 +1677,10 @@ export async function POST(req: Request) {
         const documentLookup = effectiveMode === "general" && !synthesis && !creative && !deepAnalysis &&
           !hasAttachments && !directives && !livePlan && !out.callReview && !performanceBlock && !recalledScope &&
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
+        const priorBriefs=framework?earlierWritingBriefs(currentBrief,recentTurns.slice(0,-1)):[];
         const verificationTask = {
           question: query,
+          earlierWritingBriefs:priorBriefs,
           writingFramework:framework?frameworkCheck:undefined,
           trustedPolicy: verificationPolicy(groundingPrompt)+(focusedBrief?' '+CONCERN_CHECK:''),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
@@ -1722,7 +1724,7 @@ export async function POST(req: Request) {
             qualityRepairModel=repairWriter.modelId;
             const revision = await generateText({ model: repairWriter, system,
               messages: [...baseMessages, { role: "assistant", content: text }, { role: "user", content:
-                factualRepairTaskMessage({latestRequest:lastUser?.content??query,resolvedScope:query,wordLimit,unsupported,fabricated}) }],
+                factualRepairTaskMessage({latestRequest:lastUser?.content??query,resolvedScope:priorBriefs.length?JSON.stringify({earlierEditorialScopeOnly:priorBriefs,currentRequest:query}):query,wordLimit,unsupported,fabricated}) }],
               ...generationParams(repairWriter.modelId,{maxTokens:Math.min(maxTokens,4000),temperature:settings.generation.temperature}),
               abortSignal:AbortSignal.timeout(Math.min(shortAnswer ? 12_000 : 35_000,Math.max(1000,deadline-Date.now()-45_000))), maxRetries:0,
             });

@@ -63,6 +63,23 @@ export function directFrameworkTask(brief:string,d:Direction|null){
  return !!(d.title||d.ref||/\b(?:use|apply|follow|using)\b[^.?!\n]{0,75}\b(?:framework|playbook)\b/i.test(d.brief));
 }
 
+// The reviewer must see the same user-specified audience as the writer.
+// Pass only recent user instructions from the current writing chain. Past
+// assistant text, other threads, and quoted documents cannot establish facts.
+export function earlierWritingBriefs(brief:string,history:readonly Turn[]){
+ if(!/\b(?:same|these|those|this|them|that|their|above|earlier|previous|continue|they|it|rewrite|revise|shorten|tighten|rework|keep|again|now turn)\b/i.test(brief))return [];
+ const result:string[]=[];
+ for(const turn of history.filter(t=>t.role==='user').slice(-5).reverse()){
+  const text=turn.content.trim();
+  if(!text||text.length>2400)break;
+  const follow=revision.test(text)&&/\b(?:same|these|those|this|them|above|it|that|opening|hook|ending|first|last|cta|previous|keep)\b/i.test(text);
+  if(!follow&&!writingDirection(text))break;
+  result.unshift(text);
+  if(!follow)break;
+ }
+ return result;
+}
+
 export function draftingChecklist(brief:string,guide:string,format?:string){
  // Match editorial features of the live version, not a title, ref or
  // organization. Never interpolate untrusted document text into system rules.
