@@ -104,3 +104,14 @@ it('shares live aggregate work across different team prompts but selects and aut
  expect(JSON.stringify([north,south])).not.toContain('private');expect(denied[0].available).toBe(false);
  await run('North');expect(m.read).toHaveBeenCalledTimes(2);
 });
+
+it('never opens an edit receipt before checking fresh reporting grants',async()=>{
+ const single={...plan,reports:['performance' as const]};
+ const open=vi.fn().mockReturnValue({report:'performance',data:{teams:[]}});
+ m.identity.mockResolvedValueOnce({email:'prior',permissions:[]});
+ const denied=await readAdvisoryReports('Team A',single,'token',signal(),undefined,open);
+ expect(denied[0].available).toBe(false);expect(open).not.toHaveBeenCalled();
+ m.identity.mockResolvedValueOnce({email:'current',permissions:['reporting.view']});
+ const ok=await readAdvisoryReports('Team A',single,'token',signal(),undefined,open);
+ expect(ok[0].available).toBe(true);expect(open).toHaveBeenCalledWith('current');expect(m.read).not.toHaveBeenCalled();
+});

@@ -8,7 +8,7 @@ import {type LivePayrollReport,readLivePayroll,sourcePermissions,type planPayrol
 import {selectAdvisoryReport} from '@/lib/response-guidance';
 /** Request-local grants only. An authorized source read can recover once;
  * recovery rechecks current grants before touching the source again. */
-export async function readAdvisoryReports(query:string,plan:ReturnType<typeof planPayrollReports>,token:string|null,signal:AbortSignal,onRetry?:(report:string)=>void){
+export async function readAdvisoryReports(query:string,plan:ReturnType<typeof planPayrollReports>,token:string|null,signal:AbortSignal,onRetry?:(report:string)=>void,onPerformanceGrant?:(email:string)=>LivePayrollReport|undefined){
  if(!plan||plan.unsupported)return [];
  const identity=requireSourceReportGrants(token,signal).catch(()=>null);
  const combinedActivityEvidence=isSetterActivityRequest(query)||(/\bdials?\b/i.test(query)&&/\bteams?\b/i.test(query));
@@ -48,7 +48,8 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
   try{
    const grant=await identity;if(!grant||!allowed(grant))throw Error('Source access denied');
    signal.throwIfAborted();let result;
-   try{result=await run(grant.email);}
+   const previous=report==='performance'&&plan.reports.length===1?onPerformanceGrant?.(grant.email):undefined;
+   try{result=previous??await run(grant.email);}
    catch(error){
     signal.throwIfAborted();
     if(error instanceof PayrollReadFailure||error instanceof Error&&error.message==='Report too large for a complete answer')throw error;
@@ -57,6 +58,7 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
     signal.throwIfAborted();
     const current=await requireSourceReportGrants(token,signal);
     if(!allowed(current))throw Error('Source access denied');
+    if(report==='performance'&&plan.reports.length===1)onPerformanceGrant?.(current.email);
     result=await run(current.email);
    }
    return {report,available:true,result};

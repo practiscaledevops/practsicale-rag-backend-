@@ -1,0 +1,32 @@
+import {afterEach,expect,it,vi} from 'vitest';
+import {editReferences} from '@/lib/cited-edit';
+import {previousShowRate,sealShowRate} from '@/lib/connectors/payroll-edit';
+import type {LivePayrollReport} from '@/lib/connectors/payroll-live';
+const id='372bdeb8-14d5-43a5-ac3a-9eb273dae0c8';
+it('uses explicit edits of cited replies and leaves fresh questions to retrieval',()=>{
+ const resolve=(content:string,citation=id)=>editReferences([{role:'assistant',content:'Advice ['+citation+']'},{role:'user',content}]);
+ expect(resolve('Turn the same advice into a script.')).toEqual([id]);
+ expect(resolve('Rewrite that.','draft')).toBeUndefined();
+ for(const text of ['Make it shorter and compare the latest calls','Find a new document','Make it about the current payroll','Turn it into a report','Explain a different topic'])expect(resolve(text)).toBeUndefined();
+});
+afterEach(()=>{vi.unstubAllEnvs();vi.useRealTimers()});
+it('only reuses a historical aggregate with matching grant, answer, time, user, scope, thread and dates',()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-17T08:00:00Z'));
+ vi.stubEnv('PAYROLL_BRIDGE_KEY','test-only-key');
+ const b={org:'abc',token:'session',email:'qa@example.invalid',keyId:'key',thread:'thread',answer:'Team A 12 reviewed show-ups of 20 elapsed meetings',scope:{},zone:'Asia/Karachi'};
+ const plan={reports:['performance' as const],from:'2026-11-01',through:'2026-11-30'};
+ const raw:LivePayrollReport={report:'performance',from:plan.from,through:plan.through,date_basis:'dashboard',fetched_at:new Date().toISOString(),source:'Sales Payroll',complete:true,warnings:[],data:{teams:[{label:'Team A',showed:12,happened:20,show_rate:0.6,other:'private'}],metric_definitions:{happened:'elapsed'},sales:['unrelated']}};
+ const receipt=sealShowRate(raw,b)!;
+ expect(receipt).toBeTruthy();
+ const edit='Turn that into a message for the team leader. Keep the same November counts and percentage.';
+ const read=(overrides={},text=edit,proof=receipt,dates=plan)=>previousShowRate(proof,{...b,...overrides},dates,text,'Team A show rate');
+ expect(read()?.data).toMatchObject({teams:[{showed:12,happened:20}]});
+ expect(JSON.stringify(read())).not.toMatch(/private|unrelated/);
+ for(const field of Object.keys(b))expect(read({[field]:'changed'})).toBeUndefined();
+ for(const extra of ['Refresh the data','Add closings','Compare the other team','Now for Team B','Check the latest figures'])expect(read({},edit+' '+extra)).toBeUndefined();
+ expect(read({},edit,'bogus'+receipt)).toBeUndefined();
+ expect(read({},edit,receipt,{...plan,from:'2026-11-03'})).toBeUndefined();
+ expect(sealShowRate({...raw,through:'2026-12-17'},b)).toBeUndefined();
+ vi.advanceTimersByTime(900001);
+ expect(read()).toBeUndefined();
+});

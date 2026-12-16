@@ -488,7 +488,7 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
   const { features, retrieval, intelligence } = settings;
 
   // 1. Understand the request.
-  const titled=(!opts.knowledgeScope||['auto','all','playbook'].includes(opts.knowledgeScope))&&(!opts.capabilities||opts.capabilities.includes('chat.knowledge'))?await loadTitlePlaybook(db,orgId,query,scope):null;
+  const titled=(!opts.knowledgeScope||['auto','all','playbook'].includes(opts.knowledgeScope))&&(!opts.capabilities||opts.capabilities.includes('chat.knowledge'))?await loadTitlePlaybook(db,orgId,query,scope,opts.knowledgeScope!=='playbook'):null;
   const prompts = titled?{}:await getActivePrompts(orgId, ["intent_classify", "query_rewrite"]);
   emit({ stage: "planning", label: "Understanding the request" });
   const explicitAggregate = !!normalizeMode(opts.requestedMode) && opts.requestedMode!=="auto" && payrollAggregateOnly(query);
@@ -506,9 +506,10 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
   }
   if(intent.clarification)return {chunks:[],effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,intent,mode,auto,lanes:[],contextBlock:'',performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],annotated:[],fallback:false};
   if(titled){
-    const annotated:OrchestratedChunk[]=titled.chunks.map((c,i)=>({...c,object_id:titled.object.id,intelligence_class:'playbook',domain:titled.object.domain,rrf_score:0,lane:'playbook',object:objectMeta(titled.object),rank:i+1,boost:0,finalScore:1,via:'search'}));
-    emit({stage:'retrieved',label:'Opened the requested playbook',count:annotated.length});
-    return{chunks:titled.chunks,effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,intent,mode,auto,lanes:[{lane:'playbook',label:LANE_LABEL.playbook,weight:1,candidates:annotated.length,selected:annotated.length}],contextBlock:buildDateNote(resolveTimeZone(opts.timeZone),Date.now(),opts.timeZoneFromUser??false)+'\n\n'+titled.context,performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[{ref:titled.object.ref,name:titled.object.name,lane:'playbook'}],annotated,fallback:false};
+    const lane:Lane=titled.object.intelligence_class==='business_reality'?'reality':'playbook';
+    const annotated:OrchestratedChunk[]=titled.chunks.map((c,i)=>({...c,object_id:titled.object.id,intelligence_class:titled.object.intelligence_class,domain:titled.object.domain,rrf_score:0,lane,object:objectMeta(titled.object),rank:i+1,boost:0,finalScore:1,via:'search'}));
+    emit({stage:'retrieved',label:'Opened the requested document',count:annotated.length});
+    return{chunks:titled.chunks,effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,intent,mode,auto,lanes:[{lane,label:LANE_LABEL[lane],weight:1,candidates:annotated.length,selected:annotated.length}],contextBlock:buildDateNote(resolveTimeZone(opts.timeZone),Date.now(),opts.timeZoneFromUser??false)+'\n\n'+titled.context,performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[{ref:titled.object.ref,name:titled.object.name,lane}],annotated,fallback:false};
   }
   const def = modeDef(mode)!;
   const policy = effectivePolicy(mode, [intent.primaryDomain, ...intent.relatedDomains].filter((d): d is string => !!d));
