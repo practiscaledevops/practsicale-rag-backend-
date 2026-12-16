@@ -1,3 +1,4 @@
+import {scriptOrdinal,scriptSlice} from './script-followup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {answerWordLimit} from '@/lib/answer-length';
 import {requestedDeliverable} from '@/lib/request-plan';
@@ -19,7 +20,7 @@ function continuing(query:string):boolean{
  const edit=/\b(rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
  const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan|correct|clarify|interpret|means?|denominator)\b/i.test(query);
  const question=/^\s*(?:do|does|did|is|are|can|could|would|should|what)\b/i.test(query);
- return anchored&&(edit||analysis||question)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
+ return !!scriptOrdinal(query)||anchored&&(edit||analysis||question)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());
 }
 
 /** Walk only a bounded, uninterrupted chain of genuine follow-ups in the
@@ -79,7 +80,8 @@ export async function readCompletedResearch(db:SupabaseClient,orgId:string,keyId
   for(const field of ['focusConcerns','focusRanking','rankingSummary','coverage','statistics','semanticCoverage','semanticWarningSummary','qualifications','sourceReportJudgments','sourceBasis','sourceRoleRankings','persistedEvidence','sourceSelectionStats'])if(Object.prototype.hasOwnProperty.call(projected,field))research[field]=projected[field];
   if(shortAdvisory)delete research.statistics;
  }else research=projected??{...legacy!.researchContext,semanticConcerns:legacy!.semanticConcerns??legacy!.researchContext.semanticConcerns??null};
- return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:shortAdvisory?undefined:saved.deliverable,research,
+ const item=latestTask?scriptSlice(latestTask,saved.deliverable):undefined;
+ return {verifiedAt:saved.finished_at,selectionLimitation:saved.selectionLimitation,request:saved.request,completedDraft:item??(shortAdvisory?undefined:saved.deliverable),...(item?{focusedScriptNumber:scriptOrdinal(latestTask!)}:{}),research,
   ...(snapshot&&projected?{guidance:Array.isArray(snapshot.guidance)?snapshot.guidance:[],guidanceWarning:typeof snapshot.guidanceWarning==='string'?snapshot.guidanceWarning:null,
    projectionCoverage:{...(record(snapshot.projectionCoverage)??{}),followupMode:focusedEdit?'focused_edit':'bounded_analysis',omittedForEdit:focusedEdit?['canonicalRanking','fullCountDistribution','fullFrequencyBins','executionInventory']:[]},
    projectionNote:focusedEdit?'Focused follow-up to verified saved evidence. Aggregate ranking tables, distributions and raw inventories were omitted from this rewrite context; full source analysis remains in the referenced saved job. Focus counts, coverage, warnings, guidance and qualifications are retained.':'Uses the saved bounded synthesis evidence; full raw source analysis remains in the referenced job.'}:{followupMode:'legacy_snapshot',guidance:undefined,guidanceWarning:undefined,projectionCoverage:undefined,projectionNote:undefined}),

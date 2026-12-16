@@ -22,6 +22,7 @@ import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
+import {exactScriptMetadata} from '@/lib/jobs/script-followup';
 import {savedCountAnswer} from '@/lib/jobs/saved-count-answer';
 import {completedResearchReference,completedResearchMarker,readCompletedResearch} from '@/lib/jobs/research-followup';
 import {completedResearchSources,completedGuidanceFor,scopedCompletedEvidence} from '@/lib/jobs/completed-research-sources';
@@ -846,13 +847,14 @@ export async function POST(req: Request) {
        if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
        const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
        completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
-       const answer=!hasAttachments&&!body.refreshSource&&savedCountAnswer(lastUser?.content??query,completedEvidence);
+       const metadata=completedEvidence.focusedScriptNumber?exactScriptMetadata(lastUser?.content??query,completedEvidence.completedDraft):undefined;
+       const answer=!hasAttachments&&!body.refreshSource&&(metadata??savedCountAnswer(lastUser?.content??query,completedEvidence));
        if(answer){
         dataStream.write(formatDataStreamPart('text',answer+completedResearchMarker(completedJobId)));
-        dataStream.writeData({type:'generation_receipt',model:'none',engine:'saved Scoring totals',mode:'call report',creative:false,
-         words:answer.split(/\s+/).length,evidenceDocuments:(completedEvidence.research.coverage as {reportsRead:number}).reportsRead,
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:metadata?'saved script':'saved Scoring totals',mode:metadata?'writing':'call report',creative:false,
+         words:answer.split(/\s+/).length,evidenceDocuments:metadata?1:(completedEvidence.research.coverage as {reportsRead:number}).reportsRead,
          evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,
-         faithfulness:'Exact counts from the same completed Scoring snapshot',warnings:[],
+         faithfulness:metadata?'Copied from the selected saved script':'Exact counts from the same completed Scoring snapshot',warnings:[],
          timing:{totalMs:Date.now()-startedAt,generationMs:0,qualityMs:0}});
         return;
        }
@@ -1339,7 +1341,8 @@ export async function POST(req: Request) {
         directives,attachments:hasAttachments?attachmentBlock:'',
         context:generationEvidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
       });
-      const generationTurns=draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
+      const focusedJob=completedEvidence?.focusedScriptNumber?completedEvidence.fullSavedResearchJobId:null;
+      const generationTurns=focusedJob?messages.map(m=>m.role==='assistant'&&m.content.includes('[Completed research job: '+focusedJob+']')&&m.content.includes('## Script 1 —')&&m.content.includes('## Script 2 —')?{...m,content:'[The requested script is included in the authorized job evidence]'}:m):draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
       const baseMessages = [...convertToCoreMessages(generationTurns),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
 
       // Generate with automatic continuation. A single model call stops at its
