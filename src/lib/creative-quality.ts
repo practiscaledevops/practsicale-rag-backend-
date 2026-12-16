@@ -27,7 +27,7 @@ export function isCreativeRevision(query: string): boolean {
 export function searchHistoryForRequest<T extends { role: string }>(query: string, history: T[]): T[] {
   return isCreativeRequest(query) && !isCreativeRevision(query) ? history.filter(m => m.role !== "assistant") : history;
 }
-function shingles(text: string): Set<string> {
+export function shingles(text: string): Set<string> {
   const words = text.toLowerCase().replace(/\[[^\]]{1,100}\]/g, " ").match(/[\p{L}\p{N}]+/gu) ?? [];
   if (words.length < 40) return new Set();
   return new Set(words.slice(0, -4).map((_, i) => words.slice(i, i + 5).join(" ")));

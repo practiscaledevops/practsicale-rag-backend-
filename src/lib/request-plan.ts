@@ -11,6 +11,7 @@ export function requestedDeliverable(query:string):Deliverable {
  // A request for a set of new video scripts is a writing task even without
  // the verb "write". Keep lookup, analysis and quotation requests separate.
  if(/^(?:please\s+)?(?:give|make|send|prepare|build|produce|develop)\s+(?:me\s+)?(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:\d+[ -]min(?:ute)?s?|youtube|video|complete|distinct|separate|full|different|ad|sales)\s+)*scripts?\b(?!\s+(?:from|in|by|ideas?|outlines?|examples?)\b)/i.test(q.trim()))return 'writing';
+ if(/\bscripts?\b/i.test(q)&&scriptWorkload(q)&&!/\b(?:find|search|retrieve|quote|saved scripts?|existing scripts?|script library|from (?:our|the) library)\b/i.test(q))return 'writing';
  const artifact=/\b(scripts?|vsl|videos?|emails?|posts?|copy|headlines?|captions?|newsletters?|ads?|landing page|campaign)\b/i;
  const writing=/\b(write|draft|rewrite|compose|develop|produce|create|generate|ready.to.record|spoken script|minimum deliverable|script ready|likho|likh do|bana(?:o|do))\b/i;
  // Critiquing an existing script is analysis; asking for a finished one is writing.

@@ -1082,3 +1082,15 @@ it.each(['Show-up rate this month','Sales revenue this month','Recognized closin
  const prompt=await send([],{capabilities:ALL_CAPS,messages});expect(prompt.text).toContain('Which metric should I use');messages.push({role:'assistant',content:plain(prompt.text)},{role:'user',content:choice});
  const result=await send([],{capabilities:ALL_CAPS,messages});expect(result.res.headers.get('x-model')).toBe('none');expect(result.text).toContain('Team Alpha');expect(m.payroll.mock.calls.map(call=>call[0])).toEqual(['people','performance','teams']);expect(m.streamText).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();
 });
+
+
+it('prioritizes a numbered hook-only copy edit over inherited call selection and avoids resending the full draft',async()=>{
+ const opening='You do not need another vague promise. You need a clear next step for your agency.',adjacent='This is a planning exercise, not a guarantee of clients or revenue.';
+ const body=[opening,adjacent,...Array(8).fill('UNRELATED_TENTH_SCRIPT_BODY '+('A detailed explanation belongs in the complete video. '.repeat(10)))].join('\n\n');
+ const series=Array.from({length:10},(_,i)=>'## Script '+(i+1)+' — Title '+(i+1)+'\n\nThumbnail: Clear steps\n\n'+(i===9?body:'Earlier video paragraph.\n\nEarlier caveat.\n\nEarlier full body.')).join('\n\n');
+ const task='Rewrite only the opening hook for script 10 in a warmer, conversational tone. Keep the same point, under 40 words. Return only the hook.';
+ const {text}=await send([],{capabilities:ALL_CAPS,callSelectionToken:'older-call-selection',messages:[{role:'user',content:'Find concerns in latest10 Home Care HT calls'},{role:'assistant',content:'Scoring concerns.'},{role:'user',content:'Generate10video scripts5minutes from these same calls.'},{role:'assistant',content:series},{role:'user',content:task}]});
+ expect(m.scoring).not.toHaveBeenCalled();expect(m.savedScoring).not.toHaveBeenCalled();expect(m.pinned).not.toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();
+ expect(systemPrompt()).toContain(opening);expect(systemPrompt()).toContain(adjacent);expect(systemPrompt()).not.toContain('UNRELATED_TENTH_SCRIPT_BODY');
+ const args=m.streamText.mock.calls[0][0] as any;expect(JSON.stringify(args.messages)).not.toContain('UNRELATED_TENTH_SCRIPT_BODY');expect(text).not.toContain('Please paste');
+});

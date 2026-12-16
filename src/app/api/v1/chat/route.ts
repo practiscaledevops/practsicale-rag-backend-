@@ -122,6 +122,7 @@ import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
 import { creativeContextSchema, creativeInstruction, isCreativeRequest, wordingOverlap, prepareCreativeContext } from "@/lib/creative-quality";
 import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
+import {scriptCapacityIssue,scriptWorkload} from '@/lib/script-workload';
 import {timedScriptSeries,writeScriptSeries} from '@/lib/script-series';
 import { withTrustedGenerateTimeout,withModelRequest,abortableModelWork,boundedModelText } from "@/lib/model-runtime";
 import { cancellableBody } from "@/lib/cancellable-stream";
@@ -433,9 +434,11 @@ export async function POST(req: Request) {
   // truncate it to the smaller model prompt window or clarification loses scope.
   const businessScopeHistory=[...olderUserTurns,...turns];
   const setterTeam=resolveSetterTeamRequest(lastUser?.content??"",businessScopeHistory);
-  const callTaskContinuity=resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
-  const selectedEdit=!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
-  const query: string = setterTeam?.query??(selectedEdit?lastUser!.content:callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory));
+  // Explicit numbered copy edits do not reselect the original call cohort.
+  const numberedDraftCandidate=!hasTurnAttachments&&!body.refreshSource?referencedScript(lastUser?.content??'',messages.slice(0,-1)):null;
+  const callTaskContinuity=numberedDraftCandidate?null:resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
+  const selectedEdit=!numberedDraftCandidate&&!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
+  const query: string = setterTeam?.query??(numberedDraftCandidate||selectedEdit?lastUser!.content:callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory));
   const routingQuery=routingIntentText(query);
   const selectedPayrollCheck=isSelectedPayrollCoverage(lastUser?.content??query);
   // What the orchestrator sees: the recent window plus the summary as a leading
@@ -478,6 +481,12 @@ export async function POST(req: Request) {
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
+  const scriptSpec=scriptWorkload(callTaskContinuity?.resumedTask??lastUser?.content??query);
+  const deliveryIssue=scriptSpec&&scriptCapacityIssue(scriptSpec);
+  if(deliveryIssue)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){
+   stream.write(formatDataStreamPart('text',deliveryIssue));
+   stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
+  }});
   const followupSeries=completedJobId&&!hasAttachments&&!body.refreshSource&&seriesSource(lastUser?.content??query,callHistory);
   if((followupSeries||needsCallResearchJob(query,!requestedSameCalls&&!callTaskContinuity&&!selectedEdit&&!body.callSelectionToken)&&!completedJobId)&&!selectedPayrollCheck)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
    stream.write(formatDataStreamPart('text','This request runs in the saved background workflow. Your original brief, call filters and requested deliverable are preserved. It prepares the authorized selection and starts automatically; progress appears below your latest message and in the Agents panel, and the finished result is added to this chat.'));
@@ -861,7 +870,7 @@ export async function POST(req: Request) {
         return;
        }
       }
-      const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
+      const latestFilter=numberedDraftCandidate&&!completedEvidence?{isReview:false}:resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       if(callTaskContinuity)Object.assign(latestFilter,callTaskContinuity.filter);
       const sourceStages:{callSelectionMs:number|null;savedScoringReadMs:number|null;callGuidanceMs:number|null}={callSelectionMs:null,savedScoringReadMs:null,callGuidanceMs:null};
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
@@ -1098,7 +1107,7 @@ export async function POST(req: Request) {
       // The classifier sees only a short prefix of each turn. Resolve an
       // explicitly numbered draft before asking it for missing context.
       const draftRef=!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
-        ? referencedScript(lastUser?.content??'',messages.slice(0,-1)) : null;
+        ? numberedDraftCandidate : null;
       if(draftRef){
         const intent=heuristicIntent(query);
         const coaching=requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query);
@@ -1379,7 +1388,7 @@ export async function POST(req: Request) {
       };
 
       const series=creative && verifyBeforeRelease && !wordLimit
-        ? timedScriptSeries(currentBrief) : null;
+        ? scriptSpec??timedScriptSeries(currentBrief) : null;
       let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
       if(series){
         const fp=(await verificationPromptPromise).prompt;
@@ -1404,13 +1413,13 @@ export async function POST(req: Request) {
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
             ...resolvedTaskIssues(query,text,liveReports),...payrollMetricIssues(query,text,liveReports),
           ],
-          verify:async(text,signal)=>{
+          verify:async(text,signal,assignment)=>{
             const verdict=await verifyWithAvailabilityRecovery({
               signal,canRetry:()=>deadline-Date.now()>30000,
               onRetry:()=>progress('Rechecking a script after a temporary interruption'),
               verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
-                {question:query, trustedPolicy:verificationPolicy(groundingPrompt)+' Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'},resolvedVerifierModel),
+                {question:query+'\nCurrent assignment only: '+assignment, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'},resolvedVerifierModel),
             });
             if(verdict?.usage){
               const u=verdict.usage;

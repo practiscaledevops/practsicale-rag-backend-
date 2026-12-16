@@ -1,23 +1,39 @@
 export type ScriptSpec = { count: number; minutes: number };
-const numberNames = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
-const numeric = (s:string) => Number(s) || numberNames.indexOf(s);
+const small = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const tens = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const cardinal = new RegExp('\\b(?:('+tens.join('|')+')(?: ('+small.slice(1,10).join('|')+'))?|('+small.join('|')+'))\\b','g');
+const digitize = (s:string) => s.replace(cardinal,(_,ten,unit,single)=>String(single?small.indexOf(single):(2+tens.indexOf(ten))*10+(unit?small.indexOf(unit):0)));
 
-/** Apply only to an explicit request for several complete timed scripts. Never
- * derive output count from call counts, ordinal edits, or the minutes field. */
-export function scriptWorkload(request: string, allowUntimed=true): ScriptSpec|null {
-  // In conversational Urdu, "5 5 minutes" means five minutes each.
-  // Only normalize a repeated duration after the noun, never the script count.
-  const task = request.toLowerCase().replace(/[‐‑–—-]/g,' ')
-    .replace(/(\bscripts?\s+(?:of\s+)?)(\d{1,2})\s+\2(?=\s*min(?:ute)?s?\b)/g,'$1$2');
+/** Schedule by the requested output. Never allocate from an unchecked numeric
+ * literal. Ranges, combined lengths and ordinal edits have different semantics. */
+export function scriptWorkload(request:string,allowUntimed=true):ScriptSpec|null {
+  const raw=request.toLowerCase().replace(/\b\d{4}-\d{2}-\d{2}\b/g,'[date]');
+  if(/\b(?:find|retrieve|search for|quote)\s+|\b(?:saved|existing|previously written)\s+(?:video\s+)?scripts?\b/.test(raw)&&!/\b(?:write|generate|compose|create|draft)\b/.test(raw))return null;
+  if(/\b\d+\s*(?:[-–—]|to)\s*\d+\b|\b\d+[.,]\d+\s*(?:min|hour|hr|script)|(?:^|\s)-\d/.test(raw))return null;
+  const task = digitize(raw.replace(/[‐‑–—-]/g,' '))
+    .replace(/(\bscripts?\s+(?:of\s+)?)(\d+)\s+\2(?=\s*min(?:ute)?s?\b)/g,'$1$2');
   if (/\b(?:do not|don't|no need to|instead of|avoid|without)\s+(?:writing|generating|write|generate|creating|create)\b|\b(?:total|combined|altogether|in all|per minute|wpm|words?|seconds?|secs?)\b|\b(?:ideas?|outlines?|topics?|hooks?)\s+only\b/.test(task)) return null;
-  if (/\b\d+\s*(?:[-–—]|to)\s*\d+\b/i.test(request))return null;
-  const item = /\b(\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*min(?:ute)?s?\s+)?(?:(?:distinct|unique|complete|different|separate|full|length|ready to record|short|youtube|video|ad|sales|vsl|reel|long|form|\d+\s*min(?:ute)?s?)\s+){0,7}scripts?\b/.exec(task);
-  const duration = [...task.matchAll(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*min(?:ute)?s?\b/g)];
-  if (!item || duration.length>1 || (!duration.length&&!allowUntimed) || !/\b(?:write|give|make|produce|draft|generate|create|prepare|develop|compose|turn|convert|transform|likho|banao|likh do|bana do|likh kar do|likh k do)\b/.test(task)) return null;
-  if (/scripts?\s+(?:ideas?|outlines?|topics?|hooks?)\b/.test(task)||duration.length&&/\d[.,]\d/.test(task.slice(Math.max(0,duration[0].index!-2),duration[0].index!+1))) return null;
-  const count=numeric(item[1]),minutes=duration.length?numeric(duration[0][1]):0;
-  if(!duration.length&&count>=2&&count<=12&&!/\b(?:hour|hours|minute|minutes|mins)\b/.test(task))return {count,minutes:0};
-  return count>=2 && count<=12 && minutes>=1 && minutes<=10 && count*minutes>=8 && count*minutes<=120 ? {count,minutes}:null;
+  if(!/\b(?:write|give|make|produce|draft|generate|create|prepare|develop|compose|turn|convert|transform|likho|banao|likh do|bana do|likh kar do|likh k do)\b/.test(task)||/scripts?\s+(?:ideas?|outlines?|topics?|hooks?)\b/.test(task))return null;
+  const item = /\b(\d+)\s+(?:(?:distinct|unique|complete|different|separate|full|length|ready to record|short|youtube|video|ad|sales|vsl|reel|long|form|educational|original|detailed|engaging|\d+\s*(?:min(?:ute)?s?|hours?|hrs?))\s+){0,10}scripts?\b/.exec(task);
+  if(item&&/[.,]\s*$/.test(task.slice(0,item.index))&&/\d[.,]$/.test(task.slice(0,item.index)))return null;
+  const duration = [...task.matchAll(/\b(\d+)\s*(min(?:ute)?s?|hours?|hrs?)\b/g)];
+  if(duration.length>1||(!duration.length&&!allowUntimed))return null;
+  const minutes=duration.length?Number(duration[0][1])*(duration[0][2].startsWith('h')?60:1):0;
+  // A single long film may say "a 20 minute video script" or "20 minute script".
+  const count=item?Number(item[1]):/\bscript\b/.test(task)&&!/\bscripts\b|\bscript\s*(?:#|number\s*)?\d/.test(task)?1:0;
+  if(!Number.isSafeInteger(count)||!Number.isSafeInteger(minutes)||count<1||duration.length&&minutes<1)return null;
+  if(!minutes)return count>=2&&!/\b(?:hrs?|hours?|minutes?|mins?)\b/.test(task)?{count,minutes}:null;
+  if(count===1)return minutes>8?{count,minutes}:null;
+  return count*minutes>=8?{count,minutes}:null;
 }
 
 export function timedScriptSeries(request:string){return scriptWorkload(request,false);}
+
+/** Estimate serialized delivery size before reserving provider work. The
+ * persisted answer is also returned in a single job response. Leave room
+ * for JSON escaping, evidence, task details and multibyte text. */
+export function scriptCapacityIssue({count,minutes}:ScriptSpec) {
+  const projectedBytes=count*(1200+(minutes||4)*150*9);
+  if(!Number.isSafeInteger(count)||count<1||!Number.isSafeInteger(minutes)||minutes<0||projectedBytes>3*1024*1024)
+    return 'The estimated script text exceeds the size of a single saved response. Please split this series into separate requests. No scripts have been generated.';
+}

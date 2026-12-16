@@ -1,4 +1,4 @@
-import {scriptWorkload} from '@/lib/script-workload';
+import {scriptCapacityIssue,scriptWorkload} from '@/lib/script-workload';
 import {advanceSeries,newSeries,seriesProgress,type SeriesCheckpoint} from './script-batches';
 import {priorVerifiedAnswer,verifiedAnswerKey} from './verified-deliverable';
 import {findVerifiedMapping} from './verified-scoring-groups';
@@ -90,7 +90,12 @@ export const savedScoringResearchHandler:JobHandler={
   if(!automatic&&(uncertainGrouping||['generating','verifying','repairing'].includes(state.stage??''))){markUnknownAttempt(state,uncertainGrouping?'source_'+pending!.stage:state.stage!,uncertainGrouping?(pending!.stage==='classify'?pending!.classificationAttempts:pending!.verificationAttempts):state.attempts[state.stage!]??1,uncertainGrouping?state.grouping?.cursor:undefined);state.error='Explicit-budget interrupted provider outcome is uncertain. Saved evidence and any known draft are retained; this paid phase is not repeated.';await checkpoint(task,state);return state;}
   if(automatic&&uncertainGrouping){markUnknownAttempt(state,pending!.stage==='classify'?'source_judgment_grouping':'source_group_verification',pending!.stage==='classify'?pending!.classificationAttempts:pending!.verificationAttempts,state.grouping?.cursor);await checkpoint(task,state);}
   const query=String(job.params.query),wordLimit=answerWordLimit(query),enough=(ms:number)=>!context?.deadlineAt||Date.now()<context.deadlineAt-ms;
-  const save=()=>checkpoint(task,state),access=()=>requireCurrentWorkerAccess(job,AbortSignal.timeout(10000));
+  // Only concurrent siblings of this exact task may share an outstanding
+  // permission read. No grant is cached across phases or leases.
+  let reading:Promise<void>|undefined;
+  let saving=Promise.resolve();
+  const save=()=>saving=saving.then(()=>checkpoint(task,state));
+  const access=()=>reading??=Promise.resolve(requireCurrentWorkerAccess(job,AbortSignal.timeout(10000))).finally(()=>{reading=undefined;});
   // Read reports under the current grant before considering any prior work.
   // Memberships are source-only. A finished answer has stricter checks below.
   const [model,guidance,priorGroups]=await Promise.all([
@@ -122,7 +127,7 @@ export const savedScoringResearchHandler:JobHandler={
   const seriesSpec=!wordLimit?scriptWorkload(query):null;
   const system=RESPONSE_GUIDANCE+' Use saved Scoring reports as source-attributed judgments, not newly analyzed transcripts. Deliver the latest requested coaching, analysis or finished script. Existing source scores are never recalculated. No invented company policy, guarantees, results, client quotes or identities. Keep analysis concise unless a detailed report is requested. Cite evidence IDs in a short source note. Preserve the requested script length and every deliverable. Keep coverage limitations outside public-facing script.'+(wordLimit?' Entire output at most '+wordLimit+' words.':'');
   if(!state.draft&&!state.stage&&!state.unknownAttempts?.length){
-   state.answerKey=verifiedAnswerKey(job,prompt,sourceFingerprint,seriesSpec?system+" / per-script v1":system,model.modelId);
+   state.answerKey=verifiedAnswerKey(job,prompt,sourceFingerprint,seriesSpec?system+" / per-section v2":system,model.modelId);
    if(state.answerKey&&!state.usage.length){
     const prior=await priorVerifiedAnswer(supabaseAdmin(),job,state.answerKey);
     if(prior&&(!wordLimit||answerWords(prior)<=wordLimit)){
@@ -134,6 +139,8 @@ export const savedScoringResearchHandler:JobHandler={
    }
   }
   if(seriesSpec){
+   const issue=scriptCapacityIssue(seriesSpec);
+   if(issue)return {...state,error:issue};
    if(!state.series)state.series=newSeries(seriesSpec);
    if(state.series.spec.count!==seriesSpec.count||state.series.spec.minutes!==seriesSpec.minutes)return {...state,error:'Saved script series specification changed.'};
    if(state.series.items.some(r=>r.pending)){
@@ -158,7 +165,7 @@ export const savedScoringResearchHandler:JobHandler={
      await access();
      const value=await paidPhase('answer_verification',()=>generateObject({
       model,schema:z.object({supported:z.boolean(),issues:z.array(z.string()).max(8)}),
-      system:'Verify ONE assigned video, not the entire series. Check requested title, thumbnail if requested, completeness, and factual support against the supplied saved Scoring reports. Reject fabricated client quotes, client identities, invented figures, promises, misattribution of QA judgments to prospects or unsupported factual claims. Proposed advice, illustrative hypotheticals and creative wording are allowed. Timing is checked separately. Sources must be supplied identifiers. Return an empty issues list when supported.',
+      system:'Verify only the assignment against supplied saved Scoring reports. For a section check its completeness and transitions within that assignment. Only the first section needs the requested title and thumbnail. Only the last section should close the video. For an entire video check the requested title, thumbnail if requested and completeness. Check factual support in every case. Reject fabricated client quotes, client identities, invented figures, promises, misattribution of QA judgments to prospects or unsupported factual claims. Proposed advice, illustrative hypotheticals and creative wording are allowed. Timing is checked separately. Sources must be supplied identifiers. Return an empty issues list when supported.',
       prompt:stableEvidenceJson({evidence:JSON.parse(prompt),assignment,answer}),maxTokens:1000,maxRetries:0,abortSignal:AbortSignal.timeout(30000)
      }));account('script_verification',value);return value.object;
     },
@@ -166,6 +173,8 @@ export const savedScoringResearchHandler:JobHandler={
    if(result.error||state.error)return {...state,error:state.error??result.error};
    if(!result.answer)return {...state,continuation:true};
    await access();state.answer=result.answer;state.verified=true;state.stage='verified';
+   // Only the verified document needs a full copy after completion.
+   for(const row of state.series.items){delete row.parts;delete row.draft;}
    if(state.answerKey)state.answerChecksum=digest(state.answerKey+state.answer);
    await save();return state;
   }
