@@ -19,7 +19,12 @@ export function listedScriptAssignments(brief:string): WritingAssignment[] | und
   if(topics.length<2 || new Set(topics.map(t=>t.toLowerCase())).size!==topics.length)return;
   // Require an unambiguous per-item format and a spoken section. Leave
   // ordinary series, multi-minute videos and single global limits alone.
-  const headings=[...blocks[0].matchAll(/^[ \t]*(?:#{1,5}\s+)?\**([A-Z])[.)][ \t]+([^\r\n]+?)\**[ \t]*\r?$/gm)];
+  // The method may have its own lettered sections. Only interpret the
+  // output contract, never earlier examples or the later self-review rules.
+  const contract=blocks[0].split(/^(?:#{1,6}[ \t]+)?\**(?:\d+[.)][ \t]*)?(?:required[ \t]+)?output[ \t]+(?:format|structure|requirements)\b[^\r\n]*$/im).at(-1)!;
+  const itemized=contract.split(/\b(?:each|every|per)\s+(?:objection|concern|pain point)\b/i);
+  const format=(contract===blocks[0]&&itemized.length>1?itemized[1]:contract).split(/^#{1,2}\s+(?![A-Z][.)]\s)/m)[0];
+  const headings=[...format.matchAll(/^[ \t]*(?:#{1,5}\s+)?\**([A-Z])[.)][ \t]+([^\r\n]+?)\**[ \t]*\r?$/gm)];
   if(!headings.length||headings.some(([_,n,s],i)=>n!==String.fromCharCode(65+i)||s.length>80))return;
   const sections=headings.map(h=>h[2].trim());
   const spoken=sections.flatMap((s,i)=>/\bscript\b/i.test(s)?[i]:[]);

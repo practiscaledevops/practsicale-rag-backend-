@@ -62,3 +62,8 @@ it('allows later edits after a reminder but blocks any subsequent independent se
  expect(hasCurrentCallSelectionLineage(ref,[...turns,{role:'user',content:'Review the latest 7 low ticket calls.'}])).toBe(false);
  expect(transformsSelectedAnswer('Turn those into an email',turns.slice(0,2))).toBe(true);
 });
+
+it('uses the delivery contract when earlier examples and later self-review have their own letters',()=>{
+ const master='## 2. Handling framework\n### A. Start\n### B. Qualify\n### C. Listen\n### D. Isolate\n### E. Reframe\n### F. Review\n### G. Close\n## 11. OUTPUT FORMAT\n'+brief.replace('Objections:', '## 12. Quality control\n### A. Check for filler\nObjections:');
+ expect(listedScriptAssignments(master)).toEqual(items);
+});
