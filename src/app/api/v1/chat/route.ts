@@ -3,7 +3,8 @@ import {ModelRetiredError,retiredModelReason} from '@/lib/model-lifecycle';
 import {continuesCallSelection,callSelectionFiltersChanged,hasCurrentCallSelectionLineage,issueCallSelectionReference,readCallSelectionReference,type CallSelectionReference} from '@/lib/call-selection-reference';
 import {fetchPinnedCallSelection} from '@/lib/pinned-call-selection';
 import {assembleGenerationSystemPrompt} from '@/lib/generation-system-prompt';
-import {writingWorkMode} from '@/lib/work-modes';
+import {resolveEffectiveMode,writingWorkMode} from '@/lib/work-modes';
+import {referencedScript} from '@/lib/referenced-script';
 import {deliveryInstruction} from '@/lib/delivery-plan';
 import {dataStreamHeartbeat} from '@/lib/data-stream-heartbeat';
 import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
@@ -1024,7 +1025,26 @@ export async function POST(req: Request) {
         ? synthesis ? await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:!deepAnalysis && (answerWordLimit(lastUser?.content??query)??Infinity)<=300}) : {chunks:[],warning:undefined}
         : null;
       let out: OrchestrationOutput;
-      if(latestEvidence||structuredGuidance||completedEvidence){
+      // The classifier sees only a short prefix of each turn. Resolve an
+      // explicitly numbered draft before asking it for missing context.
+      const draftRef=!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
+        ? referencedScript(lastUser?.content??'',messages.slice(0,-1)) : null;
+      if(draftRef){
+        const intent=heuristicIntent(query);
+        const coaching=requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query);
+        intent.workMode=coaching?'sales_coach':requestPlan.deliverable==='writing'?writingWorkMode(query):'general';
+        intent.intentKind=coaching?'advise':requestPlan.deliverable==='writing'?'create':'analyze';
+        const resolved=resolveEffectiveMode(requestedMode,intent.workMode);
+        const allowed=allowedModes?.map(normalizeMode).filter(m=>m&&m!=='auto');
+        const mode=allowed?.length&&!allowed.includes(resolved.mode)?(allowed.includes('general')?'general':allowed[0]!):resolved.mode;
+        dataStream.writeData({type:'status',stage:'reading',label:'Reading script '+draftRef.number+' from this chat'});
+        const guidance=coaching?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:true}):null;
+        const chunks=guidance?.chunks??[];
+        const annotated=chunks.map((c,i)=>({...c,object_id:null,intelligence_class:'playbook',domain:null,rrf_score:0,lane:'playbook' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
+        out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks,annotated,intent,mode,auto:resolved.auto,lanes:[],
+          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),buildContext(chunks),guidance?.warning,draftRef.context].filter(Boolean).join('\n\n'),
+          performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
+      }else if(latestEvidence||structuredGuidance||completedEvidence){
         const intent=heuristicIntent(query);if((completedEvidence||latestEvidence)&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode=writingWorkMode(query);intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
         const selectedContext=latestEvidence?[...latestEvidence.chunks,...(selectedGuidance?.chunks??[])]:(structuredGuidance??completedGuidance)!.chunks;
         const annotated=selectedContext.map((c,i)=>({...c,object_id:null,intelligence_class:c.source_type==='document'?'playbook':'business_reality',domain:null,rrf_score:0,lane:c.source_type==='document'?'playbook' as const:'reality' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
@@ -1182,7 +1202,7 @@ export async function POST(req: Request) {
       if (performanceMetrics.length) dataStream.writeData({ type: "performance", metrics: metricEventRows(performanceMetrics) });
 
       // Ground-or-refuse: nothing retrieved (and no attached files / numbers) ⇒ refuse without a model call.
-      if (settings.features.groundOrRefuse && chunks.length === 0 && !hasAttachments && !performanceBlock && !hasLiveReports) {
+      if (settings.features.groundOrRefuse && chunks.length === 0 && !draftRef && !hasAttachments && !performanceBlock && !hasLiveReports) {
         await sourcesReady;
         dataStream.writeData({ type: "status", stage: "retrieved", label: "No matching sources", count: 0 });
         const answer = recalledScope ? REFUSAL + supplementRecalledReportScope(recalledScope, REFUSAL) : REFUSAL;
@@ -1235,7 +1255,10 @@ export async function POST(req: Request) {
       const resolvedTask=resolvedGenerationTask(lastUser?.content??query,query);
       const seed = randomUUID();
       const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
-      const deliveryContract=deliveryInstruction(lastUser?.content??query);
+      const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
+        /\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(query)&&
+        !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(lastUser?.content??query);
+      const deliveryContract=[deliveryInstruction(lastUser?.content??query),conciseThemes?'For this thematic question, read all selected reports, then start with a short synthesis. Group related concerns in a compact list with evidence references. Aim for 180–260 words unless more are needed for accuracy or specifically requested. State scope and material limitations once. Avoid an unsolicited call-by-call report.':''].filter(Boolean).join('\n');
       const system = assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
@@ -1246,7 +1269,8 @@ export async function POST(req: Request) {
         directives,attachments:hasAttachments?attachmentBlock:'',
         context:context+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
       });
-      const baseMessages = [...convertToCoreMessages(messages),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
+      const generationTurns=draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
+      const baseMessages = [...convertToCoreMessages(generationTurns),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
 
       // Generate with automatic continuation. A single model call stops at its
       // output cap (finishReason "length"); rather than delivering a clipped
@@ -1473,6 +1497,7 @@ export async function POST(req: Request) {
           text: fullText,
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
           verify: async text => {
+            if(draftRef?.quote&&!text.replace(/\s+/g,' ').includes(draftRef.quote.replace(/\s+/g,' ')))return {grounded:false,checked:true,unsupported:['Return the requested excerpt exactly as supplied in the conversation draft.']};
             const taskIssues=resolvedTaskIssues(query,text,liveReports);
             if(taskIssues.length)return {grounded:false,checked:true,unsupported:taskIssues};
             const metricIssues=payrollMetricIssues(query,text,liveReports);
