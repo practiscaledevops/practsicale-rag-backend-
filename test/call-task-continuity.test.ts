@@ -6,3 +6,17 @@ it('preserves HT/niche/count across old deliverable clarification and consolidat
 it('does not convert an unrelated script brief into an old call analysis',()=>{expect(resolveCallTaskContinuity('generate 10 video scripts about our new hiring campaign',history,options)).toBeNull();expect(resolveCallTaskContinuity(writing,[...history,{role:'user',content:'Write a welcome email for new hires'},{role:'assistant',content:'Email'}],options)).toBeNull();});
 
 it('keeps a pure call task away from Payroll while preserving explicit mixed-source planning',async()=>{const {planPayrollReports}=await import('@/lib/connectors/payroll-live');const pure=resolveCallTaskContinuity(ht,history,options);expect(planPayrollReports(pure!.query,'Asia/Karachi')).toBeNull();const mixed='Analyze client concerns from latest10HomeCarecalls and compare Payroll November2026 earnings and revenue.';expect(resolveCallTaskContinuity(ht,[{role:'user',content:mixed}],options)).toBeNull();expect(planPayrollReports(mixed,'Asia/Karachi')?.reports).toEqual(expect.arrayContaining(['payroll']));});
+
+const consolidatedTurns=[...history,{role:'user',content:ht},{role:'assistant',content:'HT concerns.'},{role:'user',content:consolidated},{role:'assistant',content:'Consolidated list.'}];
+it.each(['Make it shorter. Top 3 only, in plain English, under 65 words.','Sirf top 3 Roman Urdu mein batao','Put that in a table','Please summarize in 3 bullet points'])('preserves the signed selection intent on a conversational edit: %s',q=>{
+ const reply=resolveCallTaskContinuity(q,consolidatedTurns,options);
+ expect(reply).toMatchObject({implicitSelection:true,filter:{latest:true,latestCount:10,practiceType:'Home Care',ticketCategory:'high_ticket'}});
+ expect(requestedDeliverable(reply!.query)).toBe('analysis');
+});
+it('replays chained edits while blocking a different topic or a new brief',()=>{
+ const turns=[...consolidatedTurns,{role:'user',content:'Make it shorter. Top 3 only, in plain English, under 65 words.'},{role:'assistant',content:'An earlier recap.'}];
+ expect(resolveCallTaskContinuity('In Roman Urdu',turns,options)?.filter).toMatchObject({latestCount:10,ticketCategory:'high_ticket'});
+ expect(resolveCallTaskContinuity('Top 3 sellers in Payroll',turns,options)).toBeNull();
+ expect(resolveCallTaskContinuity('Make it shorter',[...turns,{role:'user',content:writing},{role:'assistant',content:'## Script 1 — Title'}],options)).toBeNull();
+ expect(resolveCallTaskContinuity('Make it shorter',[...turns,{role:'user',content:'Write a hiring memo'},{role:'assistant',content:'The memo.'}],options)).toBeNull();
+});

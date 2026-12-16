@@ -113,7 +113,19 @@ export function needsCallResearchJob(query:string):boolean {
 }
 
 /** Narrow implicit deliverables that can continue an active call-analysis task. */
+/** Short editing directives describe how to present the previous answer.
+ * Only consume known format/language/length terms. New subjects, time periods
+ * and source switches must pass through the full request planner. */
+export function isAnswerRefinement(query:string):boolean {
+ const task=routingIntentText(query).trim().toLowerCase();
+ if(!task||task.length>240||!/\b(shorter|shorten|short|concise|simpler|simplify|brief|summari[sz]e|rewrite|rephrase|translate|bullets?|table|english|urdu|top\s+(?:\d+|three|five)|words?|points?|mukhtasar|chota)\b/.test(task))return false;
+ const words=task.match(/[\p{L}\p{N}]+/gu)??[];
+ const vocabulary=new Set(('please just only and in a the as of to for that it this these those same your last previous answer reply list findings them concerns client pain points point blockers objections key main most important themes insights keep present put show give me make write shorter shorten short concise simpler simplify brief summarize summarise rewrite rephrase translate format into table bullets bullet plain simple easy english roman urdu top first one two three four five ten under within no more than max maximum words word sentences lines sentence line now sirf mein main karo kero batao likho isko isay mukhtasar chota kr do').split(' '));
+ return words.length>0&&words.every(word=>vocabulary.has(word)||/^\d{1,4}$/.test(word));
+}
+
 export function isCallDeliverableContinuation(query:string):boolean{
+
  const q=routingIntentText(query);
  if(/\b(?:consolidated|consolidate|combined|combine)\b[^.!?\n]{0,120}\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(q))return true;
  return /^(?:please\s+)?(?:generate|write|create|produce)(?:\s+me)?\s+(?:\d+|ten|five|three)\s+(?:complete\s+|distinct\s+|video\s+)*scripts?\b/i.test(q)&&! /\b(?:about|instead|different|for (?!\d|five|ten)|on (?!those|these))\b/i.test(q);
