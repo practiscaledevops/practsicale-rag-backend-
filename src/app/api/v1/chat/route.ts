@@ -22,6 +22,7 @@ import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
+import {savedCountAnswer} from '@/lib/jobs/saved-count-answer';
 import {completedResearchReference,completedResearchMarker,readCompletedResearch} from '@/lib/jobs/research-followup';
 import {completedResearchSources,completedGuidanceFor,scopedCompletedEvidence} from '@/lib/jobs/completed-research-sources';
 import {needsCallResearchJob} from '@/lib/request-plan';
@@ -845,6 +846,16 @@ export async function POST(req: Request) {
        if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off')throw Error('Completed call evidence is outside the current source scope.');
        const email=await requireSourcePermission(req.headers.get('x-chatbot-user-token'),'reporting.view',requestSignal,{adminOnly:true});
        completedEvidence=await readCompletedResearch(supabaseAdmin(),ctx.orgId,ctx.key.id,email,completedJobId,scope,lastUser?.content??query,requestSignal);
+       const answer=!hasAttachments&&!body.refreshSource&&savedCountAnswer(lastUser?.content??query,completedEvidence);
+       if(answer){
+        dataStream.write(formatDataStreamPart('text',answer+completedResearchMarker(completedJobId)));
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:'saved Scoring totals',mode:'call report',creative:false,
+         words:answer.split(/\s+/).length,evidenceDocuments:(completedEvidence.research.coverage as {reportsRead:number}).reportsRead,
+         evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,
+         faithfulness:'Exact counts from the same completed Scoring snapshot',warnings:[],
+         timing:{totalMs:Date.now()-startedAt,generationMs:0,qualityMs:0}});
+        return;
+       }
       }
       const latestFilter=resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       if(callTaskContinuity)Object.assign(latestFilter,callTaskContinuity.filter);
