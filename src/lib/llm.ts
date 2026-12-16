@@ -84,10 +84,10 @@ export function resolveModelId(tierOrId?: string): string {
  * admin can rotate keys from the UI without a redeploy. Async because it reads
  * the resolved key.
  */
-export function modelWithProviderKey(tierOrId:string|undefined,apiKey:string|undefined){
+export function modelWithProviderKey(tierOrId:string|undefined,apiKey:string|undefined,role?:import('./credit-recovery').ProviderRole){
  const id=resolveModelId(tierOrId);
  assertModelNotRetired(id);
- return boundModel(id.startsWith('claude')?guardSamplingParams(createAnthropic({apiKey})(id)):openAIModel(id,apiKey));
+ return boundModel(id.startsWith('claude')?guardSamplingParams(createAnthropic({apiKey})(id)):openAIModel(id,apiKey),role);
 }
 export async function getModel(tierOrId?:string){const id=resolveModelId(tierOrId);assertModelNotRetired(id);return modelWithProviderKey(id,await getProviderKey(id.startsWith('claude')?'anthropic':'openai'));}
 

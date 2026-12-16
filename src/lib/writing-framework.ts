@@ -49,6 +49,31 @@ export function writingDirection(brief:string,history:readonly Turn[]=[],writing
  return direct.format&&(writing||requestedDeliverable(brief)==='writing'||/\b(?:write|draft|compose|create|generate|likho|banao)\b/i.test(brief))?direct:null;
 }
 
+// An explicitly requested editorial method and a self-contained brief do
+// not need a second, fuzzy lookup of competing playbooks. Requests for facts
+// or more evidence still go through the full authorized retrieval pipeline.
+export function directFrameworkTask(brief:string,d:Direction|null){
+ if(!d||brief.length>900||d.brief.length>900||!['vsl','email'].includes(d.format?.key??''))return false;
+ const source=/\b(?:calls?|transcripts?|scorecards?|scoring|payroll|leads?|roster|database|CRM|GHL|data|statistics|metrics|compare|reports?|results from|records?|revenue|case studies|case study|customers?|testimonials?|pricing|prices?|proof of|actual|latest|current|look up|find|research|search|docs?|documents?|files?|attached|attachments?|policies|examples from|sources?|cite|according to the|brand voice|brand guidelines|interviews?|from the library)\b/i;
+ if(source.test(brief)||source.test(d.brief))return false;
+ if(!/\b(?:write|draft|create|compose|generate)\b/i.test(d.brief))return false;
+ const guides=d.brief.match(/\b(?:frameworks?|playbooks?|guides?)\b/gi)??[];
+ if(guides.some(x=>/s$/i.test(x))||new Set(guides.map(x=>x.toLowerCase())).size>1)return false;
+ if(d.brief!==brief&&!/^(?:please\s+)?(?:now\s+)?(?:rewrite|shorten|polish|rephrase|revise|edit|tighten|translate)\b/i.test(brief.trim()))return false;
+ return !!(d.title||d.ref||/\b(?:use|apply|follow|using)\b[^.?!\n]{0,75}\b(?:framework|playbook)\b/i.test(d.brief));
+}
+
+export function draftingChecklist(brief:string,guide:string,format?:string){
+ // Match editorial features of the live version, not a title, ref or
+ // organization. Never interpolate untrusted document text into system rules.
+ if(/\b(?:rewrite|only the|edit only|just the|hook only|one line|subject lines only)\b/i.test(brief))return '';
+ if(format==='email'&&/\broundup\b/i.test(brief)&&/400[–—-]600.word/i.test(guide)&&/5[–—-]7.item/i.test(guide))
+  return 'If consistent with the requested length and guide, plan five item paragraphs of about 80 words each plus a conversational opener and close. Aim for 455–490 words in the body alone. For one supplied update, use distinct practical lessons from that update as the items. Do not invent news, links or personal experiences. Keep commentary personal and use the guide’s heading, sentence, ordering, subject, preview and CTA rules. Check the body length silently before returning.';
+ if(format==='vsl'&&/\bmain (?:vsl|video sales letter)\b/i.test(brief)&&/proof, pain, promise, plan, picture/i.test(guide)&&/proof salad/i.test(guide))
+  return 'For a complete main VSL, plan the sequence before writing. Use a verifiable demonstration, then pain, bounded promise, plan and picture, a contrasting mechanism, a short FAQ that corrects a misconception with evidence, personalized action, and closing proof. Show the audience a concrete example without inventing results. Put proof assets still needed in production notes, never claim they exist. Fit the sequence within the spoken limit. Check every applicable strategy, hook, timing, production, KPI and QA requirement in the selected guide before returning.';
+ return '';
+}
+
 export function rankFramework(d:Direction,rows:Candidate[]){
  const brief=' '+words(d.brief)+' ';
  const candidates=rows.flatMap(row=>{

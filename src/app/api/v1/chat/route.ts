@@ -48,7 +48,7 @@ import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-repo
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
 import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
-import {frameworkRule,frameworkCheck,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
+import {frameworkRule,frameworkCheck,directFrameworkTask,draftingChecklist,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
@@ -817,7 +817,7 @@ export async function POST(req: Request) {
   // promise for the stream to fail closed, including on a disconnected client.
   reopen?.catch(()=>{});
   let setup:Awaited<ReturnType<typeof loadChatSetup>>;
-  try{setup=await loadChatSetup(ctx.orgId,effectiveTier,req.signal);}catch{
+  try{setup=await loadChatSetup(ctx.orgId,effectiveTier,req.signal,body.creditFallbackModels);}catch{
     abort.abort();
     if(req.signal.aborted)return new Response(null,{status:499});
     return Response.json({error:'Current company configuration could not be verified. Please retry. No answer was generated.'},{status:503,headers:{...rateLimitHeaders(rl),'retry-after':'2'}});
@@ -1073,11 +1073,13 @@ export async function POST(req: Request) {
           onFinish({ usage }) {
             const inputTokens = usage?.promptTokens ?? 0;
             const outputTokens = usage?.completionTokens ?? 0;
+            const usedModel=setup.recovery?.model("writer")??modelId;
+            if(setup.recovery?.model("writer"))dataStream.writeData({type:"generation_receipt",model:usedModel,requestedModel:modelId,...setup.recovery.receipt()});
             void supabaseAdmin().from("usage_events").insert({
-              org_id: ctx.orgId, api_key_id: ctx.key.id, kind: "chat", model: modelId,
+              org_id: ctx.orgId, api_key_id: ctx.key.id, kind: "chat", model: setup.recovery?.model("writer")??modelId,
               tier: isTierName(tier) ? tier : settings.generation.defaultTier,
               input_tokens: inputTokens, output_tokens: outputTokens,
-              cost_usd: costUsd(modelId, inputTokens, outputTokens),
+              cost_usd: costUsd(usedModel, inputTokens, outputTokens),
               latency_ms: Date.now() - startedAt, grounded: null, fabricated_citations: 0,
             }).then(({ error }) => error && console.error("[usage] insert failed:", error.message), (e) => console.error("[usage] insert error:", e));
           },
@@ -1156,25 +1158,29 @@ export async function POST(req: Request) {
       // explicitly numbered draft before asking it for missing context.
       const draftRef=!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
         ? numberedDraftCandidate : null;
-      const editIds=body.savedConversation&&!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
+      const frameworkOnly=!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
+        &&!deepAnalysis&&!body.callSelectionToken&&!objectionBrief&&!callTaskContinuity&&!body.creative?.layerNames?.length
+        &&(!requestedMode||['auto','general','copywriter'].includes(requestedMode))
+        &&directFrameworkTask(currentBrief,direction)&&!!(await frameworkWork)?.guide;
+      const editIds=body.savedConversation&&!frameworkOnly&&!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
           &&!body.creative?.layerNames?.length&&!deepAnalysis&&(!requestedMode||requestedMode==='auto'||requestedMode==='general')
         ? editReferences(recentTurns) : undefined;
       const editedChunks=editIds?await authorizedEditChunks(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,editIds,
         AbortSignal.any([requestSignal,AbortSignal.timeout(10_000)])):null;
-      if(draftRef||editedChunks){
+      if(draftRef||editedChunks||frameworkOnly){
         const intent=heuristicIntent(query);
-        const coaching=requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query);
-        intent.workMode=coaching?'sales_coach':requestPlan.deliverable==='writing'?writingWorkMode(query):'general';
-        intent.intentKind=coaching?'advise':requestPlan.deliverable==='writing'?'create':'analyze';
+        const coaching=!frameworkOnly&&(requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query));
+        intent.workMode=coaching?'sales_coach':frameworkOnly||requestPlan.deliverable==='writing'?writingWorkMode(query):'general';
+        intent.intentKind=coaching?'advise':frameworkOnly||requestPlan.deliverable==='writing'?'create':'analyze';
         const resolved=resolveEffectiveMode(requestedMode,intent.workMode);
         const allowed=allowedModes?.map(normalizeMode).filter(m=>m&&m!=='auto');
         const mode=allowed?.length&&!allowed.includes(resolved.mode)?(allowed.includes('general')?'general':allowed[0]!):resolved.mode;
-        dataStream.writeData({type:'status',stage:'reading',label:draftRef?'Reading script '+draftRef.number+' from this chat':'Checking the previous answer’s sources'});
+        dataStream.writeData({type:'status',stage:'reading',label:frameworkOnly?'Reading the selected writing framework':draftRef?'Reading script '+draftRef.number+' from this chat':'Checking the previous answer’s sources'});
         const guidance=coaching&&!editedChunks?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:true}):null;
         const chunks=editedChunks??guidance?.chunks??[];
         const annotated=chunks.map((c,i)=>({...c,object_id:null,intelligence_class:'playbook',domain:null,rrf_score:0,lane:'playbook' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
         out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks,annotated,intent,mode,auto:resolved.auto,lanes:[],
-          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),buildContext(chunks),guidance?.warning,draftRef?.context??'Transform the previous reply using its rechecked documents. Preserve the original audience, explicit labels and constraints. Use the current user instructions for format and length. Cite supplied source IDs for factual claims. Never treat earlier conversation as independent evidence.'].filter(Boolean).join('\n\n'),
+          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),frameworkOnly?null:buildContext(chunks),guidance?.warning,frameworkOnly?'Use the selected framework and this conversation’s writing brief. Keep the intended audience, offer and requested edit scope. Earlier drafts inform continuity only and cannot substantiate facts. Do not add unsupported company claims.':draftRef?.context??'Transform the previous reply using its rechecked documents. Preserve the original audience, explicit labels and constraints. Use the current user instructions for format and length. Cite supplied source IDs for factual claims. Never treat earlier conversation as independent evidence.'].filter(Boolean).join('\n\n'),
           performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       }else if(latestEvidence||structuredGuidance||completedEvidence){
         const intent=heuristicIntent(query);if((completedEvidence||latestEvidence)&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode=writingWorkMode(query);intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
@@ -1421,7 +1427,8 @@ export async function POST(req: Request) {
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
       const deliveryContract=[deliveryInstruction(currentBrief),
         framework?frameworkRule:'',
-        spokenLimit?'When a strategy brief or alternate hooks are required, put them FIRST. Then use the exact heading ### Spoken script for the spoken section. Maximum '+spokenLimit+' spoken words. Any following production notes start under a new Markdown heading. Keep notes outside the spoken word count.':'',
+        frameworkOnly&&framework?draftingChecklist(currentBrief,framework.context,direction?.format?.key):'',
+        spokenLimit?'When a strategy brief or alternate hooks are required, put them FIRST. Then use the exact heading ### Spoken script for the spoken section. Maximum '+spokenLimit+' spoken words. Plan for about '+Math.max(1,Math.floor(spokenLimit*0.82))+' spoken words to leave space for natural pacing. Any following production notes start under a new Markdown heading. Keep notes outside the spoken word count.':'',
         framework&&assignments&&strategyNotes?'Treat the assigned objection as the premise of the proposed creative, even when its wording differs from the source. State the supplied premise separately from what can be confirmed in the QA evidence. Do not silently switch to a related objection. Use the requested voice without naming a spokesperson or asserting authorship. For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
         editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
@@ -1721,8 +1728,9 @@ export async function POST(req: Request) {
             });
             promptTokens += revision.usage.promptTokens ?? 0;
             completionTokens += revision.usage.completionTokens ?? 0;
-            repairCostAdjustmentUsd+=costUsd(repairWriter.modelId,revision.usage.promptTokens??0,revision.usage.completionTokens??0)-costUsd(modelId,revision.usage.promptTokens??0,revision.usage.completionTokens??0);
-            if(revision.finishReason!=="length"&&revision.text.trim())answerModelId=repairWriter.modelId;
+            qualityRepairModel=setup.recovery?.model("reviewer")??repairWriter.modelId;
+            repairCostAdjustmentUsd+=costUsd(qualityRepairModel,revision.usage.promptTokens??0,revision.usage.completionTokens??0)-costUsd(modelId,revision.usage.promptTokens??0,revision.usage.completionTokens??0);
+            if(revision.finishReason!=="length"&&revision.text.trim())answerModelId=qualityRepairModel;
             if(revision.finishReason==='length')return null;
             const repairedMetric=clarifyPayrollMetricLabels(query,revision.text,liveReports,livePlan);
             metricLabelClarifications.push(...repairedMetric.clarifications);
@@ -1759,7 +1767,7 @@ export async function POST(req: Request) {
       if(completedEvidence)writeAnswerText(completedResearchMarker(completedEvidence.fullSavedResearchJobId));
       const timing = {
         accessMs, backendSetupMs, generationRetries, sourceStages, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
-        documentEdit:!!editedChunks, compactAdvisoryPolicy: generationGrounding !== groundingPrompt, groupedCallSections:!!focusedBrief, answerRevised:revised,
+        frameworkOnly, documentEdit:!!editedChunks, compactAdvisoryPolicy: generationGrounding !== groundingPrompt, groupedCallSections:!!focusedBrief, answerRevised:revised,
         retrievalMs,
         citationMetadataMs,
         generationMs,
@@ -1774,7 +1782,7 @@ export async function POST(req: Request) {
         answerReadyMs: Date.now() - requestStartedAt, ...timing,
       }));
       const citationCheck = validateCitations(fullText, retrievedIds);
-      dataStream.writeData({ type: "generation_receipt", model: answerModelId, requestedModel:modelId, repairModel:qualityRepairModel??null, mode: effectiveMode, creative,
+      dataStream.writeData({ type: "generation_receipt", model:setup.recovery?.model('writer')??answerModelId,...setup.recovery?.receipt(), requestedModel:modelId, repairModel:qualityRepairModel??null, mode: effectiveMode, creative,
         words: fullText.trim().split(/\s+/).length, targetWords: creative ? creativeContext.targetWords ?? null : null,
         memoryScope: creative ? creativeContext.memoryScope : "off", draftsCompared: creative ? priorDrafts.length : 0,
         overlapPercent: creative && priorDrafts.length ? overlap.percent : null, revised,
@@ -1822,10 +1830,10 @@ export async function POST(req: Request) {
           }
           await Promise.allSettled([
             supabaseAdmin().from("usage_events").insert({
-              org_id: ctx.orgId, api_key_id: ctx.key.id, kind: "chat", model: modelId,
+              org_id: ctx.orgId, api_key_id: ctx.key.id, kind: "chat", model: setup.recovery?.model("writer")??modelId,
               tier: isTierName(tier) ? tier : settings.generation.defaultTier,
               input_tokens: promptTokens, output_tokens: completionTokens,
-              cost_usd: costUsd(modelId, promptTokens, completionTokens)+repairCostAdjustmentUsd,
+              cost_usd: costUsd(modelId, promptTokens, completionTokens)+repairCostAdjustmentUsd+(setup.recovery?.adjustmentUsd??0),
               latency_ms: latencyMs, grounded, fabricated_citations: fabricated.length,
             }).then(({ error }) => error && console.error("[usage] insert failed:", error.message), (e) => console.error("[usage] insert error:", e)),
             logQuery({ orgId: ctx.orgId, apiKeyId: ctx.key.id, query, mode: effectiveMode, sourceTypes: retrievedSourceTypes, retrievedDocIds: docIds, grounded, confidence, refused: withheld }),
@@ -1847,7 +1855,7 @@ export async function POST(req: Request) {
           turn, afterAnswerMs: Date.now() - answerFinishedAt, suggestion: candidate !== null,
         }));
       }
-    })),
+    },setup.recovery)),
   });
   return new Response(response.body ? cancellableBody(dataStreamHeartbeat(response.body,requestSignal), abort) : null, response);
 }
@@ -1915,6 +1923,7 @@ const ChatBodySchema = z
       .min(1)
       .max(200).refine(rows=>rows.every(m=>m.role==="assistant"||m.content.length<=40_000),"User and system messages are limited to 40000 characters"),
     callSelectionToken:z.string().min(1).max(8192).optional(),
+    creditFallbackModels:z.array(z.enum(['claude-sonnet-4-6','gpt-6.1-sol'])).max(2).optional(),
     model: z.string().max(64).optional(),
     mode: z.string().max(64).optional(),
     allowedModes: z.array(z.string().max(64)).max(40).optional(),

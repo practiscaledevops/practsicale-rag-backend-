@@ -12,6 +12,7 @@
 // Demo mode or any error returns checked=false. This is NOT certification:
 // factual-answer callers must withhold an answer that could not be verified.
 
+import {currentReviewerModel} from './model-runtime';
 import { generateText } from "ai";
 import { getModel } from "@/lib/llm";
 import { generationParams } from "@/lib/models-catalog";
@@ -214,7 +215,8 @@ export async function checkFaithfulness(
       if (usage && Number.isSafeInteger(usage.promptTokens)&&usage.promptTokens>=0&&Number.isSafeInteger(usage.completionTokens)&&usage.completionTokens>=0) {
         const inputTokens = (metering?.inputTokens ?? 0) + usage.promptTokens;
         const outputTokens = (metering?.outputTokens ?? 0) + usage.completionTokens;
-        metering = { model: m.modelId, inputTokens, outputTokens, estimatedCostUsd: costUsd(m.modelId, inputTokens, outputTokens) };
+        const actual = currentReviewerModel(m.modelId);
+        metering = { model: actual, inputTokens, outputTokens, estimatedCostUsd: (metering?.estimatedCostUsd ?? 0) + costUsd(actual, usage.promptTokens, usage.completionTokens) };
       }
       const parsed = parse(text);
       if (parsed) return { ...parsed, checked: true, usage: metering };

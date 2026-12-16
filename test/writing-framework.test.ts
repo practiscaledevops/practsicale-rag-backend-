@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {rankFramework,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
+import {directFrameworkTask,draftingChecklist,rankFramework,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
 import {compositionPrompt} from '@/lib/jobs/writing-guidance';
 
 const scope={sourceTypes:[],collectionIds:[],dataSourceIds:[]};
@@ -56,5 +56,33 @@ describe('current editorial guidance',()=>{
   expect(JSON.parse(p)).toEqual({callEvidence:{count:200},writingFramework:guide});
   expect(compositionPrompt(snapshot,{chunks:[]})).toBe(snapshot);
   expect(compositionPrompt(snapshot,{chunks:[],writingFramework:{...guide,version:3}})).not.toBe(p);
+ });
+});
+
+describe('scoped framework retrieval',()=>{
+ const first='Write a main VSL for care owners. Use our saved VSL strategy and framework.';
+ const history=[{role:'user',content:first},{role:'assistant',content:'draft from this chat'}];
+ it('retains an earlier framework for an edit and switches for a new channel',()=>{
+  const revision='Rewrite only the opening hook. Keep the same audience and framework.';
+  expect(directFrameworkTask(first,writingDirection(first))).toBe(true);
+  const edit=writingDirection(revision,history);
+  expect(edit?.format?.key).toBe('vsl');
+  expect(directFrameworkTask(revision,edit)).toBe(true);
+  const email='Now write a weekly roundup email. Use our weekly roundup framework.';
+  const change=writingDirection(email,history);
+  expect(change?.format?.key).toBe('email');
+  expect(directFrameworkTask(email,change)).toBe(true);
+  expect(draftingChecklist(revision,'proof, pain, promise, plan, picture / proof salad','vsl')).toBe('');
+  expect(draftingChecklist(email,'400–600 words for the email / 5–7 items','email')).toContain('five item');
+  expect(draftingChecklist(email,'Use two items only.','email')).toBe('');
+ });
+ it('keeps retrieval for mixed evidence, ambiguous guides, and factual follow-ups',()=>{
+  for(const suffix of ['Use the last ten calls.','Consult the Payroll report.','Include current pricing.','Use the brand guidelines.','Also include our email playbook.']){
+   const query=first+' '+suffix;
+   expect(directFrameworkTask(query,writingDirection(query))).toBe(false);
+  }
+  const old=first+' Use the latest transcripts.';
+  expect(directFrameworkTask('Rewrite the hook',writingDirection('Rewrite the hook',[{role:'user',content:old}]))).toBe(false);
+  expect(directFrameworkTask('Write a simple email',writingDirection('Write a simple email'))).toBe(false);
  });
 });
