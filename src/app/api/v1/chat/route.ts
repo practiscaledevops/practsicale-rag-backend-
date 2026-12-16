@@ -1224,14 +1224,23 @@ export async function POST(req: Request) {
       // are already settled by retrieval, so model startup can overlap this read.
       const citationMetadataStartedAt = Date.now();
       let citationMetadataMs = 0;
-      const sourceDates = docIds.length
-        ? Promise.resolve(supabaseAdmin().from("documents").select("id, created_at, updated_at").eq("org_id", ctx.orgId).in("id", docIds))
-            .then(({ data }) => data ?? [], () => [])
-            .then((docs) => {
-              citationMetadataMs = Date.now() - citationMetadataStartedAt;
-              return docs;
-            })
-        : Promise.resolve([]);
+      // Retain the actual document dates from this request's scoped reads.
+      // An optional display date must never hold an already grounded reply.
+      const knownDates=out.chunks.flatMap(chunk=>chunk.documentDate
+        ?[{id:chunk.document_id,updated_at:chunk.documentDate}]:[]);
+      const knownIds=new Set(knownDates.map(row=>row.id));
+      const missingDates=docIds.filter(id=>!knownIds.has(id));
+      const sourceDates = missingDates.length
+        ? (async()=>{
+            try{
+              const lookup=supabaseAdmin().from("documents").select("id, created_at, updated_at").eq("org_id", ctx.orgId).in("id", missingDates);
+              const {data}=await (typeof lookup.abortSignal==='function'
+                ?lookup.abortSignal(AbortSignal.any([requestSignal,AbortSignal.timeout(2000)])):lookup);
+              return [...knownDates,...(data??[])];
+            }catch{return knownDates;}
+            finally{citationMetadataMs=Date.now()-citationMetadataStartedAt;}
+          })()
+        : Promise.resolve(knownDates);
       const liveReports = await liveReportsPromise;
       const retrievalMs=Date.now()-retrievalStartedAt;
       requestSignal.throwIfAborted();

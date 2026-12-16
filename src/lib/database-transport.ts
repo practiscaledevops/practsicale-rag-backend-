@@ -18,7 +18,7 @@ function abortableWait<T>(pending:Promise<T>,signal:AbortSignal,onLate?:(value:T
 const discardResponse=(response:Response)=>{void response.body?.cancel().catch(()=>{});};
 /** Bound REST fan-out through complete response bodies, not just headers.
  * No data or credentials are cached. Storage streams bypass this JSON-only pool. */
-export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch {
+export function createDatabaseFetch(limit=16,fetcher?:typeof fetch,dispatcher=databaseDispatcher):typeof fetch {
  let active=0;const waiting:{run:()=>void;signal:AbortSignal}[]=[];
  const acquire=(signal:AbortSignal):Promise<()=>void>=>{
   signal.throwIfAborted();
@@ -39,7 +39,7 @@ export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch
   const signal=AbortSignal.any([AbortSignal.timeout(30000),...(original?[original]:[])]);
   const queuedAt=Date.now();const release=await acquire(signal);const acquiredAt=Date.now();let headersAt:number|undefined;let bodyAt:number|undefined;
   try{
-   const response=await abortableWait((fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store',dispatcher:databaseDispatcher} as RequestInit & {dispatcher:Agent}),signal,discardResponse);
+   const response=await abortableWait((fetcher??globalThis.fetch)(input,{...init,signal,cache:'no-store',dispatcher} as RequestInit & {dispatcher:Agent}),signal,discardResponse);
    headersAt=Date.now();
    let bytes:ArrayBuffer;try{bytes=await abortableWait(response.arrayBuffer(),signal);}catch(error){discardResponse(response);throw error;}bodyAt=Date.now();const headers=new Headers(response.headers);
    // Native fetch has already decoded the wire representation.
@@ -92,4 +92,21 @@ export function shareScopedMetadata(fetcher:typeof fetch):typeof fetch{
   }
  };
 }
-export const databaseFetch=shareScopedMetadata(createDatabaseFetch());
+// Background bookkeeping must not occupy read slots or their underlying
+// connections. All queues are bounded. Database writes keep the original
+// deadline, request body, error propagation and single execution.
+export function routeDatabaseRequests(foreground:typeof fetch,accountReads:typeof fetch,bookkeeping:typeof fetch):typeof fetch{
+ return (input,init)=>{
+  const url=new URL(input instanceof Request?input.url:String(input));
+  const method=(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase();
+  if(method==='GET'&&['/auth/v1/user','/rest/v1/profiles','/rest/v1/admin_users'].includes(url.pathname))return accountReads(input,init);
+  if(method==='POST'&&['/rest/v1/usage_events','/rest/v1/query_log','/rest/v1/chunk_retrievals'].includes(url.pathname))return bookkeeping(input,init);
+  return foreground(input,init);
+ };
+}
+function dedicatedPool(limit:number,connections:number){
+ return createDatabaseFetch(limit,undefined,new Agent({connections,allowH2:true,maxConcurrentStreams:limit,pipelining:1}));
+}
+export const databaseFetch=shareScopedMetadata(routeDatabaseRequests(
+ dedicatedPool(16,4),dedicatedPool(6,2),dedicatedPool(12,4)
+));

@@ -5,6 +5,8 @@ import { embed } from "./embeddings";
 import type { ScopeFilters } from "./auth/scope";
 
 export interface RetrievedChunk {
+  /** Display-only date loaded with this authorized document snapshot. */
+  documentDate?: string | null;
   id: string;
   content: string;
   metadata: Record<string, unknown>;

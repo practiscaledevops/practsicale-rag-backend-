@@ -39,7 +39,7 @@ export async function authorizedEditChunks(db:SupabaseClient,orgId:string,scope:
    const src=row.source_record,obj=row.object_record;
    if(row.data_source_id&&(!src||src.org_id!==orgId||src.id!==row.data_source_id||src.is_active!==true||src.source_type!=='document'))return null;
    if(row.object_id&&(!obj||obj.org_id!==orgId||obj.id!==row.object_id||!eligibleKnowledge(obj)))return null;
-   chunks.push({id:s.id,parent_id:null,document_id:s.document_id,source_type:'document',
+   chunks.push({id:s.id,documentDate:s.documents.updated_at??s.documents.created_at,parent_id:null,document_id:s.document_id,source_type:'document',
     content:'Source: '+s.documents.title+'\n'+(obj?evidenceLabel(obj):'Unclassified document, no approval implied.')+'\n'+s.content,
     metadata:{title:s.documents.title,intelligence_class:row.intelligence_class,internal_validation:obj?.internal_validation}});
   }

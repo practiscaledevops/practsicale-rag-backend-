@@ -70,3 +70,17 @@ it('shares bounded saved lookups but a cancelled owner never cancels a peer or c
  expect(await (await b).json()).toEqual({answer:'verified'});
  const next=read(url);expect(fetcher).toHaveBeenCalledTimes(2);release(new Response(null,{status:403}));expect((await next).status).toBe(403);
 });
+
+import {routeDatabaseRequests} from '@/lib/database-transport';
+it('holds bookkeeping back without blocking a source grant or a scoped read, and never replays a write',async()=>{
+ let release!:()=>void;const busy=new Promise<void>(r=>release=r);
+ const log=vi.fn(async()=>{await busy;return Response.json({written:true})});
+ const content=vi.fn(async()=>Response.json({content:true}));
+ const account=vi.fn(async()=>Response.json({allowed:true}));
+ const dispatch=routeDatabaseRequests(createDatabaseFetch(1,content),createDatabaseFetch(1,account),createDatabaseFetch(1,log));
+ const base='https://example.invalid/rest/v1/';
+ const writes=['usage_events','query_log','chunk_retrievals'].map(table=>dispatch(base+table,{method:'POST',body:table}));
+ await Promise.all([dispatch(base+'admin_users'),dispatch(base+'profiles'),dispatch(base+'documents')]);
+ expect(account).toHaveBeenCalledTimes(2);expect(content).toHaveBeenCalledTimes(1);expect(log).toHaveBeenCalledTimes(1);
+ release();await Promise.all(writes);expect(log).toHaveBeenCalledTimes(3);
+});

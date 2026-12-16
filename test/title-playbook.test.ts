@@ -20,7 +20,7 @@ it('opens only the uniquely named indexed document with the right source classif
  const q='Using the company document “'+title+'”, give a useful tip.';
  const db=()=>fixture({intelligence_class:'business_reality'}).db as any;
  const out=await loadTitlePlaybook(db(),'org',q,scope,true);
- expect(out?.chunks[0].metadata.evidence_class).toBe('business_reality');
+ expect(out?.chunks[0].documentDate).toBe('stamp');expect(out?.chunks[0].metadata.evidence_class).toBe('business_reality');
  expect(await loadTitlePlaybook(db(),'org',q,scope,false)).toBeNull();
  expect(await loadTitlePlaybook(db(),'org',q+' Compare with payroll.',scope,true)).toBeNull();
  expect(await loadTitlePlaybook(db(),'org',q,{...scope,collectionIds:['limit']},true)).toBeNull();
