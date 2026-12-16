@@ -37,6 +37,7 @@ import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
+import {listedScriptAssignments} from '@/lib/assigned-scripts';
 import {priorObjectionBrief,objectionDelivery,OBJECTION_TASK} from '@/lib/objection-writing';
 import {transformsSelectedAnswer,requestedSelectionSize} from '@/lib/call-selection-reference';
 import {planBusinessSources} from "@/lib/connectors/business-source-plan";
@@ -491,7 +492,8 @@ export async function POST(req: Request) {
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
-  const scriptSpec=scriptWorkload(objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query);
+  const assignments=objectionBrief&&!answerWordLimit(objectionBrief)?listedScriptAssignments(objectionBrief):undefined;
+  const scriptSpec=assignments?{count:assignments.length,minutes:0}:scriptWorkload(objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query);
   const deliveryIssue=scriptSpec&&scriptCapacityIssue(scriptSpec);
   if(deliveryIssue)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){
    stream.write(formatDataStreamPart('text',deliveryIssue));
@@ -1394,13 +1396,13 @@ export async function POST(req: Request) {
       const focusedBrief=conciseThemes&&latestSavedEvidence&&latestEvidence&&settings.features.groundOrRefuse&&settings.features.faithfulnessCheck&&!hasAttachments&&!creative&&!liveSection&&!performanceSection&&latestSavedEvidence.projection?.profile==='focused_concerns_coaching'
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
-      const deliveryContract=[deliveryInstruction(currentBrief),objectionBrief?objectionDelivery(objectionBrief):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
+      const deliveryContract=[deliveryInstruction(currentBrief),objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const system = assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
         reasoningOrder:out.fallback?'':REASONING_ORDER_INSTRUCTION,
         delivery:deliveryContract,length:lengthInstruction,
-        requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:resolvedTask.latestRequest,resolvedRequest:resolvedTask.resolvedRequest}),
+        requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:objectionBrief?query:resolvedTask.latestRequest,resolvedRequest:objectionBrief?query:resolvedTask.resolvedRequest}),
         creative:creative?creativeInstruction(prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history),seed):'',
         directives,attachments:hasAttachments?attachmentBlock:'',
         context:generationEvidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
@@ -1450,7 +1452,7 @@ export async function POST(req: Request) {
         const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
         let usage:FaithfulnessVerdict['usage'];
         seriesResult=await writeScriptSeries({
-          spec:series,signal:requestSignal,deadline,progress,
+          spec:series,assignments,signal:requestSignal,deadline,progress,
           generate:async(instruction,limit,signal)=>{
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
               model:resolvedModel,system,messages:[...baseMessages,{role:'user',content:instruction}],
@@ -1464,6 +1466,7 @@ export async function POST(req: Request) {
           },
           issues:text=>[
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
+            ...(assignments&&latestSavedEvidence&&!validateCitations(text,latestSavedEvidence.chunks.map(c=>c.id)).valid.length?['Include the matching full saved Scoring citation in evidence notes. If the topic is user-supplied only, explicitly distinguish it from the nearest actual observation and cite only that observation.']:[]),
             ...resolvedTaskIssues(query,text,liveReports),...payrollMetricIssues(query,text,liveReports),
           ],
           verify:async(text,signal,assignment)=>{
@@ -1472,7 +1475,7 @@ export async function POST(req: Request) {
               onRetry:()=>progress('Rechecking a script after a temporary interruption'),
               verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
-                {question:query+'\nCurrent assignment only: '+assignment, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'},resolvedVerifierModel),
+                {question:query+'\nCurrent assignment only: '+assignment, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(verdict?.usage){
               const u=verdict.usage;

@@ -1,4 +1,4 @@
-import {isObjectionBrief,OBJECTION_TASK} from './objection-writing';
+import {isObjectionBrief,OBJECTION_TASK,priorObjectionBrief} from './objection-writing';
 import {isCallDeliverableContinuation,isAnswerRefinement} from './request-plan';
 import {isSelectedPayrollCoverage} from './connectors/selected-payroll-intent';
 import {requestedDeliverable,latestCallCount} from './request-plan';
@@ -36,6 +36,7 @@ export function transformsSelectedAnswer(task:string,history:readonly {role:stri
   const prior=selectionScopeIntent(turn.content);
   if(isSelectedPayrollCoverage(turn.content))continue;
   if(other.test(prior))return false;
+  if(isObjectionBrief(turn.content))continue;
   if(continuesCallSelection(turn.content)||parseCallReviewFilter(prior).latest)return true;
   if(!linked(prior)&&!isAnswerRefinement(prior)&&!isCallDeliverableContinuation(prior))return false;
  }
@@ -58,7 +59,10 @@ export function hasCurrentCallSelectionLineage(reference:CallSelectionReference,
  // Duplicate identical requests without a unique signed turn timestamp cannot
  // be rebound to the newest occurrence; require an explicit fresh selection.
  if(matches.length!==1)return false;
- for(const turn of users.slice(matches[0]+1)){
+ for(let i=matches[0]+1;i<users.length;i++){
+  const turn=users[i];
+  // A verbatim reminder of the signed source after a brief is not a new search.
+  if(i===matches[0]+2&&priorObjectionBrief(turn.content,users.slice(matches[0],i+1))===users[i-1].content)continue;
   const q=selectionScopeIntent(turn.content);
   const requested=requestedSelectionSize(turn.content);
   if(requested!==undefined&&requested!==reference.ids.length)return false;

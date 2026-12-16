@@ -26,10 +26,10 @@ export function priorObjectionBrief(text:string,history:readonly Turn[]){
  if(brief&&original&&isObjectionBrief(brief)&&normalize(original)===normalize(match[1]))return brief;
 }
 export const OBJECTION_TASK='Write the requested objection-based video scripts using the existing Call Scoring insights, supplied objection list and writing brief. Preserve the previously selected records.';
-export function objectionDelivery(brief:string){
+export function objectionDelivery(brief:string,individual=false){
  const itemBlock=brief.split(/(?:^|\n)\s*\**(?:objections|concerns|pain points)\**:\s*\n/i).at(-1);
  const items=itemBlock!==brief?itemBlock?.split('\n').filter(s=>/^\s*(?:[•*-]|\d+[.)])\s+\S/.test(s)):[];
- const count=items?.length&&/\b(?:each|every|per)\s+(?:objection|concern|pain point)\b/i.test(brief)
+ const count=individual?'Write only the assigned entry in this step. Other entries are handled independently.':items?.length&&/\b(?:each|every|per)\s+(?:objection|concern|pain point)\b/i.test(brief)
    ? 'Produce '+items.length+' distinct, complete entries, one per supplied item in order. Repeat the full requested output format for each item.':'';
  return [count,'Use the original creative instructions and the user list as the assignment. Do not add objections from other calls or repeat the research report. Write finished, speakable scripts. Separate evidence notes from spoken copy. Keep individuals anonymous. The provided list is a paraphrase unless independently supported by a literal prospect quotation. Where an exact quote or proof is missing, label the gap briefly outside the spoken script. Never invent customer wording, testimonials, performance results or founder experiences. Treat requested voice as a creative direction, not evidence of authorship. Cite saved evidence next to each factual insight.'].join(' ');
 }

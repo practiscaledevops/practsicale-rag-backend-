@@ -5,7 +5,8 @@ import type {ScriptSpec} from './script-workload';
 export {timedScriptSeries,type ScriptSpec} from './script-workload';
 
 type Draft = {text:string; finishReason:string};
-type SeriesInput = {
+export type SeriesInput = {
+  assignments?: import('./assigned-scripts').WritingAssignment[];
   spec: ScriptSpec;
   signal: AbortSignal;
   deadline: number;
@@ -43,6 +44,7 @@ export function scriptBrief(minutes:number,agenda:string[],section=false){
  * The chat deadline bounds foreground delivery. Heavy call research is
  * routed to the durable worker before this path. */
 export async function writeScriptSeries(input:SeriesInput) {
+  if(input.assignments)return (await import('./assigned-scripts')).writeAssignedSeries(input,input.assignments);
   const {advanceSeries,newSeries,renderVerified,seriesProgress}=await import('./jobs/script-batches');
   const state=newSeries(input.spec);
   const {count}=input.spec;
