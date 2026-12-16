@@ -17,7 +17,7 @@ function continuing(query:string):boolean{
  const relativeSource=/\b(compare|analy[sz]e|show|count|report|fetch|use|read)\b/i.test(query)&&/\b(?:last|this|past|previous|next)\s+(?:\d+\s+)?(?:days?|weeks?|months?|years?|hours?)\b/i.test(query)&&!plannedFuture;
  if(changedScope.test(scopeQuery)||relativeSource)return false;
  const anchored=/\b(it|that|this|same|these|those|above|previous|earlier|completed|saved)\b/i.test(query);
- const edit=/\b(rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
+ const edit=/\b(write|draft|generate|create|produce|compose|rewrite|revise|shorten|expand|translate|polish|warmer|tone|voice[ -]?note|make|turn)\b/i.test(query);
  const analysis=/\b(which|how many|why|show|explain|support|evidence|compare|analy[sz]e|analysis|coach|coaching|recommend|actions?|plan|correct|clarify|interpret|means?|denominator)\b/i.test(query);
  const question=/^\s*(?:do|does|did|is|are|can|could|would|should|what)\b/i.test(query);
  return !!scriptOrdinal(query)||anchored&&(edit||analysis||question)||/^(?:shorten|expand|polish)(?:\s+(?:please|more|further))?[.!? ]*$/i.test(query.trim());

@@ -22,6 +22,7 @@ import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
 import {verificationTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
+import {seriesSource} from '@/lib/jobs/series-source';
 import {exactScriptMetadata} from '@/lib/jobs/script-followup';
 import {savedCountAnswer} from '@/lib/jobs/saved-count-answer';
 import {completedResearchReference,completedResearchMarker,readCompletedResearch} from '@/lib/jobs/research-followup';
@@ -477,9 +478,10 @@ export async function POST(req: Request) {
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
-  if(needsCallResearchJob(query,!requestedSameCalls&&!callTaskContinuity&&!selectedEdit&&!body.callSelectionToken)&&!completedJobId&&!selectedPayrollCheck)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
+  const followupSeries=completedJobId&&!hasAttachments&&!body.refreshSource&&seriesSource(lastUser?.content??query,callHistory);
+  if((followupSeries||needsCallResearchJob(query,!requestedSameCalls&&!callTaskContinuity&&!selectedEdit&&!body.callSelectionToken)&&!completedJobId)&&!selectedPayrollCheck)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){
    stream.write(formatDataStreamPart('text','This request runs in the saved background workflow. Your original brief, call filters and requested deliverable are preserved. It prepares the authorized selection and starts automatically; progress appears below your latest message and in the Agents panel, and the finished result is added to this chat.'));
-   stream.writeData({type:'research_job_offer',query,title:'Analyze calls and create requested deliverable'});
+   stream.writeData({type:'research_job_offer',query:followupSeries?lastUser?.content??query:query,title:'Analyze calls and create requested deliverable'});
    stream.writeData({type:'generation_receipt',model:'none',engine:'background request planner',mode:'background workflow',creative:false,faithfulness:'No source analysis or paid generation has started'});
   }});
   // Exact business reports bypass prompt/model setup and all paid retrieval.
