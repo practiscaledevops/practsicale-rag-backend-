@@ -17,8 +17,9 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
   const run=async(email:string)=>{
    // Share the authorized aggregate only while it is in flight. Select named
    // teams per caller. A query requiring other records keeps the full path.
+   const requestedDetails=query.replace(/\b(?:no|omit|without|exclude|avoid)\s+(?:client|prospect)\s+names?\b/gi,'');
    if(report==='performance'&&!combinedActivityEvidence&&/\bteam\s+(?!(?:using|show|performance|leader|with|and|on|in|by|for|based|from|is|has|of)\b)[a-z]/i.test(query)&&/\bshow[\s-]?(?:ups?|rate)\b/i.test(query)
-      &&!/\b(?:setters?|consultants?|individuals?|all teams|company.wide|clients?|prospects?|dials?|appointments?|bookings?|booked|closings?)\b/i.test(query)){
+      &&!/\b(?:setters?|consultants?|individuals?|all teams|company.wide|clients?|prospects?|dials?|appointments?|bookings?|booked|closings?)\b/i.test(requestedDetails)){
     const key=createHash('sha256').update(JSON.stringify(['team-metrics-v1',process.env.PAYROLL_BRIDGE_KEY,email,report,plan.from,plan.through])).digest('hex');
     const compact=await inFlightRead('report:'+key,signal,()=>sharedSourceRead(key,AbortSignal.timeout(25000),async readSignal=>{
      const raw=await readLivePayroll(report,email,plan.from,plan.through,readSignal);

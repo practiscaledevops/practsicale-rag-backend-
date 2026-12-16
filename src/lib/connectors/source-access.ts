@@ -12,7 +12,17 @@ class SourceAccessError extends Error {constructor(readonly code:string,denied=f
 // Only identical HTTP reads in the same session overlap. No stored grants.
 function sessionRead(session:string,target:string,headers:Record<string,string>,signal:AbortSignal,stage:string){
  const key=createHash('sha256').update(JSON.stringify([session,target,headers,stage])).digest('hex');
- return inFlightRead('session-read:'+key,signal,()=>read(target,headers,AbortSignal.timeout(12000),stage));
+ return inFlightRead('session-read:'+key,signal,()=>readCurrent(target,headers,stage));
+}
+// A timed-out GET can be retried once within the caller's deadline. Denials,
+ // invalid profiles and missing roles always fail closed without a retry.
+async function readCurrent(target:string,headers:Record<string,string>,stage:string){
+ const first=AbortSignal.timeout(8500);
+ try{return await read(target,headers,first,stage);}
+ catch(error){
+  if(!first.aborted||error instanceof SourceAccessError)throw error;
+  return read(target,headers,AbortSignal.timeout(10500),stage);
+ }
 }
 async function read(target:string,headers:Record<string,string>,signal:AbortSignal,stage='source_read'){
  const response=await databaseFetch(target,{headers,signal,cache:'no-store',redirect:'error'});
@@ -22,9 +32,9 @@ async function read(target:string,headers:Record<string,string>,signal:AbortSign
 async function verifiedSource(token:string|null,signal:AbortSignal){
  const url=process.env.CHATBOT_AUTH_URL,anon=process.env.CHATBOT_AUTH_PUBLISHABLE_KEY;
  if(!token)throw new SourceAccessError('source_token_missing');if(token.length>12000)throw new SourceAccessError('source_token_invalid');if(!url||!anon||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url))throw new SourceAccessError('source_auth_config');
- const deadline=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
+ const deadline=AbortSignal.any([signal,AbortSignal.timeout(20000)]);
  const headers={apikey:anon,Authorization:'Bearer '+token};
- const user=z.object({id:z.string().uuid(),email:z.string().email(),email_confirmed_at:z.string().min(1)}).parse(await inFlightRead('source-user:'+createHash('sha256').update(JSON.stringify([url,anon,token])).digest('hex'),deadline,()=>read(url+'/auth/v1/user',headers,AbortSignal.timeout(12000),'source_user')));
+ const user=z.object({id:z.string().uuid(),email:z.string().email(),email_confirmed_at:z.string().min(1)}).parse(await inFlightRead('source-user:'+createHash('sha256').update(JSON.stringify([url,anon,token])).digest('hex'),deadline,()=>readCurrent(url+'/auth/v1/user',headers,'source_user')));
  const aliases=z.record(z.string().uuid(),z.string().email()).parse(JSON.parse(process.env.SOURCE_ACCOUNT_ALIASES??'{}'));
  return {email:(aliases[user.id]??user.email).trim().toLowerCase(),user,headers,url};
 }
@@ -40,7 +50,7 @@ export async function requireSourceIdentity(token:string|null,signal:AbortSignal
 }
 export async function requireSourcePermissionIdentity(token:string|null,permission:Permission|Permission[],signal:AbortSignal,options?:{adminOnly:boolean}):Promise<{email:string;userId:string}>{
  const key=process.env.PAYROLL_REPORTS_SERVER_KEY;if(!key)throw new SourceAccessError('payroll_key_missing');
- const deadline=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
+ const deadline=AbortSignal.any([signal,AbortSignal.timeout(20000)]);
  const identity=await verifiedSource(token,deadline),sourceEmail=identity.email;
  const headers={apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})};
  const query=new URLSearchParams({select:'role,role_id,active,admin_roles!admin_users_role_id_fkey(permissions)',email:'eq.'+sourceEmail,limit:'2'});
@@ -72,7 +82,7 @@ export async function requireWorkerSourcePermission(email:string,permission:Perm
  * hide another authorized report. The source gateway also checks each read. */
 export async function requireSourceReportGrants(token:string|null,signal:AbortSignal){
  const key=process.env.PAYROLL_REPORTS_SERVER_KEY;if(!key)throw new SourceAccessError('payroll_key_missing');
- const deadline=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
+ const deadline=AbortSignal.any([signal,AbortSignal.timeout(20000)]);
  const identity=await verifiedSource(token,deadline);
  const query=new URLSearchParams({select:'role,role_id,active,admin_roles!admin_users_role_id_fkey(permissions)',email:'eq.'+identity.email,limit:'2'});
  const headers={apikey:key,...(key.startsWith('eyJ')?{Authorization:'Bearer '+key}:{})};

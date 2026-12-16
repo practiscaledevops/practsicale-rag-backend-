@@ -1,3 +1,4 @@
+import {inFlightRead} from '@/lib/connectors/inflight-read';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {ScopeFilters} from '@/lib/auth/scope';
 import type {KnowledgeScopeDef} from '@/lib/knowledge-scopes';
@@ -26,18 +27,16 @@ export async function completedResearchSources(db:SupabaseClient,orgId:string,sc
  const omitted='Some saved source references are unavailable, inactive or outside the current scope. Their citations and guidance were omitted; no fresh source was substituted.';
  if(!candidates.length)return{chunks:[] as RetrievedChunk[],focused,warning:warnings.join(' ')||undefined};
  try{
-  let q=db.from('chunks').select('id,org_id,document_id,data_source_id,source_type,object_id,intelligence_class,documents!inner(id,org_id,source_type,data_source_id)').eq('org_id',orgId).eq('documents.org_id',orgId).in('id',candidates.map(c=>c.id));
-  if(scope.sourceTypes.length)q=q.in('source_type',scope.sourceTypes).in('documents.source_type',scope.sourceTypes);
-  if(scope.dataSourceIds.length)q=q.in('data_source_id',scope.dataSourceIds);
-  if(scope.collectionIds.length)q=q.overlaps('collection_ids',scope.collectionIds);
-  const result=await q.limit(16).abortSignal(signal);if(result.error)throw Error('metadata unavailable');
-  const rows=(result.data??[]) as unknown as Record<string,any>[];
-  const sourceIds=[...new Set(rows.map(r=>r.data_source_id).filter((id):id is string=>typeof id==='string'))];
-  const objectIds=[...new Set(rows.map(r=>r.object_id).filter((id):id is string=>typeof id==='string'))];
-  const [sources,objects]=await Promise.all([
-   sourceIds.length?db.from('data_sources').select('id,org_id,is_active,source_type').eq('org_id',orgId).in('id',sourceIds).limit(16).abortSignal(signal):Promise.resolve({data:[],error:null}),
-   objectIds.length?db.from('knowledge_objects').select('id,org_id,status,internal_validation,effective_from,effective_until,intelligence_class').eq('org_id',orgId).in('id',objectIds).limit(16).abortSignal(signal):Promise.resolve({data:[],error:null}),
-  ]);if(sources.error||objects.error)throw Error('source eligibility unavailable');
+  // Resolve the document, data source and object in one consistent snapshot.
+  // Only the exact org, scope and reference ids share a pending metadata read.
+  const args={p_org_id:orgId,p_ids:candidates.map(c=>c.id).sort(),p_source_types:scope.sourceTypes,p_data_source_ids:scope.dataSourceIds,p_collections:scope.collectionIds};
+  const rows=await inFlightRead('research-references:'+JSON.stringify(args),signal,async()=>{
+   const result=await db.rpc('read_research_references',args).abortSignal(AbortSignal.timeout(18000));
+   if(result.error||!Array.isArray(result.data)||result.data.length>16)throw Error('metadata unavailable');
+   return result.data as Record<string,any>[];
+  });
+  const sources={data:rows.map(r=>r.source_record).filter(Boolean)};
+  const objects={data:rows.map(r=>r.object_record).filter(Boolean)};
   const lanes=knowledge.retrieval.lanes;
   const classes=lanes?Object.keys(lanes).flatMap(lane=>LANE_CLASS[lane as Lane]??[]):[...LANE_CLASS.reality,...LANE_CLASS.learning,...LANE_CLASS.playbook,...LANE_CLASS.platform];
   if(knowledge.retrieval.raw==='always')classes.push('raw_archive');

@@ -11,7 +11,7 @@ function database(options:{rows?:any[];active?:boolean;objectStatus?:string;erro
  const calls:any[]=[];
  const rows=options.rows??[row(call),row(guide,'document')];
  const data:any={chunks:rows,data_sources:['call_score','document'].map(type=>({id:'source-'+type,org_id:'org',source_type:type,is_active:options.active!==false})),knowledge_objects:[{id:'object',org_id:'org',status:options.objectStatus??'active',internal_validation:'validated',effective_from:null,effective_until:null}]};
- return{calls,db:{from:(table:string)=>{const request={table,operations:[] as any[]};calls.push(request);const q:any={};for(const op of ['select','eq','in','overlaps','limit','abortSignal'])q[op]=(...args:any[])=>{request.operations.push([op,...args]);return q;};q.then=(resolve:any)=>Promise.resolve({data:data[table],error:options.error?{message:'unavailable'}:null}).then(resolve);return q;}} as any};
+ return {calls,db:{rpc:(name:string,args:any)=>{calls.push({name,args});return {abortSignal:async()=>({data:rows.map(r=>({...r,source_record:data.data_sources.find((x:any)=>x.id===r.data_source_id),object_record:data.knowledge_objects.find((x:any)=>x.id===r.object_id)})),error:options.error?{message:'unavailable'}:null})};}} as any};
 }
 it('registers real current-scoped source IDs and uses whole historical guidance without fresh search for edits',async()=>{
  const {db,calls}=database(),saved=evidence();const resolved=await completedResearchSources(db,'org',scope,knowledgeScopeDef('all'),saved,AbortSignal.timeout(5000));
@@ -21,7 +21,7 @@ it('registers real current-scoped source IDs and uses whole historical guidance 
  expect(context.chunks[0].document_id).toBe('actual-doc-'+call);expect(context.chunks[0].document_id).not.toBe('transcript-doc');
  expect(context.chunks[0].metadata.evidence_basis).toBe('completed_job_snapshot');
  expect(validateCitations('Source ['+call+'] and guidance ['+guide+'] and [fake-id]',context.chunks.map(c=>c.id))).toEqual({valid:[call,guide],fabricated:['fake-id']});
- expect(calls).toHaveLength(3);expect(calls.every(c=>c.operations.some((op:any[])=>op[0]==='eq'&&op[1]==='org_id'&&op[2]==='org'))).toBe(true);
+ expect(calls).toEqual([{name:'read_research_references',args:{p_org_id:'org',p_ids:[call,guide],p_source_types:[],p_data_source_ids:[],p_collections:[]}}]);
 });
 it('keeps fresh guidance for substantive analysis while registering saved focus evidence',async()=>{
  const {db}=database();const resolved=await completedResearchSources(db,'org',scope,knowledgeScopeDef('all'),evidence(false),AbortSignal.timeout(5000));
@@ -40,8 +40,8 @@ it('omits ineligible guidance from both registered chunks and nested saved evide
 });
 it('applies current type, source and collection scope within the bounded lookup and refuses missing references',async()=>{
  const {db,calls}=database({rows:[]});await expect(completedResearchSources(db,'org',{sourceTypes:['call_score'],dataSourceIds:['source-call_score'],collectionIds:['collection']},knowledgeScopeDef('all'),evidence(),AbortSignal.timeout(5000))).rejects.toThrow();
- expect(calls[0].operations).toContainEqual(['in','source_type',['call_score']]);expect(calls[0].operations).toContainEqual(['in','data_source_id',['source-call_score']]);expect(calls[0].operations).toContainEqual(['overlaps','collection_ids',['collection']]);
- expect(calls[0].operations).toContainEqual(['limit',16]);
+ expect(calls[0].args).toMatchObject({p_org_id:'org',p_source_types:['call_score'],p_data_source_ids:['source-call_score'],p_collections:['collection']});
+ expect(calls[0].args.p_ids.length).toBeLessThanOrEqual(16);
 });
 it('does no source query for a legacy snapshot without explicit saved reference IDs',async()=>{
  const {db,calls}=database();const resolved=await completedResearchSources(db,'org',scope,knowledgeScopeDef('all'),{fullSavedResearchJobId:'legacy',research:{}},AbortSignal.timeout(5000));

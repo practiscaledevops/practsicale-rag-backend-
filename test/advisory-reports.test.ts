@@ -97,7 +97,7 @@ it('shares live aggregate work across different team prompts but selects and aut
  m.identity.mockImplementation(async(token:string)=>({email:'same@example.test',permissions:token==='allowed'?['reporting.view']:[]}));
  m.read.mockImplementation(async(report:string)=>{await new Promise(r=>setImmediate(r));return {report,data:{teams:[{label:'Team North',showed:7,happened:15},{label:'Team South',showed:3,happened:10}],sales:['private']}};});
  const run=(name:string,token='allowed')=>readAdvisoryReports('Coach Team '+name+' using November show rate',{...plan,reports:['performance']},token,signal());
- const [north,south,denied]=await Promise.all([run('North'),run('South'),run('South','denied')]);
+ const [north,south,denied]=await Promise.all([run('North'),run('South. No client names.'),run('South','denied')]);
  expect(m.identity).toHaveBeenCalledTimes(3);expect(m.read).toHaveBeenCalledOnce();
  expect(north[0].result?.data).toMatchObject({teams:[{label:'Team North',showed:7,happened:15}]});
  expect(south[0].result?.data).toMatchObject({teams:[{label:'Team South',showed:3,happened:10}]});
