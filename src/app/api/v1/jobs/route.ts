@@ -1,5 +1,4 @@
-import {digest} from '@/lib/jobs/historical/schema';
-import {stableEvidenceJson} from '@/lib/jobs/stable-evidence';
+import {researchContextHash} from '@/lib/jobs/verified-deliverable';
 import {researchEvidenceMode} from '@/lib/jobs/research-source-policy';
 import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import {needsCallResearchJob,planCompanyRequest,clarificationWithOptions} from '@/lib/request-plan';
@@ -128,9 +127,7 @@ export async function POST(req: Request) {
     planningPhase='job_create';
     // Keep prior turns out of storage. Only standalone requests can match
     // another chat. Contextual follow-ups must match the same thread and turns.
-    const priorTurns=[...(body.history??[])];
-    if(priorTurns.at(-1)?.role==='user'&&priorTurns.at(-1)?.content.trim()===body.query.trim())priorTurns.pop();
-    const contextHash=digest(stableEvidenceJson(priorTurns.length?[body.conversationId,priorTurns]:[]));
+    const contextHash=researchContextHash(body.query,body.conversationId,body.history);
     const selectedCalls=roster.documentIds.map(documentId=>({documentId,card:roster.scorecardByDocument!.get(documentId)}));
     const job=await createJob({orgId:ctx.orgId,type:'call_research',title:'Call research — '+plan.deliverable,params:{query:body.query,conversationId:body.conversationId,originTurnId:body.originTurnId,timeZone,scope:scopeFilters(ctx.key),selectedCalls,selectedCallCount:selectedCalls.length,evidenceMode,selectionFilter,contextHash,budgetMode:body.budgetMode,maxBudgetUsd:body.maxBudgetUsd,requesterEmail:email,requesterUserId:identity.userId,requestId:body.requestId,apiKeyId:ctx.key.id,selectionLimitation,selection:roster.selectionStats},deadlineMinutes:7*24*60});
     try{planningPhase='job_plan';const count=await planJob(job);planningPhase='job_dispatch';await dispatchJob(job,{budgetMs:KICK_BUDGET_MS});return Response.json({job:{id:job.id,title:job.title,status:'running',total_tasks:count}},{status:201});}catch(e){await supabaseAdmin().from('jobs').update({status:'failed',error:'Planning or dispatch failed',finished_at:new Date().toISOString()}).eq('id',job.id).eq('org_id',ctx.orgId);throw e;}

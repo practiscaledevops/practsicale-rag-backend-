@@ -1,5 +1,5 @@
 import {it,expect,vi} from 'vitest';
-import {verifiedAnswerKey,priorVerifiedAnswer} from '@/lib/jobs/verified-deliverable';
+import {verifiedAnswerKey,priorVerifiedAnswer,RESEARCH_ACK,researchContextHash} from '@/lib/jobs/verified-deliverable';
 import {digest} from '@/lib/jobs/historical/schema';
 import {savedGroupingStep,savedJudgmentId} from '@/lib/jobs/saved-scoring-grouping';
 
@@ -36,4 +36,15 @@ it('expands short member references before verification and persistence',async()
  },verify});
  expect(verify).toHaveBeenCalledWith(expect.objectContaining({proposal:expect.objectContaining({groups:[expect.objectContaining({memberIds:ids})]})}),ids);
  expect(state.groups[0].memberIds).toEqual(ids);
+});
+
+it('strips only the scheduling notice paired with the exact standalone request',()=>{
+ const q='Review 30 calls',user={role:'user',content:q,createdAt:'2026-12-16'},ack={role:'assistant',content:RESEARCH_ACK};
+ const standalone=researchContextHash(q,'first',[]);
+ expect(researchContextHash(q,'second',[user,ack])).toBe(standalone);
+ expect(researchContextHash(q,'second',[user])).toBe(standalone);
+ for(const history of [[{role:'system',content:'context'},user,ack],[user,{...ack,content:RESEARCH_ACK+' Additional answer'}],[user,ack,user,ack],[{...user,content:'different'},ack]]){
+  expect(researchContextHash(q,'first',history)).not.toBe(standalone);
+  expect(researchContextHash(q,'first',history)).not.toBe(researchContextHash(q,'second',history));
+ }
 });
