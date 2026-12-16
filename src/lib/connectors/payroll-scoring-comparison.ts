@@ -12,6 +12,28 @@ type ComparisonRange = { from: string; through: string; closedOnly: boolean };
 type Counts = { high: number; low: number };
 type ScoringCounts = Counts & { unclassified: number };
 
+// History identifies the question, never a verified count. Only explain the
+// report's units. New figures, names, changed filters and reconciliation
+// requests still require fresh authorized reads.
+export function comparisonExplanation(turns: readonly Turn[]): string | null {
+  const [original, report, question] = turns.slice(-3);
+  if (original?.role !== 'user' || report?.role !== 'assistant' || question?.role !== 'user' ||
+      !planBusinessSources(routingIntentText(original.content)).payrollScoring ||
+      !/^## HT\/LT comparison · \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d/m.test(report.content) ||
+      !/^\| Combined HT \+ LT \| \d+ \| \d+ \| [+-]?\d+ \|/m.test(report.content)) return null;
+  const closed = report.content.includes('Call Scoring · calls marked CRM Closed');
+  if (!closed && !report.content.includes('Call Scoring · tagged calls')) return null;
+  const text = question.content.trim().toLowerCase().replace(/[?!.،,]+/g,' ').replace(/\s+/g,' ').trim();
+  if (!text || text.length > 200) return null;
+  const roman = /^(?:(?:ye|yeh|dono|in mein|in mai) )?(?:difference|farq|faraq|gap|different) (?:kyu|kyun|kiu|kyon) (?:hai|ha|hain|hy)$/.test(text);
+  const why = /^(?:why (?:are (?:they|these|(?:the )?(?:numbers|totals|counts)) (?:different|not matching)|(?:do|did) (?:they|these|(?:the )?(?:numbers|totals|counts)) (?:differ|not match)|don['’]?t (?:they|(?:the )?(?:numbers|totals|counts)) match|(?:the )?(?:difference|gap|discrepancy))|(?:please )?explain (?:the |this )?(?:difference|gap|discrepancy)|what does (?:this|that|the) (?:difference|gap) mean)(?: |$)/.exec(text);
+  const rest = text.slice(why?.[0].length ?? 0);
+  const missing = /^(?:(?:does (?:this|that|it) mean (?:that )?)?(?:(?:\d+ |some |any )?(?:sales|deals?|closings?|records?) (?:are |is )?missing|(?:we(?:'re| are) )?missing (?:\d+ |any )?(?:sales|deals?|closings?|records?))|are (?:we missing (?:\d+ |any )?(?:deals|records|sales)|(?:\d+ |any )?(?:sales|deals|records) missing))$/.test(rest);
+  if (!roman && !missing && (!why || rest)) return null;
+  if (roman) return 'Sirf counts ke farq se missing deals sabit nahi hotin. Payroll deals ko reporting date par ginta hai. Scoring '+(closed?'abhi Closed mark hui HT/LT calls':'har status ki HT/LT calls')+' ko call ki date par ginta hai. Ek deal ki kai calls ho sakti hain. Asal wajah ke liye har deal ko uski calls se match karna hoga.';
+  return '**The gap alone cannot establish whether any deals are missing.** Sales Payroll counts deals by reporting date. Call Scoring counts '+(closed?'HT/LT calls currently marked Closed':'HT/LT calls across all statuses')+' by call date. Several calls can belong to one deal, and a call can occur in a different month from the sale.\n\nThe comparison only counted records. To identify missing deals, each sale would need to be matched to its calls using a shared identifier.';
+}
+
 const differenceFollowUp = /^(?:(?:and|so)\s+)?(?:(?:is|was) there (?:any |a )?(?:difference|gap)|what(?:['’]s| is) (?:the )?(?:difference|gap)|(?:do|did) (?:they|the totals) match|how (?:big|large) is the (?:difference|gap))(?: between (?:them|the two))?[?!.\s]*$/i;
 const payrollPerformance = z.object({
   sales: z.array(z.object({

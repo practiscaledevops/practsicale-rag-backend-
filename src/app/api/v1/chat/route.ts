@@ -36,7 +36,7 @@ import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
 import {transformsSelectedAnswer} from '@/lib/call-selection-reference';
 import {planBusinessSources} from "@/lib/connectors/business-source-plan";
-import { readPayrollScoringComparison, resolvePayrollScoringComparison } from "@/lib/connectors/payroll-scoring-comparison";
+import { comparisonExplanation, readPayrollScoringComparison, resolvePayrollScoringComparison } from "@/lib/connectors/payroll-scoring-comparison";
 import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-report";
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
@@ -521,7 +521,22 @@ export async function POST(req: Request) {
       stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
     }});
   }
-  const payrollScoring = !hasTurnAttachments && (!body.outputType || body.outputType === "answer")
+  const canCompare = !hasTurnAttachments && (!body.outputType || body.outputType === "answer");
+  const explanation = canCompare && !body.refreshSource && businessAllowed && knowledgeScope.id !== 'calls'
+    ? comparisonExplanation(recentTurns) : null;
+  if (explanation) {
+    return createDataStreamResponse({
+      headers: { ...rateLimitHeaders(rl), 'x-model':'none', 'x-provider':'none' },
+      async execute(stream) {
+        stream.write(formatDataStreamPart('text', explanation));
+        stream.writeData({type:'generation_receipt', model:'none', mode:'Report explanation',
+          words:explanation.split(/\s+/).length, evidenceDocuments:0, evidenceChunks:0,
+          validCitations:0, invalidCitations:0, faithfulness:'Explained the previous report’s counting rules. No new records were read or matched.'});
+        stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
+      },
+    });
+  }
+  const payrollScoring = canCompare
     ? resolvePayrollScoringComparison([...olderUserTurns, ...recentTurns], timeZone)
     : null;
   if (payrollScoring) {

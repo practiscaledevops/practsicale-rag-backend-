@@ -1,8 +1,18 @@
 import {describe,it,expect} from 'vitest';
 import {planBusinessSources} from '@/lib/connectors/business-source-plan';
-import {resolvePayrollScoringComparison,readPayrollScoringComparison} from '@/lib/connectors/payroll-scoring-comparison';
+import {comparisonExplanation,resolvePayrollScoringComparison,readPayrollScoringComparison} from '@/lib/connectors/payroll-scoring-comparison';
 const turn=(content:string)=>[{role:'user',content,createdAt:'2026-11-18T21:41:00Z'}];
 describe('typed positive business source planning',()=>{
+ const report='## HT/LT comparison · 2026-12-01 to 2026-12-16\n\n| Sales Payroll | Call Scoring · tagged calls |\n| Combined HT + LT | 3 | 2 | -1 |';
+ const explain=(question:string,body=report)=>comparisonExplanation([...turn('Compare Payroll and Call Scoring this month'),{role:'assistant',content:body},...turn(question)]);
+ it('does not invent a difference for a partial report, new task, other thread or changed filter',()=>{
+   expect(explain('Why are they different?',report.replace('3 |','Unavailable |'))).toBeNull();
+   expect(explain('Why are they different? Show the clients.')).toBeNull();
+   expect(explain('Why the difference for Adrian?')).toBeNull();
+   expect(explain('Compare them last month')).toBeNull();
+   expect(comparisonExplanation(turn('Explain this gap'))).toBeNull();
+   expect(explain('Why are they different?')).toContain('all statuses');
+ });
  it('retains both requested sources without giving either source priority',()=>{expect(planBusinessSources('Compare Sales Payroll and Scoring call counts in November 2026')).toMatchObject({kind:'multiple',sources:['payroll','call-scoring'],payrollScoring:true});});
  it.each(['Show Payroll salaries in November 2026','Show Call Scoring calls in November 2026'])('keeps a single source for %s',q=>expect(planBusinessSources(q).kind).toBe('single'));
  it('does not nominate excluded sources or public-script redactions',()=>{expect(planBusinessSources("Use Call Scoring. Do not use Payroll.").sources).toEqual(['call-scoring']);expect(planBusinessSources('Write from these calls. Keep employee data out of the script.').sources).toEqual([]);});

@@ -1045,6 +1045,17 @@ it('bounds optional guidance even if it never settles and the selected saved bod
 
 
 describe('typed multi-source routing safety',()=>{
+ const priorComparison=[
+   {role:'user',content:'Compare total closings from Sales Payroll and Call Scoring this month.'},
+   {role:'assistant',content:'## HT/LT comparison · 2026-12-01 to 2026-12-16\n\n| Ticket type | Sales Payroll · recorded closings | Call Scoring · calls marked CRM Closed | Difference (Call Scoring − Payroll) |\n| Combined HT + LT | 43 | 20 | -23 |'},
+ ];
+ it.each(['Why are they different? Does that mean 23 deals are missing?', 'Explain this gap', 'Does this mean 123 deals are missing?', 'ye farq kyun hai?'])('explains definitions only without retrieving, regenerating or trusting supplied figures: %s',async content=>{
+   m.bridge=true;
+   const {text}=await send([],{...comparisonRequest,messages:[...priorComparison,{role:'user',content}]});
+   expect(text).toMatch(/missing deals|deals are missing/);expect(text).not.toContain('23 deals');
+   expect(events(text).find(e=>e.type==='generation_receipt')).toMatchObject({mode:'Report explanation',model:'none'});
+   expect(m.streamText).not.toHaveBeenCalled();expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();
+ });
  it.each(['Compare Payroll and Scoring call counts in November 2026','Show totals from both Sales Payroll and Call Scoring for November 2026'])('executes both typed readers: %s',async content=>{mockComparisonReports();const {text}=await send([],{...comparisonRequest,messages:[{role:'user',content}]});expect(m.payroll).toHaveBeenCalledOnce();expect(m.scoring).toHaveBeenCalledOnce();expect(m.streamText).not.toHaveBeenCalled();expect(events(text).find(e=>e.type==='source_plan')).toMatchObject({sources:['payroll','call-scoring'],operation:'workspace_ticket_record_counts',join:'none',status:'attempted'});});
  it('does not collapse unsupported source metrics into the Payroll-only path',async()=>{m.bridge=true;const {text}=await send([],{...comparisonRequest,messages:[{role:'user',content:'Compare Payroll revenue and Call Scoring scores for November 2026'}]});expect(text).toContain('Other metrics or per-call joins need a supported reader');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();expect(m.orchestrate).not.toHaveBeenCalled();expect(m.streamText).not.toHaveBeenCalled();});
  it.each([{knowledgeScope:'playbook'},{knowledgeScope:'calls'},{capabilities:['chat.knowledge']}])('preserves selected scope and capability denial %j',async restriction=>{m.bridge=true;const {text}=await send([],{...comparisonRequest,...restriction,messages:[{role:'user',content:'Compare Payroll and Scoring call counts in November 2026'}]});expect(text).toContain('needs access to both');expect(m.payroll).not.toHaveBeenCalled();expect(m.scoring).not.toHaveBeenCalled();});
