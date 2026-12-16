@@ -1,0 +1,60 @@
+import {describe,expect,it,vi} from 'vitest';
+import {rankFramework,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
+import {compositionPrompt} from '@/lib/jobs/writing-guidance';
+
+const scope={sourceTypes:[],collectionIds:[],dataSourceIds:[]};
+const base={id:'a',name:'PractiScale VSL Strategy & Framework',ref:'GEN-019',status:'active',version:2,object_type:'framework',content_format:null,internal_validation:'unvalidated',effective_from:null,effective_until:null,priority:'normal',brand:null,funnel_stage:null};
+const author={...base,id:'b',ref:'CON-009',name:'Hormozi VSL Structure: Pain-to-Pitch Framework',object_type:'content_structure',priority:'core',content_format:'vsl'};
+const pre={...base,id:'p',ref:'CON-011',name:'VSL Structure for Pre-Selling Prospects Before Sales Calls',object_type:'content_structure'};
+const roundup={...base,id:'c',ref:'CON-015',name:'Write a Weekly Roundup Email'};
+const choices=[base,author,pre,roundup];
+const choose=(brief:string,previous:string[]=[])=>{
+ const d=writingDirection(brief,previous.map(content=>({role:'user',content})));
+ return d?rankFramework(d,choices)?.ref:undefined;
+};
+describe('current editorial guidance',()=>{
+ it.each([
+  ['Write five objection VSL scripts from our call analysis. Include pain and pitch.','GEN-019'],
+  ['Write a video sales letter for a new niche.','GEN-019'],
+  ['Write a Hormozi VSL.','CON-009'],
+  ['Write VSL scripts. Never use a framework simply because it appears in this list. Choose according to the objection.','GEN-019'],
+  ['Write a pre-call VSL','CON-011'],
+  ['Write an email using CON-015','CON-015'],
+  ['Write our weekly roundup email.','CON-015'],
+  ['Write a script following framework “PractiScale VSL Strategy & Framework”.','GEN-019'],
+  ['Write a VSL with CON-888',undefined],
+  ['Write a VSL without a framework',undefined],
+  ['Write a reminder email',undefined],
+  ['How many setters work here?',undefined],
+  ['Review this VSL, find any misleading claims.',undefined],
+  ['Using the company document “Copywriting Rules”, draft a VSL',undefined]
+ ])('selects the relevant framework for %s',(text,ref)=>expect(choose(text!)).toBe(ref));
+ it('uses the original medium on a numbered hook edit only in the same conversation',()=>{
+  const q='Rewrite only the opening hook of the third script.';
+  expect(choose(q,['Write five objection VSL scripts','Make it warmer'])).toBe('GEN-019');
+  expect(choose(q,['Write five objection VSL scripts','Show Payroll totals'])).toBeUndefined();
+  expect(choose(q)).toBeUndefined();
+ });
+ it('rejects conflicting, ambiguous and ineligible candidates',()=>{
+  const d=writingDirection('Write five VSLs')!;
+  expect(rankFramework(d,[base,{...base,ref:'OTHER'}])).toBeNull();
+  expect(rankFramework(d,[{...base,internal_validation:'rejected'},{...base,effective_until:'2020-01-01'},{...base,status:'draft'}])).toBeNull();
+ });
+ it('does not broaden a collection, key or lane to satisfy a named framework',async()=>{
+  const db={from:vi.fn()};
+  const d=writingDirection('Write a VSL with GEN-019');
+  for(const filter of [{collectionIds:['private']},{dataSourceIds:['scoped']},{sourceTypes:['call']}]){
+   expect(await resolveWritingFramework(db as any,'org',{...scope,...filter},d)).toEqual({required:true,guide:null});
+  }
+  expect(await resolveWritingFramework(db as any,'org',scope,d,false)).toEqual({required:true,guide:null});
+  expect(db.from).not.toHaveBeenCalled();
+ });
+ it('retains late steps and changes the composition input for a new version, without altering saved evidence',()=>{
+  const snapshot='{"callEvidence":{"count":200}}';
+  const guide={ref:base.ref,version:2,context:'q'.repeat(14000)+' FINAL TEST'};
+  const p=compositionPrompt(snapshot,{chunks:[],writingFramework:guide});
+  expect(JSON.parse(p)).toEqual({callEvidence:{count:200},writingFramework:guide});
+  expect(compositionPrompt(snapshot,{chunks:[]})).toBe(snapshot);
+  expect(compositionPrompt(snapshot,{chunks:[],writingFramework:{...guide,version:3}})).not.toBe(p);
+ });
+});

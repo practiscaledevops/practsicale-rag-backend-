@@ -47,6 +47,7 @@ import { comparisonExplanation, readPayrollScoringComparison, resolvePayrollScor
 import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-report";
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
+import {frameworkRule,frameworkCheck,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
@@ -905,6 +906,10 @@ export async function POST(req: Request) {
       if(requestedSameCalls&&body.callSelectionToken&&!completedEvidence)latestFilter.latest=true;
       const latestSourceMode=researchEvidenceMode(query);
       let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
+      const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
+      const direction=writingDirection(currentBrief,recentTurns.slice(0,-1),requestPlan.deliverable==='writing');
+      const frameworkWork=direction?resolveWritingFramework(supabaseAdmin(),ctx.orgId,scope,direction,
+        !knowledgeScope.retrieval.lanes||!!knowledgeScope.retrieval.lanes.playbook):null;
       let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
@@ -1214,6 +1219,21 @@ export async function POST(req: Request) {
         dataStream.write(formatDataStreamPart('text',out.intent.clarification));
         dataStream.writeData({type:'generation_receipt',model:out.intent.via==='llm'?'request classifier':'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Clarification requested before factual answer generation'});return;
       }
+      const resolvedFramework=await frameworkWork;
+      const framework=resolvedFramework?.guide;
+      if(resolvedFramework?.required&&!framework){
+        dataStream.write(formatDataStreamPart('text','I couldn’t verify the named writing framework in the selected sources. Please check its title or reference and include Playbooks in the search. I’ll keep your brief and the requested format.'));
+        dataStream.writeData({type:'generation_receipt',model:'none',engine:'writing framework lookup',mode:'clarification',creative:false,faithfulness:'Named framework unavailable in current scope'});return;
+      }
+      if(framework){
+        const seen=new Set(out.chunks.map(c=>c.id));
+        const sections=framework.chunks.filter(c=>!seen.has(c.id)).map((c,i)=>({...c,
+          object_id:framework.object.id,intelligence_class:'playbook',domain:framework.object.domain,rrf_score:0,
+          lane:'playbook' as const,object:null,rank:out.chunks.length+i+1,boost:0,finalScore:1,via:'search' as const}));
+        out.chunks=[...out.chunks,...sections];
+        out.annotated=[...out.annotated,...sections];
+        out.contextBlock+='\n\n'+framework.context;
+      }
       const citedEarlierSources = latestEvidence||structuredGuidance||completedEvidence ? null : await earlierSources;
       const selectedIds = new Set(out.chunks.map(chunk => chunk.id));
       const reopened = (citedEarlierSources ?? []).filter(source => source.content.length <= 3_000 && !selectedIds.has(source.id));
@@ -1381,7 +1401,6 @@ export async function POST(req: Request) {
           : Promise.resolve(null);
 
       // Reusable policy precedes dynamic request facts; actual provider cache hits are not assumed.
-      const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
       const creative = isCreativeRequest(query);
       const creativeContext = prepareCreativeContext(creativeContextSchema.parse(body.creative ?? {}),lastUser?.content ?? query,history);
       // Current-thread answers are included even when the caller has no saved draft memory.
@@ -1397,7 +1416,11 @@ export async function POST(req: Request) {
       const focusedBrief=conciseThemes&&latestSavedEvidence&&latestEvidence&&settings.features.groundOrRefuse&&settings.features.faithfulnessCheck&&!hasAttachments&&!creative&&!liveSection&&!performanceSection&&latestSavedEvidence.projection?.profile==='focused_concerns_coaching'
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
-      const deliveryContract=[deliveryInstruction(currentBrief),objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
+      const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
+      const deliveryContract=[deliveryInstruction(currentBrief),
+        framework?frameworkRule:'',
+        framework&&assignments&&strategyNotes?'For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
+        editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
@@ -1457,7 +1480,7 @@ export async function POST(req: Request) {
         const forTopic=assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
           ?writingEvidence(latestSavedEvidence.structuredReports,latestSavedEvidence.chunks):undefined;
         const common=forTopic?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),LATEST_SAVED_SCORING_BASIS,latestEvidence?.note,
-          'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning].filter(Boolean).join('\n\n'):'';
+          'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning,framework?.context].filter(Boolean).join('\n\n'):'';
         seriesResult=await writeScriptSeries({
           spec:series,assignments,signal:requestSignal,deadline,progress,
           onVerified:(number,total,text)=>{
@@ -1479,6 +1502,7 @@ export async function POST(req: Request) {
           },
           issues:text=>[
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
+            ...(strategyNotes&&framework&&!validateCitations(text.split('### B.')[1]?.split('### C.')[0]??'',framework.chunks.map(c=>c.id)).valid.length?['In B cite a full section ID for the selected writing framework and apply its relevant steps.']:[]),
             ...(assignments&&latestSavedEvidence&&!validateCitations(text,latestSavedEvidence.chunks.map(c=>c.id)).valid.length?['Include the matching full saved Scoring citation in evidence notes. If the topic is user-supplied only, explicitly distinguish it from the nearest actual observation and cite only that observation.']:[]),
             ...resolvedTaskIssues(query,text,liveReports),...payrollMetricIssues(query,text,liveReports),
           ],
@@ -1488,7 +1512,7 @@ export async function POST(req: Request) {
               onRetry:()=>progress('Rechecking a script after a temporary interruption'),
               verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
-                {question:query+'\nCurrent assignment only: '+assignment, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                {question:query+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(verdict?.usage){
               const u=verdict.usage;
@@ -1645,6 +1669,7 @@ export async function POST(req: Request) {
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
         const verificationTask = {
           question: query,
+          writingFramework:framework?frameworkCheck:undefined,
           trustedPolicy: verificationPolicy(groundingPrompt)+(focusedBrief?' '+CONCERN_CHECK:''),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
@@ -1757,6 +1782,7 @@ export async function POST(req: Request) {
         sourceReports: liveReports.flatMap(row=>row.available&&"result" in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]),
         unavailableReports: liveReports.filter(row=>!row.available).map(row=>row.report),
         sourceClarifications:[...new Set(metricLabelClarifications)],
+        ...(framework?{writingFramework:{ref:framework.object.ref,version:framework.object.version}}:{}),
         ...(latestEvidence?{sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',savedScoringReportsRead:latestSavedEvidence?.reportsRead??0,sourceProjection:latestSavedEvidence?.projection??null,...(callSelectionToken?{callSelectionToken,callSelectionMode:usingPinnedSelection?'same_membership_current_facts':'fresh_latest'}:{})}:{}),
         verificationUsage: factualVerdict?.usage ?? null,
         verificationRecovery:factualVerdict?.availabilityRecovery??null,

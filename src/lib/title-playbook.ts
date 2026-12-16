@@ -23,7 +23,11 @@ export async function loadTitlePlaybook(db:SupabaseClient,orgId:string,query:str
  const named=explicitDocumentTitle(query);
  const title=named??explicitPlaybookTitle(query);if(!title||scope.dataSourceIds.length||scope.collectionIds.length||scope.sourceTypes.length&&!scope.sourceTypes.includes('document'))return null;
  const anyDocument=!!named&&allowReality&&!/\bplaybook\s+["“]/i.test(query);
- const key=JSON.stringify(['open-title',orgId,title,anyDocument,scope]);
+ return loadIndexedTitle(db,orgId,title,scope,anyDocument);
+}
+export async function loadIndexedTitle(db:SupabaseClient,orgId:string,title:string,scope:ScopeFilters,anyDocument=false,objectId?:string):ReturnType<typeof loadTitlePlaybook>{
+ if(!title||scope.dataSourceIds.length||scope.collectionIds.length||scope.sourceTypes.length&&!scope.sourceTypes.includes('document'))return null;
+ const key=JSON.stringify(['open-title',orgId,title,anyDocument,scope,objectId]);
  return inFlightRead(key,AbortSignal.timeout(12500),async()=>{
  const signal=AbortSignal.timeout(12000);
  try{
@@ -33,7 +37,8 @@ export async function loadTitlePlaybook(db:SupabaseClient,orgId:string,query:str
     .eq('doc.org_id',orgId).eq('doc.source_type','document')
     .eq('doc.sections.org_id',orgId).eq('doc.sections.source_type','document')
     .limit(201,{referencedTable:'doc.sections'});
-  const found=await (anyDocument?select.in('intelligence_class',['playbook','business_reality']):select.eq('intelligence_class','playbook')).ilike('name',title).limit(2).abortSignal(signal);
+  if(objectId)select.eq("id",objectId);
+  const found=await (anyDocument?select.in('intelligence_class',['playbook','business_reality']):select.eq('intelligence_class','playbook')).ilike('name',objectId?title.replace(/[%_\\]/g,'\\$&'):title).limit(2).abortSignal(signal);
   if(found.error||found.data?.length!==1)return null;const {doc,...object}=found.data[0] as unknown as KnowledgeObjectRow & {doc:null|{id:string;org_id:string;source_type:string;object_id:string;data_source_id:string|null;content_hash:string;updated_at:string;sections:(RetrievedChunk & {object_id:string})[]}};
   if(!doc||doc.id!==object.document_id||doc.source_type!=='document')return null;
   if(object.org_id!==orgId||object.name.toLowerCase()!==title.toLowerCase()||(object.intelligence_class!=='playbook'&&(!anyDocument||object.intelligence_class!=='business_reality'))||!eligibleKnowledge(object,'current')||!object.document_id||!object.compiled_markdown?.trim()||object.compiled_markdown.length>60000)return null;
