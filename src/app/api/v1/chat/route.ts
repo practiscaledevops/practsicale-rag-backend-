@@ -37,6 +37,7 @@ import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
+import {priorObjectionBrief,objectionDelivery,OBJECTION_TASK} from '@/lib/objection-writing';
 import {transformsSelectedAnswer,requestedSelectionSize} from '@/lib/call-selection-reference';
 import {planBusinessSources} from "@/lib/connectors/business-source-plan";
 import { readClosedComparison } from "@/lib/connectors/scoring-period-comparison";
@@ -438,9 +439,11 @@ export async function POST(req: Request) {
   const setterTeam=resolveSetterTeamRequest(lastUser?.content??"",businessScopeHistory);
   // Explicit numbered copy edits do not reselect the original call cohort.
   const numberedDraftCandidate=!hasTurnAttachments&&!body.refreshSource?referencedScript(lastUser?.content??'',messages.slice(0,-1)):null;
-  const callTaskContinuity=numberedDraftCandidate?null:resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
-  const selectedEdit=!numberedDraftCandidate&&!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
-  const query: string = setterTeam?.query??(numberedDraftCandidate||selectedEdit?lastUser!.content:callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory));
+  const objectionBrief=!numberedDraftCandidate&&!hasTurnAttachments&&!body.refreshSource&&body.callSelectionToken
+    ?priorObjectionBrief(lastUser?.content??'',businessScopeHistory):undefined;
+  const callTaskContinuity=numberedDraftCandidate||objectionBrief?null:resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
+  const selectedEdit=!!objectionBrief||!numberedDraftCandidate&&!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
+  const query: string = objectionBrief?OBJECTION_TASK:setterTeam?.query??(numberedDraftCandidate||selectedEdit?lastUser!.content:callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory));
   const routingQuery=routingIntentText(query);
   const selectedPayrollCheck=isSelectedPayrollCoverage(lastUser?.content??query);
   // What the orchestrator sees: the recent window plus the summary as a leading
@@ -452,10 +455,13 @@ export async function POST(req: Request) {
     : recentTurns;
   // Date and team resolution needs the actual earlier user requests. They are
   // passed to the deterministic resolvers, never as model turns.
-  const callHistory = olderUserTurns.length
+  const rawCallHistory = olderUserTurns.length
     ? [...retrievalHistory.filter(turn => turn.role === "system"), ...olderUserTurns, ...recentTurns]
     : retrievalHistory;
 
+  // A correction that repeats the original request verbatim restores the prior brief.
+  // Keep the signed origin and every intervening user turn for the lineage check.
+  const callHistory=objectionBrief&&objectionBrief!==lastUser?.content?rawCallHistory.slice(0,-1):rawCallHistory;
   // Smart Route / Deep analysis — resolve the model selection SERVER-SIDE.
   const requestedSel = typeof tier === "string" ? tier.toLowerCase() : "";
   let effectiveTier: string | undefined = typeof tier === "string" ? tier : undefined;
@@ -485,7 +491,7 @@ export async function POST(req: Request) {
     stream.writeData({type:'generation_receipt',model:'none',engine:'request clarification',mode:'clarification',creative:false,faithfulness:'Ambiguous selection clarified before reading records'});
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
-  const scriptSpec=scriptWorkload(callTaskContinuity?.resumedTask??lastUser?.content??query);
+  const scriptSpec=scriptWorkload(objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query);
   const deliveryIssue=scriptSpec&&scriptCapacityIssue(scriptSpec);
   if(deliveryIssue)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){
    stream.write(formatDataStreamPart('text',deliveryIssue));
@@ -887,7 +893,7 @@ export async function POST(req: Request) {
       // independent scoped guidance with the remaining local planning work.
       const completedContext=completedEvidence?parallelCompletedGuidance(completedResearchSources(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,completedEvidence,AbortSignal.any([requestSignal,AbortSignal.timeout(19000)])),typeof completedEvidence.projectionCoverage?.followupMode==='string'?completedEvidence.projectionCoverage.followupMode==='focused_edit':undefined,()=>taskGuidance(ctx.orgId,query,scope)):null;
       completedContext?.catch(()=>{});
-      const latestFilter=numberedDraftCandidate&&!completedEvidence?{isReview:false}:resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
+      const latestFilter=(numberedDraftCandidate||objectionBrief)&&!completedEvidence?{isReview:false}:resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       if(callTaskContinuity)Object.assign(latestFilter,callTaskContinuity.filter);
       const sourceStages:{callSelectionMs:number|null;savedScoringReadMs:number|null;callGuidanceMs:number|null}={callSelectionMs:null,savedScoringReadMs:null,callGuidanceMs:null};
       let latestEvidence: Awaited<ReturnType<typeof fetchCallsByFilter>>|null=null;
@@ -914,7 +920,7 @@ export async function POST(req: Request) {
         ]);
         const binding={orgId:ctx.orgId,keyId:ctx.key.id,scope,actor,secret:(req.headers.get('authorization')??'').replace(/^Bearer\s+/i,'')};
         let pinned:CallSelectionReference|null=null;
-        if(requestedSameCalls&&body.callSelectionToken){try{const reference=readCallSelectionReference(body.callSelectionToken,binding);const size=requestedSelectionSize(lastUser?.content??query);if(size!==undefined&&size!==reference.ids.length)throw Error('Requested size differs from the current call selection');if(!callSelectionFiltersChanged(lastUser?.content??query,reference.filter)){if(!hasCurrentCallSelectionLineage(reference,callHistory))throw Error('Saved call selection was superseded by a newer selection attempt');pinned=reference;}}catch(error){dataStream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call selection is expired, invalid, outside your current identity/source scope, or superseded by a newer selection attempt. Restore or select the intended calls explicitly; no older or replacement cohort was used.',['Select the latest '+requestedLatestCount+' calls again','[input] Specify the calls'])));return;}}
+        if(requestedSameCalls&&body.callSelectionToken){try{const reference=readCallSelectionReference(body.callSelectionToken,binding);const size=requestedSelectionSize(objectionBrief??lastUser?.content??query);if(size!==undefined&&size!==reference.ids.length)throw Error('Requested size differs from the current call selection');if(!callSelectionFiltersChanged(objectionBrief??lastUser?.content??query,reference.filter)){if(!hasCurrentCallSelectionLineage(reference,callHistory))throw Error('Saved call selection was superseded by a newer selection attempt');pinned=reference;}}catch(error){dataStream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call selection is expired, invalid, outside your current identity/source scope, or superseded by a newer selection attempt. Restore or select the intended calls explicitly; no older or replacement cohort was used.',['Select the latest '+requestedLatestCount+' calls again','[input] Specify the calls'])));return;}}
         if(pinned){try{latestEvidence=await fetchPinnedCallSelection(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);Object.assign(latestFilter,pinned.filter);requestedLatestCount=pinned.ids.length;callSelectionToken=body.callSelectionToken;usingPinnedSelection=true;}catch{requestSignal.throwIfAborted();dataStream.write(formatDataStreamPart('text','A call or source in the saved selection is missing, inactive or unavailable under current access. No replacement call was selected. Restore access or explicitly select fresh calls.'));return;}}else{
          const names=rosterNames??await knownConsultants(db,ctx.orgId);
          Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
@@ -1347,7 +1353,7 @@ export async function POST(req: Request) {
 
       // BUILD-intent answers (a full training, an SOP, a complete system) and
       // deep analysis need room; a normal cap truncates them mid-way.
-      const wantsLong = deepAnalysis || out.intent.intentKind === "build";
+      const wantsLong = !!objectionBrief || deepAnalysis || out.intent.intentKind === "build";
       const shortAnswer = effectiveMode === "general" && !wantsLong && !hasAttachments &&
         /\b(?:in|use|answer in) (?:one|1) sentence\b/i.test(query);
       const maxTokens = requestedAnswerTokenLimit(lastUser?.content ?? query, shortAnswer ? Math.min(256, settings.generation.maxTokens)
@@ -1372,14 +1378,14 @@ export async function POST(req: Request) {
           : Promise.resolve(null);
 
       // Reusable policy precedes dynamic request facts; actual provider cache hits are not assumed.
-      const currentBrief=callTaskContinuity?.resumedTask??lastUser?.content??query;
+      const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
       const creative = isCreativeRequest(query);
       const creativeContext = prepareCreativeContext(creativeContextSchema.parse(body.creative ?? {}),lastUser?.content ?? query,history);
       // Current-thread answers are included even when the caller has no saved draft memory.
       const priorDrafts = [...creativeContext.drafts, ...history.filter(m => m.role === "assistant").slice(-6).map((m, i) => ({ id: `thread-${i}`, content: m.content.slice(0, 2400) }))].slice(-18);
       const wordLimit=answerWordLimit(currentBrief);
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
-      const resolvedTask=resolvedGenerationTask(currentBrief,query);
+      const resolvedTask=resolvedGenerationTask(currentBrief,objectionBrief??query);
       const seed = randomUUID();
       const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
       const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
@@ -1388,7 +1394,7 @@ export async function POST(req: Request) {
       const focusedBrief=conciseThemes&&latestSavedEvidence&&latestEvidence&&settings.features.groundOrRefuse&&settings.features.faithfulnessCheck&&!hasAttachments&&!creative&&!liveSection&&!performanceSection&&latestSavedEvidence.projection?.profile==='focused_concerns_coaching'
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
-      const deliveryContract=[deliveryInstruction(currentBrief),focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
+      const deliveryContract=[deliveryInstruction(currentBrief),objectionBrief?objectionDelivery(objectionBrief):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const system = assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
@@ -1401,7 +1407,7 @@ export async function POST(req: Request) {
       });
       const focusedJob=completedEvidence?.focusedScriptNumber?completedEvidence.fullSavedResearchJobId:null;
       const generationTurns=focusedJob?messages.map(m=>m.role==='assistant'&&m.content.includes('[Completed research job: '+focusedJob+']')&&m.content.includes('## Script 1 —')&&m.content.includes('## Script 2 —')?{...m,content:'[The requested script is included in the authorized job evidence]'}:m):draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
-      const baseMessages = [...convertToCoreMessages(generationTurns),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
+      const baseMessages = [...convertToCoreMessages(generationTurns),...(objectionBrief&&objectionBrief!==lastUser?.content?[{role:'user' as const,content:'Complete my previous writing brief now using the original selected evidence. The repeated question identifies the source, not a new analysis task.'}]:[]),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
 
       // Generate with automatic continuation. A single model call stops at its
       // output cap (finishReason "length"); rather than delivering a clipped
