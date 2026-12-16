@@ -47,6 +47,7 @@ import { comparisonExplanation, readPayrollScoringComparison, resolvePayrollScor
 import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-report";
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
+import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
 import {frameworkRule,frameworkCheck,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
@@ -1406,6 +1407,7 @@ export async function POST(req: Request) {
       // Current-thread answers are included even when the caller has no saved draft memory.
       const priorDrafts = [...creativeContext.drafts, ...history.filter(m => m.role === "assistant").slice(-6).map((m, i) => ({ id: `thread-${i}`, content: m.content.slice(0, 2400) }))].slice(-18);
       const wordLimit=answerWordLimit(currentBrief);
+      const spokenLimit=!assignments&&!scriptSpec?spokenWordLimit(currentBrief):null;
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
       const resolvedTask=resolvedGenerationTask(currentBrief,objectionBrief??query);
       const seed = randomUUID();
@@ -1419,7 +1421,8 @@ export async function POST(req: Request) {
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
       const deliveryContract=[deliveryInstruction(currentBrief),
         framework?frameworkRule:'',
-        framework&&assignments&&strategyNotes?'For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
+        spokenLimit?'When a strategy brief or alternate hooks are required, put them FIRST. Then use the exact heading ### Spoken script for the spoken section. Maximum '+spokenLimit+' spoken words. Any following production notes start under a new Markdown heading. Keep notes outside the spoken word count.':'',
+        framework&&assignments&&strategyNotes?'Treat the assigned objection as the premise of the proposed creative, even when its wording differs from the source. State the supplied premise separately from what can be confirmed in the QA evidence. Do not silently switch to a related objection. Use the requested voice without naming a spokesperson or asserting authorship. For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
         editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
@@ -1512,7 +1515,7 @@ export async function POST(req: Request) {
               onRetry:()=>progress('Rechecking a script after a temporary interruption'),
               verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
-                {question:query+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                {question:(assignments&&objectionBrief?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(verdict?.usage){
               const u=verdict.usage;
@@ -1687,6 +1690,8 @@ export async function POST(req: Request) {
             if(taskIssues.length)return {grounded:false,checked:true,unsupported:taskIssues};
             const metricIssues=payrollMetricIssues(query,text,liveReports);
             if(metricIssues.length)return {grounded:false,checked:true,unsupported:metricIssues};
+            const spokenIssues=spokenLimitIssues(text,spokenLimit);
+            if(spokenIssues.length)return {grounded:false,checked:true,unsupported:spokenIssues};
             if(wordLimit&&answerWords(text)>wordLimit)return {grounded:false,checked:true,unsupported:[`Answer has ${answerWords(text)} words; the entire answer must contain at most ${wordLimit}, including headings and citations. Shorten without removing material factual qualifications.`]};
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;

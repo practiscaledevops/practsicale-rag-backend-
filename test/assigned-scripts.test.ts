@@ -95,3 +95,17 @@ it('uses the delivery contract when earlier examples and later self-review have 
  const master='## 2. Handling framework\n### A. Start\n### B. Qualify\n### C. Listen\n### D. Isolate\n### E. Reframe\n### F. Review\n### G. Close\n## 11. OUTPUT FORMAT\n'+brief.replace('Objections:', '## 12. Quality control\n### A. Check for filler\nObjections:');
  expect(listedScriptAssignments(master)).toEqual(items);
 });
+
+it('checks the final numbered script against the user task without the raw writer transport format',async()=>{
+ const {input}=setup();const checked:string[]=[];
+ input.verify=async(text,signal,review)=>{
+  expect(text).toMatch(/^## Script [1-5] — /);
+  expect(review).not.toContain('without numbering');
+  expect(review).toContain('numbered Script heading');
+  checked.push(review);return {checked:true,grounded:true,unsupported:[]};
+ };
+ const result=await writeScriptSeries(input);
+ expect(result.verified).toBe(5);
+ expect(result.retries).toBe(0);
+ expect(checked.join(' ')).toContain('Capacity: too much paperwork');
+});
