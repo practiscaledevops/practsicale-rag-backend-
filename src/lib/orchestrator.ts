@@ -1,3 +1,4 @@
+import {loadTitlePlaybook} from '@/lib/title-playbook';
 import {clarificationWithOptions} from '@/lib/request-plan';
 import {requestedDeliverable} from '@/lib/request-plan';
 import {eligibleKnowledge} from '@/lib/knowledge-evidence';
@@ -487,11 +488,12 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
   const { features, retrieval, intelligence } = settings;
 
   // 1. Understand the request.
-  const prompts = await getActivePrompts(orgId, ["intent_classify", "query_rewrite"]);
+  const titled=(!opts.knowledgeScope||['auto','all','playbook'].includes(opts.knowledgeScope))&&(!opts.capabilities||opts.capabilities.includes('chat.knowledge'))?await loadTitlePlaybook(db,orgId,query,scope):null;
+  const prompts = titled?{}:await getActivePrompts(orgId, ["intent_classify", "query_rewrite"]);
   emit({ stage: "planning", label: "Understanding the request" });
   const explicitAggregate = !!normalizeMode(opts.requestedMode) && opts.requestedMode!=="auto" && payrollAggregateOnly(query);
   const intent =
-    !explicitAggregate && (features.autoWorkMode || !normalizeMode(opts.requestedMode))
+    !titled && !explicitAggregate && (features.autoWorkMode || !normalizeMode(opts.requestedMode))
       ? await classifyIntent({ query, history, systemPrompt: prompts.intent_classify, tier: intelligence.intentTier })
       : heuristicIntent(query);
   let { mode, auto } = resolveEffectiveMode(opts.requestedMode, intent.workMode);
@@ -503,6 +505,11 @@ export async function runOrchestratedRetrieval(opts: OrchestrateOptions): Promis
     }
   }
   if(intent.clarification)return {chunks:[],effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,intent,mode,auto,lanes:[],contextBlock:'',performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],annotated:[],fallback:false};
+  if(titled){
+    const annotated:OrchestratedChunk[]=titled.chunks.map((c,i)=>({...c,object_id:titled.object.id,intelligence_class:'playbook',domain:titled.object.domain,rrf_score:0,lane:'playbook',object:objectMeta(titled.object),rank:i+1,boost:0,finalScore:1,via:'search'}));
+    emit({stage:'retrieved',label:'Opened the requested playbook',count:annotated.length});
+    return{chunks:titled.chunks,effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,intent,mode,auto,lanes:[{lane:'playbook',label:LANE_LABEL.playbook,weight:1,candidates:annotated.length,selected:annotated.length}],contextBlock:buildDateNote(resolveTimeZone(opts.timeZone),Date.now(),opts.timeZoneFromUser??false)+'\n\n'+titled.context,performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[{ref:titled.object.ref,name:titled.object.name,lane:'playbook'}],annotated,fallback:false};
+  }
   const def = modeDef(mode)!;
   const policy = effectivePolicy(mode, [intent.primaryDomain, ...intent.relatedDomains].filter((d): d is string => !!d));
   emit({ stage: "planning", label: auto ? `Auto → ${def.label}` : `${def.label} mode`, mode });

@@ -328,3 +328,14 @@ describe("runOrchestratedRetrieval — call review gate", () => {
 it('does not load unrelated call-score metrics for Payroll aggregate advice',async()=>{
  const out=await run('Coach Team Mike on Payroll show rate',scope([]));expect(m.perf).not.toHaveBeenCalled();expect(out.performanceBlock).toBe('');
 });
+
+it('opens a uniquely authorized exact playbook without paid planning or call routing despite Sales Calls in its title',async()=>{
+ const shortcut=vi.spyOn(await import('@/lib/title-playbook'),'loadTitlePlaybook').mockResolvedValue({object:{id:'obj',ref:'CON-011',name:'VSL Structure for Pre-Selling Prospects Before Sales Calls',intelligence_class:'playbook',domain:'marketing',status:'active',internal_validation:'unvalidated',authority:'B1',tags:[],effective_from:null,effective_until:null},chunks:[{id:'section',document_id:'doc',parent_id:null,source_type:'document',content:'Opening should identify the audience.',metadata:{}}],context:'[section]\nOpening should identify the audience.'} as any);
+ try{const settings=structuredClone(DEFAULT_SETTINGS);const out=await runOrchestratedRetrieval({orgId:'org',query:'From our VSL Structure for Pre-Selling Prospects Before Sales Calls playbook, what should the opening do?',scope:{sourceTypes:['document'],dataSourceIds:[],collectionIds:[]},settings,requestedMode:'general',capabilities:['chat.knowledge'],knowledgeScope:'playbook'});
+ expect(out.chunks.map(c=>c.id)).toEqual(['section']);expect(out.mode).toBe('general');expect(out.objects).toEqual([{ref:'CON-011',name:'VSL Structure for Pre-Selling Prospects Before Sales Calls',lane:'playbook'}]);expect(hybridSearchLane).not.toHaveBeenCalled();expect(m.known).not.toHaveBeenCalled();expect(m.fetchCalls).not.toHaveBeenCalled();expect(rewriteQueries).not.toHaveBeenCalled();expect(embed).not.toHaveBeenCalled();
+ }finally{shortcut.mockRestore();}
+});
+
+it.each([{knowledgeScope:'reality',capabilities:['chat.knowledge']},{knowledgeScope:'learning',capabilities:['chat.knowledge']},{knowledgeScope:'playbook',capabilities:['chat.call_review']}])('never shortcuts an excluded knowledge lane or missing knowledge capability: %j',async gate=>{
+ const shortcut=vi.spyOn(await import('@/lib/title-playbook'),'loadTitlePlaybook');try{await runOrchestratedRetrieval({orgId:'org',query:'From our VSL Structure for Pre-Selling Prospects Before Sales Calls playbook, what should the opening do?',scope:{sourceTypes:['document'],dataSourceIds:[],collectionIds:[]},settings:structuredClone(DEFAULT_SETTINGS),requestedMode:'general',...gate} as any);expect(shortcut).not.toHaveBeenCalled();}finally{shortcut.mockRestore();}
+});
