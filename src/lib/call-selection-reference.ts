@@ -1,6 +1,6 @@
 import {isCallDeliverableContinuation,isAnswerRefinement} from './request-plan';
 import {isSelectedPayrollCoverage} from './connectors/selected-payroll-intent';
-import {requestedDeliverable} from './request-plan';
+import {requestedDeliverable,latestCallCount} from './request-plan';
 import {parseCallReviewFilter} from './call-review';
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
 import {z} from 'zod';import type {ScopeFilters} from './auth/scope';import {routingIntentText} from './routing-intent';
@@ -39,7 +39,12 @@ export function transformsSelectedAnswer(task:string,history:readonly {role:stri
  }
  return false;
 }
-export function continuesCallSelection(task:string):boolean{const q=selectionScopeIntent(task);if(parseCallReviewFilter(q).latest)return false;if(/\b(?:fresh|refresh|new calls?|different calls?|latest again|latest calls? again|reselect|select again|payroll|ghl|crm)\b|\b(?:instead|change|switch)\b[^.!?\n]{0,80}\b(?:source|niche|consultant|team|ticket|period|calls?)\b/i.test(q))return false;return /\b(?:same|those|these|previous|above|selected)\s+(?:\d+\s+)?calls?\b/i.test(q);}
+const sameCalls=/\b(?:same|those|these|previous|above|selected)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten|do|teen)\s+)?calls?\b/i;
+export function requestedSelectionSize(task:string){
+ const number=sameCalls.exec(selectionScopeIntent(task))?.[1];
+ return number?latestCallCount('latest '+number+' calls'):undefined;
+}
+export function continuesCallSelection(task:string):boolean{const q=selectionScopeIntent(task);if(parseCallReviewFilter(q).latest)return false;if(/\b(?:fresh|refresh|new calls?|different calls?|latest again|latest calls? again|reselect|select again|payroll|ghl|crm)\b|\b(?:instead|change|switch)\b[^.!?\n]{0,80}\b(?:source|niche|consultant|team|ticket|period|calls?)\b/i.test(q))return false;return sameCalls.test(q);}
 export function callSelectionFiltersChanged(task:string,original:CallSelectionReference['filter']):boolean{const q=selectionScopeIntent(task);const own=parseCallReviewFilter(q);if(/\b(?:calls?|records?|data|cohort)\s+(?:from|in|during|dated)\s+next\s+(?:week|month)\b|\bnext\s+(?:week|month)(?:'s)?\s+(?:calls?|records?|data|cohort)\b/i.test(q))return true;if(own.latest)return true;return(['date','dateFrom','dateTo','practiceType','ticketCategory','crmStatus','originalOutcome','consultants'] as const).some(field=>own[field]!==undefined&&JSON.stringify(own[field])!==JSON.stringify(original[field]));}
 
 /** A failed newer selection is a barrier too. Only USER intent is inspected;
@@ -53,6 +58,8 @@ export function hasCurrentCallSelectionLineage(reference:CallSelectionReference,
  if(matches.length!==1)return false;
  for(const turn of users.slice(matches[0]+1)){
   const q=selectionScopeIntent(turn.content);
+  const requested=requestedSelectionSize(turn.content);
+  if(requested!==undefined&&requested!==reference.ids.length)return false;
   if(parseCallReviewFilter(q).latest||callSelectionFiltersChanged(turn.content,reference.filter)||(!isSelectedPayrollCoverage(turn.content)&&/\b(?:refresh|reselect|new calls?|different calls?|latest again|payroll|ghl|crm)\b/i.test(q)))return false;
  }
  return true;

@@ -40,3 +40,13 @@ it('resolves a specific latest selection referred to in the same request and end
  expect(planCompanyRequest('Coach me on those calls').clarification).toBeTruthy();
  expect(parseCallReviewFilter('latest 3 calls by Kate Melody. No assumptions.').consultants).toEqual(['Kate Melody']);
 });
+
+import {requestedSelectionSize,continuesCallSelection,transformsSelectedAnswer} from '@/lib/call-selection-reference';
+it('recognizes written counts and keeps follow-up edits on the selected calls',()=>{
+ const next='Using those same three calls, turn the coaching point into a short role-play script. No names in the script. Under 85 words.';
+ expect(continuesCallSelection(next)).toBe(true);
+ expect(requestedSelectionSize(next)).toBe(3);
+ expect(requestedSelectionSize('Those 4 calls in 50 words')).toBe(4);
+ expect(requestedSelectionSize('Those calls in 50 words')).toBeUndefined();
+ expect(transformsSelectedAnswer('Make that same script warmer. Keep its original point, maximum 45 words.',[{role:'user',content:next}])).toBe(true);
+});
