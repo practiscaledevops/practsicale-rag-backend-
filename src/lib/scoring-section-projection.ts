@@ -1,12 +1,12 @@
 import type {SavedScoringSection} from './jobs/saved-scoring-reports';
 const heading=(s:SavedScoringSection)=>s.heading.replace(/^[#\s]+/g,'').trim().toUpperCase();
 const optional=new Set(['PHASE SCORECARD','ALL FIXES','TOP 3 STRENGTHS']);
-const retained=new Set(['QA SUMMARY','ROOT CAUSE','MAIN REASON THE CALL DID NOT CLOSE','TOP 3 PRIORITIES','BUYING JOURNEY','MISSED OPPORTUNITIES','IF I WERE COACHING THIS CONSULTANT TOMORROW','CALL SUMMARY','CALL RESULT','BUYING SIGNALS','FINAL BUYER CHECK']);
+const retained=new Set(['QA SUMMARY','ROOT CAUSE','MAIN REASON THE CALL DID NOT CLOSE','TOP 3 PRIORITIES','BUYING JOURNEY','MISSED OPPORTUNITIES','IF I WERE COACHING THIS CONSULTANT TOMORROW','CALL SUMMARY','CALL RESULT','BUYING SIGNALS','BUYING SIGNALS OBSERVED','FINAL BUYER CHECK','PHASE SCORECARD SUMMARY']);
 export function projectScoringSections(reports:{sections:SavedScoringSection[]}[],query?:string,latestTask?:string){
  const task=latestTask??query??'',intent=query??task;
- const explicitFull=/\b(full|complete|all|every)\s+(?:(?:call|qa|saved|scoring|report)\s+)*(?:reports?|sections?|analysis|breakdowns?|details?|fixes|strengths|concerns?|objections?|blockers?|themes?)\b|\b(phase|scorecard|scores?|scoring rubric|detailed|audit|verbatim|all fixes|strengths)\b/i.test(task);
- const focused=!!query&&!explicitFull&&/\b(concerns?|objections?|blockers?|coach(?:ing)?|scripts?|vsl|video)\b|\bnot closing\b/i.test(intent+' '+task);
- const known=(s:SavedScoringSection)=>retained.has(heading(s))||optional.has(heading(s))||/^CALL (?:QUALITY REPORT|COACHING REPORT|ANALYSIS)(?:\b|$)/.test(heading(s));
+ const explicitFull=/\b(full|complete|all|every)\s+(?:(?:call|qa|saved|scoring|report|client|customer)\s+)*(?:reports?|sections?|analysis|breakdowns?|details?|fixes|strengths|concerns?|pain[ -]?points?|objections?|blockers?|themes?)\b|\b(phase|scorecard|scores?|scoring rubric|detailed|audit|verbatim|all fixes|strengths)\b/i.test(task);
+ const focused=!!query&&!explicitFull&&/\b(concerns?|pain[ -]?points?|objections?|blockers?|coach(?:ing)?|scripts?|vsl|video)\b|\bnot closing\b/i.test(intent+' '+task);
+ const known=(s:SavedScoringSection)=>retained.has(heading(s))||optional.has(heading(s))||/^CALL CONTROL:\s*\d+\s*\/\s*\d+$/.test(heading(s))||/^CALL (?:QUALITY REPORT|COACHING REPORT|ANALYSIS)(?:\b|$)/.test(heading(s));
  const sufficient=(sections:SavedScoringSection[])=>sections.some(s=>/^(?:QA SUMMARY|ROOT CAUSE|MAIN REASON THE CALL DID NOT CLOSE|TOP 3 PRIORITIES)$/.test(heading(s)));
  const safe=focused&&reports.every(report=>report.sections.every(known)&&sufficient(report.sections));
  const included=reports.map(report=>safe?report.sections.filter(s=>!optional.has(heading(s))):report.sections);

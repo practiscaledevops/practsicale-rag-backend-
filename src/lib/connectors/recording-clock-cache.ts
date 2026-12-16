@@ -18,6 +18,17 @@ export function validRecordingForSource(row:CallRecord,value:RecordingTime):bool
  if(date){const delta=time-Date.parse(date+'T00:00:00Z');if(delta< -14*3600000||delta>=36*3600000)return false;}
  return true;
 }
+/** Source-authenticated cache entries can carry a transcript-header URL absent
+ * from the old feed. Never accept that URL on a generic live-clock write.
+ * Both the signed-in feed import and cache reads bind the exact source revision. */
+export function validIndexedRecording(row:CallRecord,value:RecordingTime):boolean{
+ if(canonicalRecordingLinks(row.metadata).length)return validRecordingForSource(row,value);
+ const m=row.metadata;
+ if(typeof m.source_record_id!=='string'||!m.source_record_id||
+   typeof m.source_updated_at!=='string'||!Number.isFinite(Date.parse(m.source_updated_at))||
+   !/^https:\/\/fathom\.video\/share\/[A-Za-z0-9_-]+$/.test(value.url))return false;
+ return validRecordingForSource({...row,metadata:{...m,recording_links:[value.url]}},value);
+}
 const cached=z.object({org_id:z.string(),document_id:z.string(),source_fingerprint:z.string().regex(/^[a-f0-9]{64}$/),policy_version:z.literal(RECORDING_CLOCK_POLICY),recording_started_at:z.string(),recording_url:z.string(),recording_id:z.string(),verified_at:z.string()});
 /** Soft misses preserve source lookup behavior during rollout/outage. This is not an authorization cache. */
 export async function preloadRecordingClocks(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache,signal?:AbortSignal):Promise<number>{
@@ -33,7 +44,7 @@ export async function preloadRecordingClocks(db:SupabaseClient,orgId:string,rows
     if(value.org_id!==orgId||!row||value.source_fingerprint!==recordingSourceFingerprint(row)||!Number.isFinite(Date.parse(value.verified_at)))continue;
     if(!Number.isFinite(Date.parse(value.recording_started_at)))continue;
     const clock={startedAt:new Date(value.recording_started_at).toISOString(),url:value.recording_url,recordingId:value.recording_id};
-    if(!validRecordingForSource(row,clock))continue;
+    if(!validIndexedRecording(row,clock))continue;
     cache.set(row.document_id,{key:recordingSourceKey(row),value:clock,verifiedAt:new Date(value.verified_at).toISOString()});loaded++;
    }
   }catch{signal?.throwIfAborted();}

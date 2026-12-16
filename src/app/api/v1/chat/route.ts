@@ -1,3 +1,4 @@
+import {expandEvidenceCitations} from '@/lib/expand-evidence-citations';
 import {resolveCallTaskContinuity} from '@/lib/call-task-continuity';
 import {ModelRetiredError,retiredModelReason} from '@/lib/model-lifecycle';
 import {continuesCallSelection,callSelectionFiltersChanged,hasCurrentCallSelectionLineage,issueCallSelectionReference,readCallSelectionReference,type CallSelectionReference} from '@/lib/call-selection-reference';
@@ -817,6 +818,7 @@ export async function POST(req: Request) {
       if(requestedSameCalls&&body.callSelectionToken&&!completedEvidence)latestFilter.latest=true;
       const latestSourceMode=researchEvidenceMode(query);
       let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
+      let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
           dataStream.write(formatDataStreamPart('text','The latest call is outside your current call-data access or source selection. No older call was substituted.'));return;
@@ -845,6 +847,16 @@ export async function POST(req: Request) {
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[],...(callSelectionToken?{callSelectionToken}: {})});return;
         }
+        // Selection/access checks above are complete. Guidance is independent of
+        // the selected bodies, but is still freshly scoped for this request.
+        if(latestSourceMode==='saved_scoring'&&(!latestEvidence.documentIds||latestEvidence.documentIds.length!==requestedLatestCount||new Set(latestEvidence.documentIds).size!==latestEvidence.documentIds.length)){
+          dataStream.write(formatDataStreamPart('text','The selected calls were identified, but their complete linked Scoring identities are unavailable. No raw transcript or older report was substituted.'));return;
+        }
+        const callGuidanceStartedAt=Date.now();
+        const guidanceWork=abortableModelWork(taskGuidance(ctx.orgId,query,scope,{shortAdvisory:requestPlan.deliverable==='coaching'&&(answerWordLimit(lastUser?.content??query)??Infinity)<=300}),AbortSignal.any([requestSignal,AbortSignal.timeout(10000)]))
+          .catch(()=>({chunks:[],warning:'Company guidance lookup is temporarily unavailable. Selected call evidence remains available; do not claim playbooks were checked.'}))
+          .finally(()=>{sourceStages.callGuidanceMs=Date.now()-callGuidanceStartedAt;});
+        try{
         if(latestSourceMode==='saved_scoring'){
           const ids=latestEvidence.documentIds;
           if(!ids||ids.length!==requestedLatestCount||new Set(ids).size!==ids.length){
@@ -868,13 +880,14 @@ export async function POST(req: Request) {
           dataStream.write(formatDataStreamPart('text','The latest call was identified, but its complete transcript is unavailable or its selection changed during the lookup. I cannot ground a call-specific VSL in a scorecard alone. No older call was substituted.'));return;
         }
         }
+        }finally{
+          // Also consume guidance on failed/early-returning hydration. Its own
+          // bounded wait cannot hold a failure response indefinitely.
+          selectedGuidance=await guidanceWork;
+        }
       }
 
-      if(latestEvidence)dataStream.writeData({type:'status',stage:'searching',label:'Loading relevant company guidance'});
       if(latestEvidence&&latestFilter.verifiedTimesOnly)latestEvidence.note=[latestEvidence.note,'Selection explicitly limited to calls with verified recording times. Calls without verified times are excluded, so this is not an exhaustive latest-call ranking of the entire library.'].filter(Boolean).join('\n');
-      const callGuidanceStartedAt=Date.now();
-      const selectedGuidance=latestEvidence?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:requestPlan.deliverable==='coaching'&&(answerWordLimit(lastUser?.content??query)??Infinity)<=300}):null;
-      if(latestEvidence)sourceStages.callGuidanceMs=Date.now()-callGuidanceStartedAt;
       if(latestEvidence&&body.modelBudgetUsd===0){
         const selected=latestEvidence.scorecard[0];
         dataStream.write(formatDataStreamPart('text','Latest-call VSL evidence verified: '+latestEvidence.scorecard.map(row=>row.consultant+' → '+row.prospect).join('; ')+'. Recording start: '+(selected.startedAt??'exact time unavailable')+' ('+timeZone+': '+selected.date+' '+(selected.time??'')+'). '+latestEvidence.chunks.length+' source '+(latestSavedEvidence?'Scoring report sections':'transcript chunks')+' loaded; '+(selectedGuidance?.chunks.length??0)+' company-guidance chunks loaded. Paid generation is disabled for this request; no VSL was generated.'));
@@ -1259,7 +1272,7 @@ export async function POST(req: Request) {
       const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
         /\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(query)&&
         !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(lastUser?.content??query);
-      const deliveryContract=[deliveryInstruction(currentBrief),conciseThemes?'For this thematic question, read all selected reports, then start with a short synthesis. Group related concerns in a compact list with evidence references. Aim for 180–260 words unless more are needed for accuracy or specifically requested. State scope and material limitations once. Avoid an unsolicited call-by-call report.':''].filter(Boolean).join('\n');
+      const deliveryContract=[deliveryInstruction(currentBrief),conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const system = assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
@@ -1432,6 +1445,9 @@ export async function POST(req: Request) {
       }
 
       if (!fullText.trim()) throw new Error("The provider returned no answer text");
+      // Restore unique short citations before the independent check and storage.
+      // Ambiguous/unknown IDs are still handled by the normal rejection path.
+      if(conciseThemes && verifyBeforeRelease && !series)fullText=expandEvidenceCitations(fullText,retrievedIds);
 
       if (clipped) {
         if (releaseWhileGenerating) writeAnswerText(CLIPPED_NOTE);

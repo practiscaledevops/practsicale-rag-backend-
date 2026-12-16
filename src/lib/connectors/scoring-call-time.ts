@@ -1,4 +1,4 @@
-import {canonicalRecordingLinks,recordingSourceKey,preloadRecordingClocks,saveRecordingClock,validRecordingForSource} from './recording-clock-cache';
+import {canonicalRecordingLinks,recordingSourceKey,preloadRecordingClocks,saveRecordingClock,validIndexedRecording} from './recording-clock-cache';
 import {abortableModelWork} from '@/lib/model-runtime';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {guardedFetch} from '@/lib/ingest-adapters/fetch';
@@ -41,7 +41,7 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
  // or proof of an exact global latest ranking. Never re-fetch every unresolved
  // recording on the interactive path when the index already satisfies N.
  if(verifiedOnly){
-  const indexed=rows.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.key===recordingSourceKey(row)&&entry.value&&validRecordingForSource(row,entry.value)?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
+  const indexed=rows.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.key===recordingSourceKey(row)&&entry.value&&validIndexedRecording(row,entry.value)?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
   if(indexed.length>=count){
    indexed.sort((a,b)=>Date.parse(b.time.startedAt)-Date.parse(a.time.startedAt));
    const threshold=Date.parse(indexed[count-1].time.startedAt),indexedIds=new Set(indexed.map(entry=>entry.row.document_id));

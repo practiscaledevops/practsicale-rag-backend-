@@ -1011,3 +1011,22 @@ it.each([true,false])('resumes writing instead of a plain roster for legacy Home
    expect(events(text).find(e=>e.type==='generation_receipt')).toMatchObject({callSelectionMode:'fresh_latest',savedScoringReportsRead:10,timing:{scriptsVerified:10}});
  }finally{settings.features.faithfulnessCheck=old;judge.mockRestore();writer.mockRestore();}
 });
+// Independent current guidance starts only after the selected call passes its gates.
+it.each(['saved_scoring','transcript_audit'])('overlaps scoped guidance with selected body hydration: %s',async basis=>{
+ const guidance=vi.spyOn(await import('@/lib/task-guidance'),'taskGuidance');let releaseGuidance!:(v:any)=>void,releaseBody!:(v:any)=>void;
+ guidance.mockImplementationOnce(()=>new Promise(resolve=>{releaseGuidance=resolve;}));
+ const id='11111111-1111-4111-8111-000000000010',card={date:'2026-12-15',startedAt:'2026-12-15T10:00:00Z',consultant:'Consultant',prospect:'Selected prospect',practice:'Home Care',outcome:'Not Closed'},selected={complete:true,documentIds:[id],scorecard:[card],chunks:[]};
+ const body={id:'body-overlap',document_id:id,source_type:basis==='saved_scoring'?'call_score':'transcript',parent_id:null,metadata:{is_summary:false},content:'Original selected report evidence.'};
+ m.scoring.mockResolvedValueOnce(selected);if(basis==='saved_scoring')m.savedScoring.mockImplementationOnce(()=>new Promise(resolve=>{releaseBody=resolve;}));else m.scoring.mockImplementationOnce(()=>new Promise(resolve=>{releaseBody=resolve;}));
+ const response=send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:(basis==='transcript_audit'?'Perform an independent transcript audit. ':'')+'Use the latest1 Home Care call to write a script.'}]});
+ try{await vi.waitFor(()=>{expect(guidance).toHaveBeenCalledOnce();expect(typeof releaseBody).toBe('function');});
+  expect(m.streamText).not.toHaveBeenCalled();releaseBody(basis==='saved_scoring'?{basis,reportsRead:1,reportIds:['report1'],structuredReports:[],chunks:[body]}:{...selected,chunks:[body]});
+  releaseGuidance({chunks:[]});const {text}=await response;expect(text).toContain('no VSL was generated');expect(events(text).find(e=>e.type==='generation_receipt')?.sourceStages).toMatchObject({savedScoringReadMs:basis==='saved_scoring'?expect.any(Number):null,callGuidanceMs:expect.any(Number)});expect(m.streamText).not.toHaveBeenCalled();
+ }finally{releaseGuidance?.({chunks:[]});guidance.mockRestore();}
+});
+it('bounds optional guidance even if it never settles and the selected saved body fails',async()=>{
+ const guidance=vi.spyOn(await import('@/lib/task-guidance'),'taskGuidance').mockImplementationOnce(()=>new Promise(()=>{}));
+ const realTimeout=AbortSignal.timeout.bind(AbortSignal);const timeout=vi.spyOn(AbortSignal,'timeout').mockImplementation(ms=>realTimeout(ms===10000?10:ms));
+ const id='11111111-1111-4111-8111-000000000011';m.scoring.mockResolvedValueOnce({complete:true,documentIds:[id],scorecard:[{date:'2026-12-15',consultant:'Consultant',prospect:'Selected',practice:'Home Care',outcome:'Not Closed'}],chunks:[]});m.savedScoring.mockRejectedValueOnce(Error('body unavailable'));
+ try{const {text}=await send([],{capabilities:ALL_CAPS,modelBudgetUsd:0,messages:[{role:'user',content:'Write a script using latest1 Home Care call.'}]});expect(text).toContain('complete current saved Scoring analysis is unavailable');expect(guidance).toHaveBeenCalledOnce();expect(m.streamText).not.toHaveBeenCalled();}finally{guidance.mockRestore();timeout.mockRestore();}
+});

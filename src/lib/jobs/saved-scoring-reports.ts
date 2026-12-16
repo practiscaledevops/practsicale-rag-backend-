@@ -26,12 +26,17 @@ export async function loadSavedScoringBatch(db:SupabaseClient,orgId:string,calls
  const docs=await db.from('documents').select('id,org_id,data_source_id,source_type,metadata').eq('org_id',orgId).eq('source_type','transcript').in('id',calls.map(c=>c.documentId)).abortSignal(signal);
  if(docs.error)throw Error('Selected source identities temporarily unavailable');
  const sources=unique((docs.data??[]).map(d=>d.data_source_id).filter(Boolean));
- const active=await db.from('data_sources').select('id,org_id,is_active,source_type').eq('org_id',orgId).in('id',sources).abortSignal(signal);
- if(active.error)throw Error('Current Scoring source access temporarily unavailable');
- const allowed=new Set((active.data??[]).filter(s=>s.is_active===true&&s.source_type==='call_score').map(s=>s.id));
  const recordIds=unique((docs.data??[]).map(d=>record(d.metadata).source_record_id).filter((v):v is string=>typeof v==='string'&&!!v));
- const candidates=recordIds.length?await db.from('documents').select('id,org_id,data_source_id,source_type,metadata,content_hash').eq('org_id',orgId).eq('source_type','call_score').in('data_source_id',sources).in('metadata->>source_record_id',recordIds).abortSignal(signal):{data:[],error:null};
- if(candidates.error)throw Error('Saved Scoring reports temporarily unavailable');
+ // Independent identity checks share the same exact org/source scope. Neither
+ // result can release report bodies before BOTH current reads have settled.
+ const [activeRead,candidateRead]=await Promise.allSettled([
+  db.from('data_sources').select('id,org_id,is_active,source_type').eq('org_id',orgId).in('id',sources).abortSignal(signal),
+  recordIds.length?db.from('documents').select('id,org_id,data_source_id,source_type,metadata,content_hash').eq('org_id',orgId).eq('source_type','call_score').in('data_source_id',sources).in('metadata->>source_record_id',recordIds).abortSignal(signal):Promise.resolve({data:[],error:null}),
+ ]);
+ if(activeRead.status==='rejected'||activeRead.value.error)throw Error('Current Scoring source access temporarily unavailable');
+ if(candidateRead.status==='rejected'||candidateRead.value.error)throw Error('Saved Scoring reports temporarily unavailable');
+ const active=activeRead.value,candidates=candidateRead.value;
+ const allowed=new Set((active.data??[]).filter(s=>s.is_active===true&&s.source_type==='call_score').map(s=>s.id));
  const reportIds=(candidates.data??[]).map(d=>d.id),chunks:{id:string;document_id:string;content:string;parent_id:string|null;metadata:Record<string,unknown>}[]=[];
  if(reportIds.length)for(let offset=0;;offset+=500){signal.throwIfAborted();const page=await db.from('chunks').select('id,document_id,content,parent_id,metadata').eq('org_id',orgId).eq('source_type','call_score').in('document_id',reportIds).order('id').range(offset,offset+499).abortSignal(signal);if(page.error)throw Error('Complete saved Scoring report sections temporarily unavailable');chunks.push(...(page.data??[]));if((page.data?.length??0)<500)break;}
  const reports:SavedScoringReport[]=[],missingReports:SavedScoringBatch['missingReports']=[];
