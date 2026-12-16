@@ -20,7 +20,7 @@ import {loadChatSetup} from '@/lib/chat-setup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
-import {verificationTimeoutMs} from '@/lib/verification-timeout';
+import {answerCheckTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
 import {seriesSource} from '@/lib/jobs/series-source';
 import {isAnchoredScriptHookEdit,resolveScriptEditContinuation,exactScriptMetadata} from '@/lib/jobs/script-followup';
@@ -1666,12 +1666,14 @@ export async function POST(req: Request) {
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;
             if(!fp)return null;
+            const verificationEvidence=context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext;
             return verifyWithAvailabilityRecovery({
               signal:requestSignal,
               canRetry:()=>verificationAvailabilityRetries===0&&Date.now()<deadline-25_000,
               onRetry:()=>{verificationAvailabilityRetries++;dataStream.writeData({type:'status',stage:'quality',label:'Retrying the evidence check after a temporary interruption'});},
-              verify:retry=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,text,fp!,verifierModel,
-                AbortSignal.any([requestSignal,AbortSignal.timeout(retry?Math.min(20_000,Math.max(1,deadline-Date.now()-5000)):verificationTimeoutMs(verifierModel,shortAnswer,deadline-Date.now()-5000))]),verificationTask,resolvedVerifierModel),
+              verify:retry=>checkFaithfulness(verificationEvidence,text,fp!,verifierModel,
+                AbortSignal.any([requestSignal,AbortSignal.timeout(answerCheckTimeoutMs(verifierModel,shortAnswer,deadline-Date.now()-5000,retry,
+                  !!(editedChunks||draftRef)&&!hasAttachments&&!deepAnalysis,answerWords(text),verificationEvidence.length))]),verificationTask,resolvedVerifierModel),
             });
           },
           canRepair: () => Date.now() < deadline - 80_000,

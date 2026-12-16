@@ -9,3 +9,13 @@ export function verificationTimeoutMs(modelId:string,shortAnswer:boolean,remaini
 export function verificationTokenLimit(modelId:string):number {
  return /^claude-(?:sonnet|opus)-5(?:[.-]|$)/i.test(modelId)?2500:1000;
 }
+
+/** Small evidence-backed edits normally verify in a few seconds. Recover a
+ * stalled provider within the old 45 s window, keeping the same evidence
+ * and policy and never using the answer size to change the writer's limit. */
+export function answerCheckTimeoutMs(model:string,short:boolean,remaining:number,retry:boolean,edit:boolean,words:number,evidenceChars:number){
+ const compact=edit && model==='gpt-6.1-sol' && !short && words>0 && words<=80 && evidenceChars<=16000;
+ if(!Number.isFinite(remaining))return 1;
+ if(compact)return Math.max(1,Math.min(retry?35000:10000,Math.floor(remaining)));
+ return retry?Math.max(1,Math.min(20000,Math.floor(remaining))):verificationTimeoutMs(model,short,remaining);
+}
