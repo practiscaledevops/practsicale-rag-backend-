@@ -83,7 +83,7 @@ export async function writeAssignedSeries(input:SeriesInput, items:WritingAssign
       active.throwIfAborted();
       if(attempt)retries++;
       try{
-        const draft=await input.generate(assignment+feedback,2400,signal(68000));
+        const draft=await input.generate(assignment+feedback,2400,signal(68000),attempt===0?item.topic:undefined);
         const result=draft.finishReason==='stop'?parseItem(draft.text,item,i):undefined;
         if(!result){feedback='\nReturn one complete, concise entry with exactly the specified headings. No markup or citations in spoken copy.';continue;}
         const problems=input.issues(result.text);

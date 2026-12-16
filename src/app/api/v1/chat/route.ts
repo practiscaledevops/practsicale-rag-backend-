@@ -37,6 +37,7 @@ import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
+import {writingEvidence} from '@/lib/script-evidence';
 import {listedScriptAssignments} from '@/lib/assigned-scripts';
 import {priorObjectionBrief,objectionDelivery,OBJECTION_TASK} from '@/lib/objection-writing';
 import {transformsSelectedAnswer,requestedSelectionSize} from '@/lib/call-selection-reference';
@@ -1397,7 +1398,7 @@ export async function POST(req: Request) {
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
       const deliveryContract=[deliveryInstruction(currentBrief),objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
-      const system = assembleGenerationSystemPrompt({
+      const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
         reasoningOrder:out.fallback?'':REASONING_ORDER_INSTRUCTION,
@@ -1405,8 +1406,9 @@ export async function POST(req: Request) {
         requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:objectionBrief?query:resolvedTask.latestRequest,resolvedRequest:objectionBrief?query:resolvedTask.resolvedRequest}),
         creative:creative?creativeInstruction(prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history),seed):'',
         directives,attachments:hasAttachments?attachmentBlock:'',
-        context:generationEvidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
+        context:evidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
       });
+      const system=generationSystem(generationEvidence);
       const focusedJob=completedEvidence?.focusedScriptNumber?completedEvidence.fullSavedResearchJobId:null;
       const generationTurns=focusedJob?messages.map(m=>m.role==='assistant'&&m.content.includes('[Completed research job: '+focusedJob+']')&&m.content.includes('## Script 1 —')&&m.content.includes('## Script 2 —')?{...m,content:'[The requested script is included in the authorized job evidence]'}:m):draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
       const baseMessages = [...convertToCoreMessages(generationTurns),...(objectionBrief&&objectionBrief!==lastUser?.content?[{role:'user' as const,content:'Complete my previous writing brief now using the original selected evidence. The repeated question identifies the source, not a new analysis task.'}]:[]),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
@@ -1451,11 +1453,16 @@ export async function POST(req: Request) {
         await sourcesReady;
         const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
         let usage:FaithfulnessVerdict['usage'];
+        const forTopic=assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
+          ?writingEvidence(latestSavedEvidence.structuredReports,latestSavedEvidence.chunks):undefined;
+        const common=forTopic?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),LATEST_SAVED_SCORING_BASIS,latestEvidence?.note,
+          'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning].filter(Boolean).join('\n\n'):'';
         seriesResult=await writeScriptSeries({
           spec:series,assignments,signal:requestSignal,deadline,progress,
-          generate:async(instruction,limit,signal)=>{
+          generate:async(instruction,limit,signal,firstDraftTopic)=>{
+            const writerSystem=forTopic&&firstDraftTopic?generationSystem(common+'\n\n'+forTopic(firstDraftTopic)):system;
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
-              model:resolvedModel,system,messages:[...baseMessages,{role:'user',content:instruction}],
+              model:resolvedModel,system:writerSystem,messages:[...baseMessages,{role:'user',content:instruction}],
               ...generationParams(modelId,{maxTokens:limit,temperature:settings.generation.temperature}),
               abortSignal:signal,maxRetries:0,
             })),signal);

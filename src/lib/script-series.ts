@@ -10,7 +10,7 @@ export type SeriesInput = {
   spec: ScriptSpec;
   signal: AbortSignal;
   deadline: number;
-  generate: (instruction:string, maxTokens:number, signal:AbortSignal)=>Promise<Draft>;
+  generate: (instruction:string, maxTokens:number, signal:AbortSignal, firstDraftTopic?:string)=>Promise<Draft>;
   verify: (text:string, signal:AbortSignal, assignment:string)=>Promise<FaithfulnessVerdict|null>;
   issues: (text:string)=>string[];
   progress: (label:string)=>void;
