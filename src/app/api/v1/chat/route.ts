@@ -36,6 +36,7 @@ import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
 import {transformsSelectedAnswer} from '@/lib/call-selection-reference';
 import {planBusinessSources} from "@/lib/connectors/business-source-plan";
+import { readClosedComparison } from "@/lib/connectors/scoring-period-comparison";
 import { comparisonExplanation, readPayrollScoringComparison, resolvePayrollScoringComparison } from "@/lib/connectors/payroll-scoring-comparison";
 import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-report";
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
@@ -558,6 +559,10 @@ export async function POST(req: Request) {
                 return (await readLivePayroll("performance", email, from, through, signal)).data;
               },
               async scoring() {
+                if (payrollScoring.closedOnly && latestScoringInScope(scope)) {
+                  const result = await readClosedComparison(supabaseAdmin(),ctx.orgId,payrollScoring,timeZone,signal);
+                  if (result) return result;
+                }
                 const report = await fetchCallsByFilter(supabaseAdmin(), ctx.orgId,
                   { isReview: true, dateFrom: from, dateTo: through },
                   { maxCalls: 0, maxTokens: 0, timeZone, metadataOnly: true, signal });

@@ -10,7 +10,7 @@ export function latestSnapshotEligible(filter:CallReviewFilter,opts:{metadataOnl
 /** One current roster/clock snapshot, no authorization or external-clock cache.
  * Missing rollout RPC, malformed/oversized snapshot or insufficient positive
  * clocks returns null so the unchanged legacy path retains its recovery. */
-export async function latestRecordingSnapshot(db:SupabaseClient,orgId:string,filter:CallReviewFilter,signal?:AbortSignal):Promise<{rows:CallRecord[];cache:RecordingCache;selectionStats:RecordingSelectionStats}|null>{
+export async function readRecordingRoster(db:SupabaseClient,orgId:string,filter:Pick<CallReviewFilter,'practiceType'|'ticketCategory'|'crmStatus'|'originalOutcome'>,signal?:AbortSignal):Promise<{rows:CallRecord[];cache:RecordingCache}|null>{
  try{
   signal?.throwIfAborted();const read=db.rpc('read_latest_scoring_recording_snapshot',{p_org_id:orgId,p_filters:{practice_type:filter.practiceType??null,ticket_category:filter.ticketCategory??null,crm_status:filter.crmStatus??null,original_outcome:filter.originalOutcome??null}});
   const result=await read.abortSignal(AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(5000)]));
@@ -27,6 +27,15 @@ export async function latestRecordingSnapshot(db:SupabaseClient,orgId:string,fil
     if(validIndexedRecording(row,value))cache.set(row.document_id,{key:recordingSourceKey(row),value,verifiedAt:new Date(clock.verified_at).toISOString()});
    }
   }
+  return {rows,cache};
+ }catch{signal?.throwIfAborted();return null;}
+}
+
+export async function latestRecordingSnapshot(db:SupabaseClient,orgId:string,filter:CallReviewFilter,signal?:AbortSignal):Promise<{rows:CallRecord[];cache:RecordingCache;selectionStats:RecordingSelectionStats}|null>{
+ try{
+  const roster=await readRecordingRoster(db,orgId,filter,signal);
+  if(!roster)return null;
+  const {rows,cache}=roster;
   const count=filter.latestCount??1,indexed=rows.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.value?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
   if(indexed.length<count)return null;
   indexed.sort((a,b)=>Date.parse(b.time.startedAt)-Date.parse(a.time.startedAt));
