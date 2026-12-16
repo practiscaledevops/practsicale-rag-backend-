@@ -79,3 +79,21 @@ it('exposes only bounded source substage codes for missing or rejected tokens',a
  await expect(requireSourcePermissionIdentity('invalid-session','reporting.view',signal,{adminOnly:true})).rejects.toMatchObject({name:'SourceAccessError',code:'source_user_http_401',message:'Source access unavailable'});
 });
 it('distinguishes a current profile denial without relaxing its admin gate',async()=>{setup({chatbotRole:'user',permissions:['reporting.view']});await expect(requireSourcePermissionIdentity('session','reporting.view',signal,{adminOnly:true})).rejects.toMatchObject({code:'source_profile_role',message:'Source access denied'});});
+
+it('joins only pending session reads, with independent permission decisions and fresh revocations', async()=>{
+ const fetcher=setup();
+ const results=await Promise.allSettled([requireSourcePermission('token','dashboard.view',signal),requireSourcePermission('token','pipeline.view',signal)]);
+ expect(fetcher).toHaveBeenCalledTimes(3);
+ expect(results.map(x=>x.status)).toEqual(['fulfilled','rejected']);
+ const next=setup({sourceActive:false});
+ await expect(requireSourcePermission('token','dashboard.view',signal)).rejects.toThrow();
+ expect(next).toHaveBeenCalledTimes(3);
+});
+it('does not share reads between two different sessions for one account',async()=>{
+ setup();
+ const f=vi.fn(async(input:string)=>input.includes('/auth/')?Response.json({id,email:'person@example.com',email_confirmed_at:'2026-01-01'}):
+ input.includes('profiles')?Response.json([{is_active:true}]):Response.json([{role:'admin',role_id:null,active:true,admin_roles:null}]));
+ vi.stubGlobal('fetch',f);
+ await Promise.all(['a','b'].map(token=>requireSourcePermission(token,'dashboard.view',signal)));
+ expect(f).toHaveBeenCalledTimes(6);
+});

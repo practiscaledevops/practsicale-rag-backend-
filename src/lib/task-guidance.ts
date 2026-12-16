@@ -1,3 +1,5 @@
+import {inFlightRead} from './connectors/inflight-read';
+import {createHash} from 'node:crypto';
 import {getObjectsByIds} from '@/lib/knowledge-store';
 import {supabaseAdmin} from '@/lib/supabase';
 import {eligibleKnowledge,evidenceLabel} from '@/lib/knowledge-evidence';
@@ -13,6 +15,10 @@ export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters,
  const terms=[...new Set((query.toLowerCase().match(/\b(?:referrals?|research|implementation|objections?|trust|proof|sales|scripts?|vsl|video|email|discovery|closing|coaching|pricing|follow.up|value|guarantees?|healthcare|marketing)\b/g)??[]))].slice(0,16);
  if(!terms.length)terms.push(requestedDeliverable(query)==='writing'?'copywriting':'sales','guidance');
  try{
+  // This lookup depends only on these terms and the full effective scope.
+  // Conversation, draft and answer generation are always independent.
+  const key=createHash('sha256').update(JSON.stringify([orgId,terms,allowed,!!options.shortAdvisory,process.env.EMBEDDING_DIM])).digest('hex');
+  return await inFlightRead('task-guidance:'+key,AbortSignal.timeout(15000),async()=>{
   const chunks=await hybridSearchLane({orgId,query:terms.join(' OR '),scope:allowed,
    classes:options.shortAdvisory?['playbook','organizational_learning']:['playbook','organizational_learning','platform_intelligence','business_reality','raw_archive'],sourceTypes:allowed.sourceTypes,
    queryEmbedding:new Array(Number(process.env.EMBEDDING_DIM??1024)).fill(0),semanticWeight:0,fullTextWeight:1,matchCount:32});
@@ -34,5 +40,6 @@ export async function taskGuidance(orgId:string,query:string,scope:ScopeFilters,
    return object?{...c,content:'SOURCE ROLE: '+evidenceLabel(object)+'\n'+c.content,metadata:{...c.metadata,internal_validation:object.internal_validation,object_ref:object.ref,object_version:object.version,evidence_class:object.intelligence_class}}:{...c,content:'SOURCE ROLE: Unclassified source material; do not infer human approval or tested results.\n'+c.content};
   });
   return {chunks:selected,...(!selected.length?{warning:'No matching authorized company guidance was found. Do not invent a playbook or policy.'}:{})};
+  });
  }catch{return {chunks:[],warning:'Company guidance lookup is temporarily unavailable. Selected call evidence remains available; do not claim playbooks were checked.'};}
 }

@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {inFlightRead} from './inflight-read';
 import {sharedSourceRead} from './shared-source-read';
 import {requireSourceReportGrants} from './source-access';
-import {readLivePayroll,sourcePermissions,type planPayrollReports} from './payroll-live';
+import {type LivePayrollReport,readLivePayroll,sourcePermissions,type planPayrollReports} from './payroll-live';
 import {selectAdvisoryReport} from '@/lib/response-guidance';
 /** Request-local grants only. An authorized source read can recover once;
  * recovery rechecks current grants before touching the source again. */
@@ -15,6 +15,28 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
  const reports=await Promise.all(plan.reports.map(async report=>{
   const allowed=(grant:Awaited<ReturnType<typeof requireSourceReportGrants>>)=>grant.permissions.includes('*')||grant.permissions.includes(sourcePermissions[report]);
   const run=async(email:string)=>{
+   // Share the authorized aggregate only while it is in flight. Select named
+   // teams per caller. A query requiring other records keeps the full path.
+   if(report==='performance'&&!combinedActivityEvidence&&/\bteam\s+(?!(?:using|show|performance|leader|with|and|on|in|by|for|based|from|is|has|of)\b)[a-z]/i.test(query)&&/\bshow[\s-]?(?:ups?|rate)\b/i.test(query)
+      &&!/\b(?:setters?|consultants?|individuals?|all teams|company.wide|clients?|prospects?|dials?|appointments?|bookings?|booked|closings?)\b/i.test(query)){
+    const key=createHash('sha256').update(JSON.stringify(['team-metrics-v1',process.env.PAYROLL_BRIDGE_KEY,email,report,plan.from,plan.through])).digest('hex');
+    const compact=await inFlightRead('report:'+key,signal,()=>sharedSourceRead(key,AbortSignal.timeout(25000),async readSignal=>{
+     const raw=await readLivePayroll(report,email,plan.from,plan.through,readSignal);
+     const data=raw.data as {teams?:unknown[];summary?:{absent_shows?:unknown}}|null;
+     if(!Array.isArray(data?.teams))return null;
+     const teams=data.teams.map(row=>{
+      const t=row as Record<string,unknown>;
+      return {key:t.key,label:t.label,showed:t.showed,happened:t.happened,show_rate:t.show_rate,closings:t.closings,usd_minor:t.usd_minor};
+     });
+     const metrics:LivePayrollReport={...raw,data:{teams,summary:{absent_shows:data.summary?.absent_shows??null}}};
+     return JSON.stringify(metrics).length<=90000?metrics:null;
+    }));
+    if(compact){
+     const selected=selectAdvisoryReport(query,compact);
+     const projection=selected.data as {teams?:unknown;metric_definitions?:unknown};
+     if(selected!==compact&&Array.isArray(projection?.teams)&&projection.metric_definitions&&JSON.stringify(selected).length<=Math.floor(90000/plan.reports.length))return selected;
+    }
+   }
    const key=createHash('sha256').update(JSON.stringify([process.env.PAYROLL_BRIDGE_KEY,email,report,plan.from,plan.through,query])).digest('hex');
    return inFlightRead('report:'+key,signal,()=>sharedSourceRead(key,AbortSignal.timeout(25000),async readSignal=>{
     const selected=selectAdvisoryReport(query,await readLivePayroll(report,email,plan.from,plan.through,readSignal));
