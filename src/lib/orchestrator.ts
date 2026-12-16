@@ -47,6 +47,7 @@ import {
   LANE_CLASS,
   LANE_LABEL,
   detectWorkModeHeuristic,
+  writingWorkMode,
   resolveEffectiveMode,
   effectivePolicy,
   normalizeMode,
@@ -165,7 +166,7 @@ export async function classifyIntent(opts: {
   const mode = normalizeMode(o.work_mode) ?? fallback.workMode;
   const primary = o.primary_domain && isDomain(o.primary_domain) ? o.primary_domain : fallback.primaryDomain;
   return {
-    workMode: requestedDeliverable(opts.query)==='writing'?'copywriter':mode === "auto" ? fallback.workMode : mode,
+    workMode: requestedDeliverable(opts.query)==='writing'?writingWorkMode(opts.query):mode === "auto" ? fallback.workMode : mode,
     intentKind: requestedDeliverable(opts.query)==='writing'?'create':o.intent_kind,
     primaryDomain: primary,
     relatedDomains: (o.related_domains ?? []).filter((d) => isDomain(d) && d !== primary).slice(0, 3),

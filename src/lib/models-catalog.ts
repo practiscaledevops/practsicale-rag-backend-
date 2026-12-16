@@ -1,3 +1,4 @@
+import {catalogAvailability} from './model-lifecycle';
 // Typed catalog of selectable chat models, grouped by provider.
 //
 // Powers the consumer app's model dropdown via GET /api/v1/models and documents
@@ -106,5 +107,5 @@ export function generationParams(
 
 /** The full catalog with per-model availability resolved from the environment. */
 export function getCatalog(): CatalogModel[] {
-  return MODELS.map((m) => ({ ...m, availability: availability(m.provider) }));
+  return MODELS.map((m) => ({ ...m, availability: catalogAvailability(m.id,availability(m.provider).status === "available") }));
 }

@@ -1,3 +1,4 @@
+import {routingIntentText} from '@/lib/routing-intent';
 import {requestedDeliverable} from '@/lib/request-plan';
 // Work modes — "which expert am I talking to". ONE Brain, many jobs: a mode is
 // a retrieval POLICY (which intelligence lanes matter, which domains/types get
@@ -460,10 +461,14 @@ When the context includes CALL TRANSCRIPTS (chunks headed "consultant \u2192 pro
  * Heuristic mode detection (no model call) — the fallback for Auto when the
  * intent classifier is unavailable, and a sanity prior for it.
  */
+/** Writing is a deliverable; founder voice is its more specific author mode. */
+export function writingWorkMode(query:string):'copywriter'|'ceo_content'{
+ return /\b(my story|i learned|i removed|i did|as a founder|my experience|ceo content|founder content)\b/i.test(routingIntentText(query))?'ceo_content':'copywriter';
+}
 export function detectWorkModeHeuristic(query: string): WorkMode {
   const q = (query || "").toLowerCase();
   const has = (...words: string[]) => words.some((w) => q.includes(w));
-  if(requestedDeliverable(query)==='writing')return has('my story','i learned','i removed','i did','as a founder','my experience','ceo content','founder content')?'ceo_content':'copywriter';
+  if(requestedDeliverable(query)==='writing')return writingWorkMode(query);
 
   if (has("training", "course", "curriculum", "lesson plan", "workshop", "onboarding program", "teach my")) return "training_builder";
   if (has("sop", "standard operating", "procedure", "step-by-step process", "runbook", "process doc")) return "sop_builder";

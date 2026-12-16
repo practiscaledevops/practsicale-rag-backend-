@@ -1,3 +1,4 @@
+import {catalogAvailability} from '@/lib/model-lifecycle';
 // GET /api/v1/models — the selectable model catalog + per-model availability,
 // so a consumer app can build a model dropdown for /api/v1/chat's `model` field.
 //
@@ -34,9 +35,7 @@ export async function GET(req: Request) {
 
   const models = catalog.map((m) => ({
     ...m,
-    availability: present.get(m.provider)
-      ? { status: "available" as const }
-      : { status: "unavailable" as const, reason: "no api key" },
+    availability: catalogAvailability(m.id, Boolean(present.get(m.provider))),
   }));
 
   return Response.json({ models });

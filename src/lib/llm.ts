@@ -1,3 +1,4 @@
+import {assertModelNotRetired} from './model-lifecycle';
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { wrapLanguageModel, type LanguageModelV1, type LanguageModelV1Middleware } from "ai";
@@ -85,9 +86,10 @@ export function resolveModelId(tierOrId?: string): string {
  */
 export function modelWithProviderKey(tierOrId:string|undefined,apiKey:string|undefined){
  const id=resolveModelId(tierOrId);
+ assertModelNotRetired(id);
  return boundModel(id.startsWith('claude')?guardSamplingParams(createAnthropic({apiKey})(id)):openAIModel(id,apiKey));
 }
-export async function getModel(tierOrId?:string){const id=resolveModelId(tierOrId);return modelWithProviderKey(id,await getProviderKey(id.startsWith('claude')?'anthropic':'openai'));}
+export async function getModel(tierOrId?:string){const id=resolveModelId(tierOrId);assertModelNotRetired(id);return modelWithProviderKey(id,await getProviderKey(id.startsWith('claude')?'anthropic':'openai'));}
 
 // ---- Env-only variants (kept for callers/scripts that don't resolve DB keys) ----
 
@@ -99,6 +101,7 @@ export function modelForTier(tierOrId?: string) {
 /** Choose a provider model by id using the default (env) credentials. */
 export function model(name?: string) {
   const id = name ?? TIER_ENV.recommended;
+  assertModelNotRetired(id);
   return boundModel(id.startsWith("claude") ? guardSamplingParams(anthropic(id)) : openAIModel(id));
 }
 

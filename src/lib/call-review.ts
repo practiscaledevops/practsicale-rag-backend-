@@ -211,7 +211,7 @@ function localStamp(ts: unknown, timeZone: string): string | null {
   return Number.isNaN(t) ? null : localDateTime(t, timeZone);
 }
 /** A scorecard row from authoritative occurrence/outcome metadata. */
-function toScorecardRow(m: Record<string, unknown>, timeZone: string): ScorecardRow {
+export function toScorecardRow(m: Record<string, unknown>, timeZone: string): ScorecardRow {
   const outcomeAt = outcomeTimestamp(m.outcome_event_at);
   const start=recordedCallStart(m);
   return {
@@ -1047,10 +1047,10 @@ export async function fetchCallsByFilter(
   db: SupabaseClient,
   orgId: string,
   filter: CallReviewFilter,
-  opts: { maxCalls: number; maxTokens: number; timeZone?: string; metadataOnly?: boolean; signal?: AbortSignal; recordingTimes?:RecordingCache }
+  opts: { maxCalls: number; maxTokens: number; timeZone?: string; metadataOnly?: boolean; signal?: AbortSignal; recordingTimes?:RecordingCache;documentIds?:string[] }
 ): Promise<{ chunks: RetrievedChunk[]; callCount: number; note: string | null; scorecard: ScorecardRow[]; totalMatched: number; complete?: boolean; undated?: number; documentIds?: string[]; scorecardByDocument?: Map<string, ScorecardRow>;recordingTimes?:RecordingCache;selectionStats?:RecordingSelectionStats }> {
   const timeZone = resolveTimeZone(opts.timeZone);
-
+  if(opts.documentIds&&(opts.documentIds.length<1||opts.documentIds.length>25||new Set(opts.documentIds).size!==opts.documentIds.length))throw Error('Invalid exact call membership');
 
   try {
     let undated = 0;
@@ -1068,7 +1068,8 @@ export async function fetchCallsByFilter(
     let idRows: { document_id: string; metadata: Record<string, unknown> }[] = [];
     let complete = false;
     for (let offset = 0; offset < 10_000; offset += 500) {
-      const pageQuery = applyCallReviewFilter(db.from("documents").select("id, metadata"), orgId, filter, timeZone)
+      const baseQuery = applyCallReviewFilter(db.from("documents").select("id, metadata"), orgId, filter, timeZone);
+      const pageQuery=(opts.documentIds?baseQuery.in("id",opts.documentIds):baseQuery)
         .order("id", { ascending: true }).range(offset, offset + 499);
       const { data: page, error } = await (opts.signal ? pageQuery.abortSignal(opts.signal) : pageQuery);
       if (error) throw new Error(`Call roster read failed: ${error.message}`);
