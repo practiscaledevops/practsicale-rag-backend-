@@ -980,6 +980,11 @@ export async function matchingCallDocs(db: SupabaseClient, orgId: string, filter
 /** Distinct consultant names present in the org's transcripts (for name matching). */
 export async function knownConsultants(db: SupabaseClient, orgId: string): Promise<string[]> {
   try {
+    if(typeof db.rpc==='function'&&/^[0-9a-f-]{36}$/i.test(orgId)){
+      const names=await db.rpc('distinct_call_consultants',{p_org_id:orgId});
+      if(!names.error&&Array.isArray(names.data)&&names.data.every(n=>typeof n==='string'&&n.trim()&&n.length<=60))return names.data as string[];
+      if(names.error&&names.error.code!=='PGRST202')return [];
+    }
     const { data } = await db
       .from("documents")
       .select("cn:metadata->>consultant_name")

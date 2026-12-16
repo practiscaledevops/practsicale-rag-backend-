@@ -1,3 +1,4 @@
+import {readSavedCallSnapshot} from './saved-call-snapshot';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {digest} from './historical/schema';
 import {stableEvidenceJson} from './stable-evidence';
@@ -23,6 +24,12 @@ export function savedScoringSections(chunks:{id:string;content:string;parent_id?
 /** No embeddings, extraction, rescoring or transcript reads. Exact indexed source identity only. */
 export async function loadSavedScoringBatch(db:SupabaseClient,orgId:string,calls:SavedScoringSelection[],signal:AbortSignal):Promise<SavedScoringBatch>{
  if(!calls.length||calls.length>20||unique(calls.map(c=>c.documentId)).length!==calls.length)throw Error('Saved report batch must contain 1–20 unique calls');
+ const snapshot=await readSavedCallSnapshot(db,orgId,calls.map(c=>c.documentId),signal);
+ const {docs,candidates,allowed,chunks}=snapshot??await readScoringPages(db,orgId,calls,signal);
+ return assembleSavedReports(calls,docs.data??[],candidates.data??[],allowed,chunks);
+}
+
+async function readScoringPages(db:SupabaseClient,orgId:string,calls:SavedScoringSelection[],signal:AbortSignal){
  const docs=await db.from('documents').select('id,org_id,data_source_id,source_type,metadata').eq('org_id',orgId).eq('source_type','transcript').in('id',calls.map(c=>c.documentId)).abortSignal(signal);
  if(docs.error)throw Error('Selected source identities temporarily unavailable');
  const sources=unique((docs.data??[]).map(d=>d.data_source_id).filter(Boolean));
@@ -39,9 +46,14 @@ export async function loadSavedScoringBatch(db:SupabaseClient,orgId:string,calls
  const allowed=new Set((active.data??[]).filter(s=>s.is_active===true&&s.source_type==='call_score').map(s=>s.id));
  const reportIds=(candidates.data??[]).map(d=>d.id),chunks:{id:string;document_id:string;content:string;parent_id:string|null;metadata:Record<string,unknown>}[]=[];
  if(reportIds.length)for(let offset=0;;offset+=500){signal.throwIfAborted();const page=await db.from('chunks').select('id,document_id,content,parent_id,metadata').eq('org_id',orgId).eq('source_type','call_score').in('document_id',reportIds).order('id').range(offset,offset+499).abortSignal(signal);if(page.error)throw Error('Complete saved Scoring report sections temporarily unavailable');chunks.push(...(page.data??[]));if((page.data?.length??0)<500)break;}
+ return {docs,candidates,allowed,chunks};
+}
+
+type LinkedDoc={id:string;data_source_id:string;metadata:unknown};
+function assembleSavedReports(calls:SavedScoringSelection[],docs:LinkedDoc[],candidates:(LinkedDoc&{content_hash:string|null})[],allowed:Set<string>,chunks:{id:string;document_id:string;content:string;parent_id:string|null;metadata:Record<string,unknown>}[]):SavedScoringBatch{
  const reports:SavedScoringReport[]=[],missingReports:SavedScoringBatch['missingReports']=[];
  for(const call of calls){
-  const doc=(docs.data??[]).find(d=>d.id===call.documentId),meta=record(doc?.metadata),matches=(candidates.data??[]).filter(d=>doc&&d.data_source_id===doc.data_source_id&&record(d.metadata).source_record_id===meta.source_record_id);
+  const doc=docs.find(d=>d.id===call.documentId),meta=record(doc?.metadata),matches=candidates.filter(d=>doc&&d.data_source_id===doc.data_source_id&&record(d.metadata).source_record_id===meta.source_record_id);
   const fail=(reason:string)=>missingReports.push({callId:call.documentId,reason});
   if(!doc||!allowed.has(doc.data_source_id)||typeof meta.source_record_id!=='string'){fail('Current authorized linked Scoring identity unavailable');continue;}
   if(matches.length!==1){fail(matches.length?'Ambiguous linked Scoring report':'Linked saved Scoring report missing');continue;}

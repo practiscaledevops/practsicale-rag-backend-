@@ -1,0 +1,25 @@
+import {it,expect,vi} from 'vitest';
+import {loadSavedScoringBatch} from '@/lib/jobs/saved-scoring-reports';
+import {readSavedCallSnapshot} from '@/lib/jobs/saved-call-snapshot';
+import {randomUUID} from 'node:crypto';
+const org=randomUUID(),call=randomUUID(),source=randomUUID(),report=randomUUID();
+const meta={source_record_id:'x',source_index_state:'ready',source_updated_at:'2026-12-16T00:00:00Z',source_body_updated_at:'2026-12-16T00:00:00Z'};
+const data={org,docs:[{id:call,data_source_id:source,metadata:meta}],reports:[{id:report,data_source_id:source,metadata:meta,content_hash:'abc'}],chunks:[{id:randomUUID(),document_id:report,content:'Full section.',parent_id:null,metadata:{heading:'QA SUMMARY'}}]};
+const db=(data:unknown,error?:unknown)=>({rpc:vi.fn(()=>({abortSignal:async()=>({data,error})})),from:vi.fn()});
+const signal=AbortSignal.timeout(30000);
+const read=(x:any)=>loadSavedScoringBatch(x,org,[{documentId:call,card:{}}],signal);
+it('uses a single read and keeps the identity, source-revision and parent-section checks',async()=>{
+ const d=db(data);
+ const batch=await read(d);
+ expect(d.rpc).toHaveBeenCalledTimes(1);expect(d.from).not.toHaveBeenCalled();
+ expect(batch.reports[0].sections[0].content).toEqual('Full section.');
+ for(const invalid of [{docs:[],reports:[],chunks:[]},{chunks:[]},{reports:[{...data.reports[0],metadata:{...meta,source_index_state:'pending'}}]},{chunks:[{...data.chunks[0],parent_id:randomUUID()}]},{reports:[...data.reports,{...data.reports[0],id:randomUUID()}]}]){
+  expect((await read(db({...data,...invalid}))).reportsRead).toBe(0);
+ }
+});
+it('rejects tampered scope, broken response and denied access without a second read',async()=>{
+ for(const fixture of [db({...data,org:randomUUID()}),db({}),db({...data,chunks:[{...data.chunks[0],document_id:call}]}),db(null,{code:'42501'})]){
+  await expect(read(fixture)).rejects.toThrow();expect(fixture.from).not.toHaveBeenCalled();
+ }
+ expect(await readSavedCallSnapshot(db(null,{code:'PGRST202'}) as any,org,[call],signal)).toBeNull();
+});
