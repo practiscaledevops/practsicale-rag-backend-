@@ -15,3 +15,18 @@ it.each(['other@example.com',null])('denies a different or revoked source identi
 it('does not leak a report to another scoped API key',async()=>{m.context.mockResolvedValue({orgId:'org',key:{id:'another-key'}});expect((await GET(req(),ctx)).status).toBe(403);});
 
 it('loads complete saved report details only when explicitly requested',async()=>{const res=await GET(req('?view=report'),ctx);expect((await res.json()).job.result.reports).toHaveProperty('A');expect(m.read).toHaveBeenCalledWith('job','org',false);expect(m.progress).not.toHaveBeenCalled();});
+
+it.each([new DOMException('timed out','TimeoutError'),{code:'payroll_grants_http_503'},new TypeError('fetch failed')])('keeps interrupted checks retryable without returning any saved data',async error=>{
+ m.access.mockRejectedValueOnce(error);const failed=await GET(req(),ctx);
+ expect(failed.status).toBe(503);expect(await failed.json()).not.toHaveProperty('job');
+ expect((await GET(req(),ctx)).status).toBe(200);
+});
+it('keeps a source permission denial final',async()=>{
+ m.access.mockRejectedValueOnce({code:'source_user_http_403'});
+ expect((await GET(req(),ctx)).status).toBe(403);
+});
+it('coalesces simultaneous permission reads only for the same signed session',async()=>{
+ await Promise.all([GET(req(),ctx),GET(req(),ctx)]);
+ expect(m.access).toHaveBeenCalledTimes(1);
+ await GET(req(),ctx);expect(m.access).toHaveBeenCalledTimes(2);
+});
