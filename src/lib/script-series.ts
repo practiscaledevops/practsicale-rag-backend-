@@ -19,8 +19,9 @@ const formats = ['an unexpected question','a decision checklist','a myth and a c
 
 export function parseAgenda(raw:string, count:number, offset=0) {
   const lines=raw.split(/\r?\n/).map(line=>line.trim().replace(/^\d+[.)]\s*/, '')).filter(Boolean);
-  return lines.length===count && new Set(lines).size===count && lines.every(s=>s.length<=260)
-    ? lines : Array.from({length:count},(_,i)=>formats[(offset+i)%formats.length]+' (distinct example '+(offset+i+1)+')');
+  const styles=['an unexpected question','a dialogue with roles reversed','a counterexample','a buyer decision map','a practice drill','a before-and-after edit','a misconception test'];
+  return lines.length===count && new Set(lines).size===count && lines.every(s=>s.length<=480)
+    ? lines : Array.from({length:count},(_,i)=>formats[(offset+i)%formats.length]+(offset+i<formats.length?'':' through '+styles[Math.floor((offset+i)/formats.length)%styles.length])+' (distinct example '+(offset+i+1)+')');
 }
 
 /** Enforce spoken length separately from metadata, prompts and citations. */

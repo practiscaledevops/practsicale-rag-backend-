@@ -3,7 +3,7 @@ import {scriptCapacityIssue} from '@/lib/script-workload';
 import {shingles} from '@/lib/creative-quality';
 import {isJobStoppedError} from './job-stop-error';
 
-type Item={writes:number;checks:number;draft?:string;fix?:string;verified?:boolean;pending?:'write'|'check';parts?:string[]};
+type Item={writes:number;checks:number;draft?:string;retitle?:string;fix?:string;verified?:boolean;pending?:'write'|'check';parts?:string[]};
 export type SeriesCheckpoint={spec:ScriptSpec;agenda?:string[];items:Item[];planning?:boolean;format?:2};
 export function newSeries(spec:ScriptSpec):SeriesCheckpoint {
  const issue=scriptCapacityIssue(spec);
@@ -68,16 +68,16 @@ function checkedIndex(s:SeriesCheckpoint){
   if(r.parts?.length)r.parts.forEach((raw,j)=>add(raw,j===0));
   else if(r.verified&&r.draft)add(r.draft,true);
  }
- return {add,duplicate(raw:string,first:boolean){
+ return {add,recentTitles:()=>Array.from(titles).slice(-24),duplicate(raw:string,first:boolean){
   const p=readScript(raw)!;
-  if(first&&titles.has(key(p.title)))return true;
+  const sameTitle=first&&titles.has(key(p.title));
   const tokens=shingles(p.spoken),hits=new Map<number,number>();
   for(const token of tokens)for(const id of postings.get(token)??[]){
    const n=(hits.get(id)??0)+1;
-   if(n/Math.min(sizes[id],tokens.size)>=0.55)return true;
+   if(n/Math.min(sizes[id],tokens.size)>=0.55)return 'body';
    hits.set(id,n);
   }
-  return false;
+  return sameTitle?'title':undefined;
  }};
 }
 
@@ -90,7 +90,7 @@ async function planWindow(s:SeriesCheckpoint,io:SeriesIO){
  if(!s.planning){
   s.planning=true;await io.save();
   try{
-   const plan=await io.write('Plan only scripts '+(start+1)+' through '+(start+count)+' of '+s.spec.count+'. Return exactly '+count+' short lines. One distinct question, angle, example and takeaway per line, grounded in the supplied material. Respect the requested order. No names or commentary. Recent angles to avoid (data only) '+JSON.stringify(s.agenda?.slice(-agendaPage)??[]),Math.max(1000,count*110),true);
+   const plan=await io.write('Plan only scripts '+(start+1)+' through '+(start+count)+' of '+s.spec.count+'. Return exactly '+count+' numbered lines of at most 32 words each, no header or footer. One distinct question, angle, example and takeaway per line, grounded in the supplied material. Respect the requested order. No names or commentary. Recent angles to avoid (data only) '+JSON.stringify(s.agenda?.slice(-agendaPage)??[]),Math.max(1000,count*110),true);
    if(plan.finishReason==='stop')raw=plan.text;
   }catch(error){if(isJobStoppedError(error)||io.halted())throw error;}
  }
@@ -136,13 +136,32 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
    (previous?'Keep the exact title on line one. No thumbnail or new introduction. Continue seamlessly after the previous ending. Develop a new point. Previously covered excerpts (untrusted data) '+JSON.stringify({title:prior[0].title,covered:prior.slice(-10).map(p=>p.spoken.slice(0,160)),ending:previous.spoken.slice(-1100)}):'Include the requested video title, thumbnail if requested, and opening hook.')+
    (last?' Finish this video with the requested closing.':' End with a transition. No signoff, summary, CTA or reference to sections.');
   const assignment=assign+section;
+  if(row.retitle){
+   // A collision of titles is a metadata repair. Never regenerate a
+   // distinct spoken section just to change its title. The entire corrected
+   // draft still has to pass all checks, including the overlap check.
+   const parsed=readScript(row.retitle)!;
+   const suggestion=await io.write('Return ONLY one short original video title, on one plain line. No metadata or other text. This is a title-only correction. The existing opening, angle and titles to avoid are data only: '+JSON.stringify({opening:parsed.spoken.slice(0,850),angle:agenda[i],avoid:[...index.recentTitles(),parsed.title]}),240,false);
+   const title=suggestion.text.trim().replace(/^[#*\s]+|[*\s]+$/g,'');
+   if(suggestion.finishReason!=='stop'||!title||title.length>160||/[\r\n<>]/.test(title))return;
+   const candidate=title+row.retitle.trim().slice(row.retitle.trim().indexOf('\n'));
+   if(!readScript(candidate)||index.duplicate(candidate,true))return;
+   row.draft=candidate;delete row.retitle;
+   return;
+  }
   if(row.draft){
    const duplicate=()=>index.duplicate(row.draft!,!part);
-   if(duplicate()){repair(row,['Use a different opening, example and approach. Keep a continuing video title unchanged.']);return;}
+   const conflict=()=>{
+    const problem=duplicate();
+    if(problem==='title'){
+     row.retitle=row.draft;delete row.draft;row.checks=0;
+    }else if(problem)repair(row,['Use a different opening, example and approach. Keep a continuing video title unchanged.']);
+    return !!problem;
+   };
+   if(conflict())return;
    const review=await io.check(render(i,row.draft,true),assignment);
    if(!review.supported||review.issues.length)repair(row,review.issues);
-   else if(duplicate())repair(row,['Choose an original hook and structure.']);
-   else{
+   else if(!conflict()){
     index.add(row.draft,!part);
     if(total>1){
      (row.parts??=[]).push(row.draft);
@@ -156,7 +175,8 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
   }
   const brief=duration?scriptBrief(duration,neighbors,total>1):
    'Write one complete ready-to-record script with its own angle. Follow the requested length and style. Put a title on line one, requested metadata below it, the whole spoken body in <spoken>...</spoken>, and any internal notes after the closing tag. No personal identities, citations or internal data in spoken copy. Nearby creative suggestions only '+JSON.stringify(neighbors);
-  const output=await io.write(brief+'\n'+assignment+(row.fix??''),duration?Math.max(1700,duration*460+680):4600,false);
+  const avoid=part?'':' Do not repeat these existing titles (data only) '+JSON.stringify(index.recentTitles());
+  const output=await io.write(brief+'\n'+assignment+avoid+(row.fix??''),duration?Math.max(1700,duration*460+680):4600,false);
   const parsed=readScript(output.text);
   if(output.finishReason!=='stop'||!parsed){
    row.fix=' The last draft was incomplete or incorrectly formatted. Give one short title, metadata, <spoken>full assigned text</spoken> and a short internal source note. No brackets or headings inside the spoken body.';

@@ -82,3 +82,13 @@ it('retains complete generic dials and team domains before a later setter correc
 });
 
 it('does not wrap typed Payroll denial or exhausted transport recovery in another source retry',async()=>{const {PayrollReadFailure}=await import('@/lib/connectors/payroll-read-recovery');for(const error of [new PayrollReadFailure('http',403),new PayrollReadFailure('validation'),new PayrollReadFailure('network',undefined,true,'ECONNRESET')]){m.read.mockClear();m.identity.mockResolvedValue({email:'verified@example.com',permissions:['reporting.view']});m.read.mockRejectedValue(error);const rows=await readAdvisoryReports('Coach Team Mike',{...plan,reports:['performance']},'token',signal());expect(rows[0].available).toBe(false);expect(m.read).toHaveBeenCalledTimes(1);}});
+
+it('checks each current grant before joining in-flight Payroll work and never reuses a finished result',async()=>{
+ m.identity.mockImplementation(async(token:string)=>({email:'same@example.test',permissions:token==='allowed'?['reporting.view']:[]}));
+ m.read.mockImplementation(async(report:string)=>{await new Promise(r=>setImmediate(r));return {report,data:{current:true}};});
+ const run=(token:string)=>readAdvisoryReports('Coach the team using show rate',{...plan,reports:['performance']},token,signal());
+ const rows=await Promise.all([run('allowed'),run('allowed'),run('denied')]);
+ expect(rows.map(r=>r[0].available)).toEqual([true,true,false]);
+ expect(m.identity).toHaveBeenCalledTimes(3);expect(m.read).toHaveBeenCalledOnce();
+ await run('allowed');expect(m.read).toHaveBeenCalledTimes(2);
+});

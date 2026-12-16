@@ -883,7 +883,7 @@ export async function POST(req: Request) {
       }
       // Owner/auth checks above are complete; overlap reference eligibility and
       // independent scoped guidance with the remaining local planning work.
-      const completedContext=completedEvidence?parallelCompletedGuidance(completedResearchSources(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,completedEvidence,AbortSignal.any([requestSignal,AbortSignal.timeout(5000)])),typeof completedEvidence.projectionCoverage?.followupMode==='string'?completedEvidence.projectionCoverage.followupMode==='focused_edit':undefined,()=>taskGuidance(ctx.orgId,query,scope)):null;
+      const completedContext=completedEvidence?parallelCompletedGuidance(completedResearchSources(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,completedEvidence,AbortSignal.any([requestSignal,AbortSignal.timeout(15000)])),typeof completedEvidence.projectionCoverage?.followupMode==='string'?completedEvidence.projectionCoverage.followupMode==='focused_edit':undefined,()=>taskGuidance(ctx.orgId,query,scope)):null;
       completedContext?.catch(()=>{});
       const latestFilter=numberedDraftCandidate&&!completedEvidence?{isReview:false}:resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:[],timeZone});
       if(callTaskContinuity)Object.assign(latestFilter,callTaskContinuity.filter);

@@ -1,6 +1,7 @@
 import {PayrollReadFailure} from './payroll-read-recovery';
 import {isSetterActivityRequest,scopeSetterReports} from './setter-activity';
 import {createHash} from 'node:crypto';
+import {inFlightRead} from './inflight-read';
 import {sharedSourceRead} from './shared-source-read';
 import {requireSourceReportGrants} from './source-access';
 import {readLivePayroll,sourcePermissions,type planPayrollReports} from './payroll-live';
@@ -15,11 +16,11 @@ export async function readAdvisoryReports(query:string,plan:ReturnType<typeof pl
   const allowed=(grant:Awaited<ReturnType<typeof requireSourceReportGrants>>)=>grant.permissions.includes('*')||grant.permissions.includes(sourcePermissions[report]);
   const run=async(email:string)=>{
    const key=createHash('sha256').update(JSON.stringify([process.env.PAYROLL_BRIDGE_KEY,email,report,plan.from,plan.through,query])).digest('hex');
-   return sharedSourceRead(key,signal,async readSignal=>{
+   return inFlightRead('report:'+key,signal,()=>sharedSourceRead(key,AbortSignal.timeout(25000),async readSignal=>{
     const selected=selectAdvisoryReport(query,await readLivePayroll(report,email,plan.from,plan.through,readSignal));
     if(JSON.stringify(selected).length>(combinedActivityEvidence?90000:Math.floor(90000/plan.reports.length)))throw Error('Report too large for a complete answer');
     return selected;
-   });
+   }));
   };
   try{
    const grant=await identity;if(!grant||!allowed(grant))throw Error('Source access denied');

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {Agent} from 'undici';
 // Reuse a bounded set of TLS connections. HTTP/2 is negotiated when supported;
 // HTTP/1.1 remains available without replaying failed writes. No global dispatcher
@@ -48,4 +49,47 @@ export function createDatabaseFetch(limit=16,fetcher?:typeof fetch):typeof fetch
   }finally{release();if(Date.now()-queuedAt>2000)console.info('[db-transport] '+JSON.stringify({path:pathname,queueMs:acquiredAt-queuedAt,headersMs:headersAt?headersAt-acquiredAt:null,bodyMs:bodyAt&&headersAt?bodyAt-headersAt:null,totalMs:Date.now()-queuedAt,active,queued:waiting.length}));}
  };
 }
-export const databaseFetch=createDatabaseFetch();
+/** Identical, concurrent metadata lookups issue one GET. Each consumer
+ * receives its own body and cancellation. No grants, POSTs, usage calls,
+ * live job-status checks or completed results are cached here. */
+export function shareScopedMetadata(fetcher:typeof fetch):typeof fetch{
+ type Buffered={body:ArrayBuffer|null;init:ResponseInit};
+ const running=new Map<string,{work:Promise<Buffered>;controller:AbortController;users:number}>();
+ return async(input,init)=>{
+  if(input instanceof Request||(init?.method??'GET').toUpperCase()!=='GET'||init?.body||init?.credentials==='include')return fetcher(input,init);
+  const url=new URL(input.toString());
+  const params=url.searchParams;
+  const metadata=/^\/rest\/v1\/(?:documents|data_sources|knowledge_objects|chunks)$/.test(url.pathname)&&params.get('id')?.startsWith('in.(');
+  const saved=url.pathname==='/rest/v1/jobs'&&params.get('type')==='eq.call_research'
+   &&params.get('params->>apiKeyId')?.startsWith('eq.')&&params.get('id')?.startsWith('eq.')&&params.get('select')?.includes('deliverable:');
+  if(!params.get('org_id')?.startsWith('eq.')||!(metadata||saved))return fetcher(input,init);
+  const signal=init?.signal??new AbortController().signal;
+  signal.throwIfAborted();
+  const key=createHash('sha256').update(JSON.stringify([url.href,Array.from(new Headers(init?.headers).entries()),init?.redirect,init?.credentials])).digest('hex');
+  let entry=running.get(key);
+  if(!entry){
+   if(running.size>=128)return fetcher(input,init);
+   const controller=new AbortController();
+   const work=fetcher(input,{...init,signal:controller.signal}).then(async r=>({
+    body:r.body?await r.arrayBuffer():null,init:{status:r.status,statusText:r.statusText,headers:r.headers},
+   }));
+   entry={work,controller,users:0};
+   running.set(key,entry);
+   const current=entry;
+   const clear=()=>{if(running.get(key)===current)running.delete(key);};
+   void work.then(clear,clear);
+  }
+  entry.users++;
+  try{
+   // The underlying transport buffers through the last byte before resolving.
+   const response=await abortableWait(entry.work,signal);
+   return new Response(response.body,response.init);
+  }finally{
+   if(--entry.users===0&&running.get(key)===entry){
+    running.delete(key);
+    entry.controller.abort();
+   }
+  }
+ };
+}
+export const databaseFetch=shareScopedMetadata(createDatabaseFetch());

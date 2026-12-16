@@ -39,3 +39,34 @@ it('enforces its deadline on an abort-ignoring body and removes a queued request
  const cancel=vi.fn(async()=>{});const fetcher=vi.fn().mockResolvedValueOnce({arrayBuffer:()=>new Promise(()=>{}),body:{cancel}}).mockImplementation(async()=>Response.json({ok:true}));const pool=createDatabaseFetch(1,fetcher);
  try{const first=pool('https://fixture.supabase.co/rest/v1/slow'),second=pool('https://fixture.supabase.co/rest/v1/queued');const results=await Promise.allSettled([first,second]);expect(results[0].status).toBe('rejected');expect(cancel).toHaveBeenCalledTimes(1);expect(await(await pool('https://fixture.supabase.co/rest/v1/after')).json()).toEqual({ok:true});expect(fetcher.mock.calls.filter(c=>c[0]==='https://fixture.supabase.co/rest/v1/slow')).toHaveLength(1);}finally{timeout.mockRestore();}
 });
+
+import {shareScopedMetadata} from '@/lib/database-transport';
+it('joins concurrent scoped metadata only for identical filters and credentials, giving every caller a complete body',async()=>{
+ const fetcher=vi.fn(async()=>Response.json({test:true}));
+ const read=shareScopedMetadata(fetcher as typeof fetch);
+ const path='https://db.example/rest/v1/chunks?id=in.(1,2)&org_id=eq.a';
+ const group=Array.from({length:100},()=>read(path));
+ const a=read(path+'&limit=1'),b=read(path,{headers:{authorization:'Bearer other'}}),c=read(path.replace('eq.a','eq.b'));
+ expect(fetcher).toHaveBeenCalledTimes(4);
+ const rows=await Promise.all([...group,a,b,c].map(async q=>(await q).json()));
+ expect(rows).toEqual(Array(103).fill({test:true}));
+ await read(path);expect(fetcher).toHaveBeenCalledTimes(5);
+ await Promise.all([read(path,{method:'POST'}),read(path,{method:'POST'}),read(path.split('&')[0]),read(path.split('&')[0])]);
+ expect(fetcher).toHaveBeenCalledTimes(9);
+});
+it('shares bounded saved lookups but a cancelled owner never cancels a peer or caches a grant',async()=>{
+ const url='https://db.example/rest/v1/jobs?id=eq.1&org_id=eq.org&params->>apiKeyId=eq.key&type=eq.call_research&select=deliverable:result->>deliverable';
+ let release!:(r:Response)=>void;
+ let signal:AbortSignal|undefined;
+ const fetcher=vi.fn((_:unknown,init?:RequestInit)=>new Promise<Response>(r=>{release=r;signal=init?.signal??undefined;}));
+ const read=shareScopedMetadata(fetcher as typeof fetch);
+ const controller=new AbortController();
+ const a=read(url,{signal:controller.signal}).catch(e=>e);
+ const b=read(url);controller.abort(Error('disconnect'));
+ expect((await a).message).toBe('disconnect');
+ expect(signal?.aborted).toBe(false);
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ release(Response.json({answer:'verified'}));
+ expect(await (await b).json()).toEqual({answer:'verified'});
+ const next=read(url);expect(fetcher).toHaveBeenCalledTimes(2);release(new Response(null,{status:403}));expect((await next).status).toBe(403);
+});

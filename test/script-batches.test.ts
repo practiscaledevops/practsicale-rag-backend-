@@ -112,3 +112,29 @@ it('does not overlap commits or explicit-budget generations',async()=>{
  expect((await advanceSeries(s,{...io,background:true,width:1})).answer).toContain('## Script 10');
  expect(peak).toBe(1);
 });
+
+it('repairs just a colliding title and verifies the new title with the unchanged spoken draft',async()=>{
+ const {s,io,counts}=testing();
+ io.width=1;
+ const write=io.write.getMockImplementation()!;
+ const check=io.check.getMockImplementation()!;
+ let corrected='';
+ io.write.mockImplementation(async(...args)=>{
+  if(args[0].startsWith('Return ONLY one short original video title')){
+   expect(args[0]).toContain('sample2text0');
+   return {text:'Second lesson',finishReason:'stop'};
+  }
+  const generated=await write(...args);
+  return {...generated,text:generated.text.replace(/^Title 2\n/,'Title 1\n')};
+ });
+ io.check.mockImplementation(async(text,...rest)=>{
+  if(text.includes('## Script 2 '))corrected=text;
+  return check(text,...rest);
+ });
+ const result=await advanceSeries(s,io);
+ expect(corrected).toContain('Second lesson');
+ expect(corrected).toContain('sample2text979');
+ expect(result.answer).toContain('## Script 2 — Second lesson');
+ expect(counts[2]).toBe(1);
+ expect(io.check).toHaveBeenCalledTimes(10);
+});
