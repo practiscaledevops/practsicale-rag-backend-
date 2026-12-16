@@ -1,3 +1,4 @@
+import {isCallDeliverableContinuation,isAnswerRefinement} from './request-plan';
 import {isSelectedPayrollCoverage} from './connectors/selected-payroll-intent';
 import {requestedDeliverable} from './request-plan';
 import {parseCallReviewFilter} from './call-review';
@@ -19,6 +20,24 @@ function selectionScopeIntent(task:string){
  if(plannedFuture)q=q.replace(/\bnext\s+(?:week|month)\b/gi,'');
  if(requestedDeliverable(task)==='writing')q=q.replace(/\b(?:for|aimed at|targeting)\s+(?:the\s+)?(?:home[- ]?care|home[- ]?health|assisted[- ]?living|nemt)\s+(?:owners?|audience|viewers?)\b/gi,'');
  return q;
+}
+/** A reference to the immediately preceding deliverable may transform the
+ * selected evidence. Never cross a topic change or trust assistant facts. */
+export function transformsSelectedAnswer(task:string,history:readonly {role:string;content:string}[]):boolean{
+ const linked=(q:string)=>/\b(?:turn|convert|transform|make|adapt|rewrite|rework|translate|summari[sz]e|shorten|expand|polish|use|based on|from)\s+(?:the\s+)?(?:that|this|it|these|those|above|previous|same|your (?:answer|analysis|findings))\b|\b(?:isko|is ko|isi ko|isi se|inhi se)\b/i.test(q);
+ const other=/\b(?:payroll|ghl|crm|fresh|new calls?|different|reselect|instead|switch|ignore|unrelated|another topic|only (?:this|my) (?:file|text))\b/i;
+ const q=selectionScopeIntent(task);
+ if(!linked(q)||other.test(q)||parseCallReviewFilter(q).latest)return false;
+ const users=history.filter(t=>t.role==='user').slice(-12);
+ if(users.at(-1)?.content.trim()===task.trim())users.pop();
+ for(const turn of users.reverse()){
+  const prior=selectionScopeIntent(turn.content);
+  if(isSelectedPayrollCoverage(turn.content))continue;
+  if(other.test(prior))return false;
+  if(continuesCallSelection(turn.content)||parseCallReviewFilter(prior).latest)return true;
+  if(!linked(prior)&&!isAnswerRefinement(prior)&&!isCallDeliverableContinuation(prior))return false;
+ }
+ return false;
 }
 export function continuesCallSelection(task:string):boolean{const q=selectionScopeIntent(task);if(parseCallReviewFilter(q).latest)return false;if(/\b(?:fresh|refresh|new calls?|different calls?|latest again|latest calls? again|reselect|select again|payroll|ghl|crm)\b|\b(?:instead|change|switch)\b[^.!?\n]{0,80}\b(?:source|niche|consultant|team|ticket|period|calls?)\b/i.test(q))return false;return /\b(?:same|those|these|previous|above|selected)\s+(?:\d+\s+)?calls?\b/i.test(q);}
 export function callSelectionFiltersChanged(task:string,original:CallSelectionReference['filter']):boolean{const q=selectionScopeIntent(task);const own=parseCallReviewFilter(q);if(/\b(?:calls?|records?|data|cohort)\s+(?:from|in|during|dated)\s+next\s+(?:week|month)\b|\bnext\s+(?:week|month)(?:'s)?\s+(?:calls?|records?|data|cohort)\b/i.test(q))return true;if(own.latest)return true;return(['date','dateFrom','dateTo','practiceType','ticketCategory','crmStatus','originalOutcome','consultants'] as const).some(field=>own[field]!==undefined&&JSON.stringify(own[field])!==JSON.stringify(original[field]));}

@@ -130,3 +130,5 @@ it('keeps a one-observation rate leader but explicitly qualifies sample sizes an
  expect(text).toContain('One observation cannot establish best overall team performance');
  expect(text).toContain('| Team Fahad | Fahad | 100.0% (1/1) |');
 });
+
+it.each(['Show-up rate this month','Sales revenue this month','recognized closings this month'])('accepts metric and reporting period together after the actual team clarification: %s',choice=>{const history=[...seed];answer(history,question);const result=answer(history,choice)!;expect(result.query).toBeDefined();expect(result.clarification).toBeUndefined();expect(result.query).toContain('for this month');expect(setterTeamReportPlan(result.query!)?.reports).toEqual(['performance','teams']);});

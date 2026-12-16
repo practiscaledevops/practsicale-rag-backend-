@@ -34,6 +34,7 @@ import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
+import {transformsSelectedAnswer} from '@/lib/call-selection-reference';
 import {planBusinessSources} from "@/lib/connectors/business-source-plan";
 import { readPayrollScoringComparison, resolvePayrollScoringComparison } from "@/lib/connectors/payroll-scoring-comparison";
 import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-report";
@@ -429,7 +430,8 @@ export async function POST(req: Request) {
   const businessScopeHistory=[...olderUserTurns,...turns];
   const setterTeam=resolveSetterTeamRequest(lastUser?.content??"",businessScopeHistory);
   const callTaskContinuity=resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
-  const query: string = setterTeam?.query??callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory);
+  const selectedEdit=!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
+  const query: string = setterTeam?.query??(selectedEdit?lastUser!.content:callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory));
   const routingQuery=routingIntentText(query);
   const selectedPayrollCheck=isSelectedPayrollCoverage(lastUser?.content??query);
   // What the orchestrator sees: the recent window plus the summary as a leading
@@ -458,7 +460,7 @@ export async function POST(req: Request) {
 
   const completedJobId=completedResearchReference(lastUser?.content??query,callHistory);
   const legacyCallAnalysisChoice=!!callTaskContinuity?.implicitSelection&&!body.callSelectionToken&&/what would you like[^?]{0,120}(?:call analysis|provide)/i.test([...businessScopeHistory].reverse().find(turn=>turn.role==='assistant')?.content??'');
-  const requestedSameCalls=selectedPayrollCheck||continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
+  const requestedSameCalls=selectedEdit||selectedPayrollCheck||continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
   if(requestedSameCalls&&!completedJobId&&!body.callSelectionToken)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call membership was not saved with this older reply. Choose a fresh selection or identify the calls; I will not silently replace those same calls with today’s latest calls.',['Select the latest '+(planCompanyRequest(query,callHistory).latestCount??1)+' calls again','[input] Specify call IDs or a selection'])));}});
   const inheritedPlan=planCompanyRequest(query,callHistory);
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
