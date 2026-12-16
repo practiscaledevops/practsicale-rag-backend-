@@ -49,7 +49,7 @@ it.each(['latest 3 company-wide low-ticket calls','recent 3 recorded sales calls
 it.each(['last 5 days calls','last week calls','last 2 consultants calls'])('does not turn period/consultant count into call count: %s',q=>expect(latestCallCount(q)).toBeUndefined());
 it('clarifies unparsed latest intent',()=>expect(planCompanyRequest('Write from the latest thirty company-wide calls').clarification).toContain('Which recent calls'));
 it('defaults verified timestamps, preserving strict unknown-time selection',()=>{
- expect(parseCallReviewFilter('latest 80 company-wide calls')).toMatchObject({latest:true,latestCount:80,verifiedTimesOnly:true});
+ expect(parseCallReviewFilter('latest 80 company-wide calls')).toMatchObject({latest:true,latestCount:80,byScoringDay:true,verifiedTimesOnly:false});
  expect(parseCallReviewFilter('latest 80 calls including unknown times')).toMatchObject({latest:true,verifiedTimesOnly:false});
 });
 
@@ -75,7 +75,7 @@ it('does not inherit a call analysis brief for an unrelated Other answer',async(
  expect(resolveCallClarificationReply('Write a general email about our new offer.',history)).toBe('Write a general email about our new offer.');
 });
 
-it.each(['Analyze last 10 from Low ticket calls from home care niche, and take out the concerns for not closing.','Analyze last10 from low-ticket calls from home-care niche and extract closing concerns.'])('preserves exact ten-call Home Care low-ticket analysis selection: %s',query=>{const plan=planCompanyRequest(query);expect(plan).toMatchObject({deliverable:'analysis',latestCount:10,exactSelection:true});expect(plan.clarification).toBeUndefined();const filter=parseCallReviewFilter(query);expect(filter).toMatchObject({latest:true,latestCount:10,practiceType:'Home Care',ticketCategory:'low_ticket',verifiedTimesOnly:true});expect(filter.crmStatus).toBeUndefined();});
+it.each(['Analyze last 10 from Low ticket calls from home care niche, and take out the concerns for not closing.','Analyze last10 from low-ticket calls from home-care niche and extract closing concerns.'])('preserves exact ten-call Home Care low-ticket analysis selection: %s',query=>{const plan=planCompanyRequest(query);expect(plan).toMatchObject({deliverable:'analysis',latestCount:10,exactSelection:true});expect(plan.clarification).toBeUndefined();const filter=parseCallReviewFilter(query);expect(filter).toMatchObject({latest:true,latestCount:10,practiceType:'Home Care',ticketCategory:'low_ticket',byScoringDay:true,verifiedTimesOnly:false});expect(filter.crmStatus).toBeUndefined();});
 it.each(['Analyze last10 days of calls','Analyze last 10 weeks of calls'])('does not confuse a compact period with a latest-call count: %s',query=>expect(latestCallCount(query)).toBeUndefined());
 
 it('does not turn an unrelated word prefix into latest-call selection',()=>{expect(latestCallCount('Analyze the lasting calls concern')).toBeUndefined();expect(latestCallCount('Analyze recentring calls')).toBeUndefined();});

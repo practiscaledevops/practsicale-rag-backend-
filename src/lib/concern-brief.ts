@@ -47,7 +47,7 @@ export function concernBrief(input:{
  const practice=cards.every(c=>c.practice===cards[0].practice)&&/^(?:Home Care|Home Health|Phlebotomy|Assisted Living|NEMT|Other)$/i.test(cards[0].practice)?cards[0].practice+' ':'';
  const kind=cards.every(c=>/^high[ _-]?ticket(?: closing)?$/i.test(c.closingType??''))?'high-ticket ':cards.every(c=>/^low[ _-]?ticket(?: closing)?$/i.test(c.closingType??''))?'low-ticket ':'';
  const stats=input.stats;
- const selection=pinned?'Verified recording times rechecked for the same selection.':
+ const selection=pinned?'Same saved calls. Missing times were not inferred.':stats?.policy==='scoring_day'?'Selected by Scoring date. '+stats.selectedMissingTimes+' selected without a verified time.'+(stats.uncertainBoundary?' Exact order at the cutoff is unknown.':''):
   stats?.policy==='current_verified_index'&&stats.unindexedAtOrAfterCutoff!==undefined?
   'Verified recording starts only. '+stats.unknownTimesExcluded+' excluded for missing times. '+stats.unindexedAtOrAfterCutoff+' could affect the cutoff.':
   'Verified recording starts only. Calls without verified times were excluded.';

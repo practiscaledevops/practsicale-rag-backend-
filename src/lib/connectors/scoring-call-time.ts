@@ -8,7 +8,7 @@ import {recordedCallDate,validCallDate} from '@/lib/call-dates';
 export type CallRecord={document_id:string;metadata:Record<string,unknown>};
 export type RecordingTime={startedAt:string;url:string;recordingId:string};
 export type RecordingCache=Map<string,{key:string;value:RecordingTime|null;proof?:string;verifiedAt?:string}>;
-export type RecordingSelectionStats={requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number;policy?:'current_verified_index';indexedClockRecords?:number;totalSourceRecords?:number;unindexedAtOrAfterCutoff?:number;undatedRecordsRanked?:number;selectedUndatedRecords?:number;undatedRecordsExcluded?:number;sourceMetadataCheckedAt?:string;clockEvidenceCheckedFrom?:string;clockEvidenceCheckedThrough?:string};
+export type RecordingSelectionStats={requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number;policy?:'current_verified_index'|'scoring_day';selectedCount?:number;selectedMissingTimes?:number;uncertainBoundary?:boolean;indexedClockRecords?:number;totalSourceRecords?:number;unindexedAtOrAfterCutoff?:number;undatedRecordsRanked?:number;selectedUndatedRecords?:number;undatedRecordsExcluded?:number;sourceMetadataCheckedAt?:string;clockEvidenceCheckedFrom?:string;clockEvidenceCheckedThrough?:string};
 
 /** Only the recording clock is evidence of occurrence. call.started_at can be scheduled time. */
 export function parseRecordingTime(html:string):Omit<RecordingTime,'url'>|null{

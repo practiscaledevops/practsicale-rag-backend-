@@ -25,7 +25,7 @@ it('returns a saved automatic job on network replay rather than dispatching it t
 it('saves the authenticated immutable Brain user ID for worker permission rechecks',async()=>{const response=await POST(request({action:'start',budgetMode:'automatic',requestId:'b67c0cf0-1530-4a16-bef1-b945bf3fc402'}));expect(response.status).toBe(201);expect(m.create.mock.calls[0][0].params.requesterUserId).toBe('00000000-0000-4000-8000-000000000003');});
 
 it('automatically previews the available verified-time subset with requested/selected disclosure',async()=>{
- const r=await POST(request({query:'Analyze the latest 80 company-wide calls and create a video script'}));
+ const r=await POST(request({query:'Analyze the latest 80 company-wide calls with verified recording times only and create a video script'}));
  expect(r.status).toBe(200);const preview=(await r.json()).preview;
  expect(preview.calls).toBe(1);expect(preview.selectionLimitation).toContain('1 selected of 80 requested');
  expect(m.roster.mock.calls[0][2]).toMatchObject({latest:true,latestCount:80,verifiedTimesOnly:true});

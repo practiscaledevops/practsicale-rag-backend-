@@ -1,3 +1,5 @@
+import {selectScoringDays} from '@/lib/connectors/scoring-days';
+import {preloadRecordingClocks} from '@/lib/connectors/recording-clock-cache';
 import {latestSnapshotEligible,latestRecordingSnapshot} from '@/lib/connectors/latest-recording-snapshot';
 import {verifiedIndexCoverage} from '@/lib/connectors/recording-index-policy';
 import {includeUnknownCallTimes} from '@/lib/request-plan';
@@ -44,6 +46,7 @@ export interface CallReviewFilter {
   latest?: boolean;
   latestCount?: number;
   verifiedTimesOnly?: boolean;
+  byScoringDay?:boolean;
   /** Client closings use the CRM outcome event; call rosters use occurrence date. */
   dateBasis?: "outcome";
   closingCountOnly?: boolean;
@@ -215,9 +218,10 @@ function localStamp(ts: unknown, timeZone: string): string | null {
 export function toScorecardRow(m: Record<string, unknown>, timeZone: string): ScorecardRow {
   const outcomeAt = outcomeTimestamp(m.outcome_event_at);
   const start=recordedCallStart(m);
+  const displayDay=recordedCallDate(m)??(start?localDate(start,'Asia/Karachi'):null);
   return {
-    date: start?localDate(start,timeZone):recordedCallDate(m) ?? "Not recorded",
-    time: start?new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(start)):null,
+    date: displayDay ?? "Not recorded",
+    time: start&&displayDay===localDate(start,timeZone)?new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(start)):null,
     startedAt:start,callTimeSource:start?String(m.call_time_source_url??""):null,
     outcomeAt: outcomeAt ? localStamp(outcomeAt, timeZone) : null,
     consultant: typeof m.consultant_name === "string" ? m.consultant_name : "Unknown",
@@ -509,7 +513,12 @@ export function parseCallReviewFilter(
   const isReview = latest || (hasFilter && looksLikeReview(q) && (!GENERATION_RE.test(q) || isCallReportCreationRequest(q)));
 
   const filter: CallReviewFilter = { isReview };
-  if(latest){filter.latest=true;filter.latestCount=latestCallCount(q);filter.verifiedTimesOnly=!includeUnknownCallTimes(q);}
+  if(latest){filter.latest=true;filter.latestCount=latestCallCount(q);filter.verifiedTimesOnly=!includeUnknownCallTimes(q);
+    const explicitClock=/\b(?:verified|exact|actual|precise)\s+(?:recording[ -]|call[ -])?(?:starts?|times?|timestamps?)\b|\b(?:absolute|exact)\s+(?:global|entire[ -]library)\s+latest\b/i.test(q);
+    if(!explicitClock&&((filter.latestCount??1)>1||includeUnknownCallTimes(q)||/\bby (?:call |scoring )?date\b/i.test(q))){
+      filter.byScoringDay=true;filter.verifiedTimesOnly=false;
+    }
+  }
   if (isMonthlyClosingAmountQuestion(q)) {
     filter.dateBasis = "outcome";
     filter.closingCountOnly = true;
@@ -676,7 +685,7 @@ function mergeFilters(own: CallReviewFilter, prior: CallReviewFilter, query: str
   const out: CallReviewFilter = { isReview: false };
   if (own.dateBasis || (!/\bcalls?\b/i.test(query) && prior.dateBasis)) out.dateBasis = own.dateBasis ?? prior.dateBasis;
   const allCalls = /\ball\s+calls?\b/i.test(query);
-  if(prior.latest&&!allCalls){out.latest=true;out.latestCount=prior.latestCount;out.verifiedTimesOnly=prior.verifiedTimesOnly;}
+  if(prior.latest&&!allCalls){out.latest=true;out.latestCount=prior.latestCount;out.verifiedTimesOnly=prior.verifiedTimesOnly;if(prior.byScoringDay)out.byScoringDay=true;}
   const dateSrc = own.date || own.dateFrom ? own : WIDEN_DATE_RE.test(query) ? null : prior;
   if (dateSrc?.dateFrom && dateSrc.dateTo) {
     out.dateFrom = dateSrc.dateFrom;
@@ -1092,7 +1101,11 @@ export async function fetchCallsByFilter(
     if (!complete) return { chunks: [], callCount: 0, note: "The call roster exceeded the report limit. Narrow the date range; this is not a complete count.", scorecard: [], totalMatched: 0, complete: false };
     if(filter.latest){
       undated=idRows.filter(r=>!recordedCallDate(r.metadata)).length;
-      const latest=await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;if(selectionStats?.policy==='current_verified_index')undated=selectionStats.undatedRecordsExcluded??undated;
+      if(filter.byScoringDay){
+        recordingTimes??=new Map();
+        await preloadRecordingClocks(db,orgId,idRows,recordingTimes,opts.signal);
+      }
+      const latest=filter.byScoringDay?selectScoringDays(idRows,recordingTimes!,filter.latestCount??1):await latestRecordingRows(db,orgId,idRows,recordingTimes,filter.latestCount??1,filter.verifiedTimesOnly,opts.signal);if(latest.selectionComplete===false)throw Error("Latest call selection exceeds the verified-time lookup budget");idRows=latest.rows;recordingTimes=latest.cache;selectionStats=latest.selectionStats;if(selectionStats?.policy==='current_verified_index'||selectionStats?.policy==='scoring_day')undated=selectionStats.undatedRecordsExcluded??undated;
     }
     }
     const orderedDocs: string[] = [];
@@ -1102,7 +1115,7 @@ export async function fetchCallsByFilter(
       if (!orderedDocs.includes(r.document_id)) orderedDocs.push(r.document_id);
       if (!cardByDoc.has(r.document_id)) cardByDoc.set(r.document_id, toScorecardRow(r.metadata ?? {}, timeZone));
     }
-    const scorecard = [...cardByDoc.values()].sort(
+    const scorecard = filter.byScoringDay?[...cardByDoc.values()]:[...cardByDoc.values()].sort(
       (a, b) => ((b.startedAt??b.date).localeCompare(a.startedAt??a.date) || (/^\d{4}-/.test(b.date)?b.date:"").localeCompare(/^\d{4}-/.test(a.date)?a.date:"") || a.consultant.localeCompare(b.consultant))
     );
     const totalMatched = orderedDocs.length;
@@ -1141,7 +1154,7 @@ export async function fetchCallsByFilter(
       // the user's zone: the stored "Call date:" line is the source's UTC /
       // reported value and can be a day off from the scorecard (a 01:10Z call is
       // the previous evening in New York). Existing chunk text is never rewritten.
-      const local = rowsByDoc.has(r.document_id) ? null : recordedCallStart(md)?localDateTime(recordedCallStart(md)!,timeZone):recordedCallDate(md);
+      const local = rowsByDoc.has(r.document_id) ? null : recordedCallDate(md)??(recordedCallStart(md)?localDate(recordedCallStart(md)!,'Asia/Karachi'):null);
       const shaped: RetrievedChunk = {
         id: r.id,
         content: rowsByDoc.has(r.document_id) ? r.content : `Actual call date: ${local ?? "Not recorded"}\n${r.content}`,

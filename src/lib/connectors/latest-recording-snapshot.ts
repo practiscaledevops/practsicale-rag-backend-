@@ -1,3 +1,4 @@
+import {selectScoringDays} from './scoring-days';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {CallReviewFilter} from '@/lib/call-review';
 import {recordedCallDate} from '@/lib/call-dates';
@@ -5,7 +6,7 @@ import {RECORDING_CLOCK_POLICY,recordingSourceFingerprint,recordingSourceKey,val
 import type {CallRecord,RecordingCache,RecordingSelectionStats} from './scoring-call-time';
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 export function latestSnapshotEligible(filter:CallReviewFilter,opts:{metadataOnly?:boolean;documentIds?:string[];recordingTimes?:RecordingCache}){
- return !!opts.metadataOnly&&!!filter.latest&&!!filter.verifiedTimesOnly&&!opts.documentIds&&!opts.recordingTimes&&!filter.date&&!filter.dateFrom&&!filter.dateTo&&!filter.dateBasis&&!filter.consultants?.length&&!filter.closingCountOnly&&Number.isSafeInteger(filter.latestCount??1)&&(filter.latestCount??1)>0&&(filter.latestCount??1)<=10000;
+ return !!opts.metadataOnly&&!!filter.latest&&(filter.byScoringDay||!!filter.verifiedTimesOnly)&&!opts.documentIds&&!opts.recordingTimes&&!filter.date&&!filter.dateFrom&&!filter.dateTo&&!filter.dateBasis&&!filter.consultants?.length&&!filter.closingCountOnly&&Number.isSafeInteger(filter.latestCount??1)&&(filter.latestCount??1)>0&&(filter.latestCount??1)<=10000;
 }
 /** One current roster/clock snapshot, no authorization or external-clock cache.
  * Missing rollout RPC, malformed/oversized snapshot or insufficient positive
@@ -38,6 +39,7 @@ export async function latestRecordingSnapshot(db:SupabaseClient,orgId:string,fil
   const roster=await readRecordingRoster(db,orgId,filter,signal);
   if(!roster)return null;
   const {rows,cache}=roster;
+  if(filter.byScoringDay)return selectScoringDays(rows,cache,filter.latestCount??1);
   const count=filter.latestCount??1,indexed=rows.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.value?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
   if(indexed.length<count)return null;
   indexed.sort((a,b)=>Date.parse(b.time.startedAt)-Date.parse(a.time.startedAt));
