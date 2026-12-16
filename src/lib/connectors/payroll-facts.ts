@@ -50,7 +50,13 @@ function renderPayrollFactsBody(query:string,source:PayrollFactSource,options:Pa
     const namedTeam=/\bteam\s+(?!performs?\b|performed\b|performance\b|closings?\b|sales\b|totals?\b|members?\b|leaders?\b|has\b|have\b|this\b|report\b)([a-z]+)/i.exec(query);
     if(namedTeam&&!mentionedTeams.length)return 'I could not match the requested team to Payroll. Available teams: '+d.teams.map(t=>cell(t.label)).join(', ')+'. No company-wide total was substituted.'+footer;
     const intent=query.split('Follow-up requested:').at(-1)??query;
-    if(/\b(show[ -]?rate)\b/i.test(intent)){
+    const reviewed=/\breviewed\s+show[ -]?ups?\b/i.test(intent)&&/\belapsed[ -](?:(?:meeting|contact)[ -])?(?:denominator|contacts?|meetings?)\b/i.test(intent);
+    if(/\bshow[ -]?(?:up[ -]?)?rate\b/i.test(intent)||(mentionedTeams.length>0&&reviewed&&!/\b(?:sales|closings?|revenue|commissions?)\b/i.test(intent))){
+      if(mentionedTeams.length===1&&reviewed&&/\b(?:under|maximum|at most|limit)\b/i.test(intent)){
+        const g=mentionedTeams[0];
+        const rate=g.show_rate==null||g.happened<=0?'Rate unavailable':(g.show_rate*100).toFixed(2)+'%';
+        return '**'+cell(g.label)+' — '+source.from+' to '+source.through+'**\n\n'+g.showed+' reviewed show-ups / '+g.happened+' elapsed meeting contacts. Show rate '+rate+'.'+footer;
+      }
       const rows=mentionedTeams.length?mentionedTeams.map(g=>[g.label,g.showed,g.happened,g.show_rate==null?'Not available':(g.show_rate*100).toFixed(1)+'%']):[['Company-wide',d.summary.showed,d.summary.happened??'Not supplied',d.summary.show_rate==null?'Not available':(d.summary.show_rate*100).toFixed(1)+'%']];
       const scope=mentionedTeams.length===1?mentionedTeams[0]:!mentionedTeams.length?{label:'Company-wide',show_rate:d.summary.show_rate,showed:d.summary.showed,happened:d.summary.happened}:null;
       const lead=scope&&scope.show_rate!=null?'**'+cell(scope.label)+' show rate is '+(scope.show_rate*100).toFixed(1)+'%: '+scope.showed+' reviewed show-ups out of '+scope.happened+' elapsed meeting contacts.**\n\n':'';

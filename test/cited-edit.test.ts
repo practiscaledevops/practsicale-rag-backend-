@@ -30,3 +30,13 @@ it('only reuses a historical aggregate with matching grant, answer, time, user, 
  vi.advanceTimersByTime(900001);
  expect(read()).toBeUndefined();
 });
+
+import {planCompanyRequest} from '@/lib/request-plan';
+import {parseCallReviewFilter} from '@/lib/call-review';
+it('resolves a specific latest selection referred to in the same request and ends names at sentence boundaries',()=>{
+ const q="Using only saved Call Scoring reports for the latest 3 company-wide calls, give one concise coaching tip supported by those calls. List the calls by prospect. No assumptions about why someone didn't close. Under 140 words.";
+ expect(planCompanyRequest(q)).toMatchObject({latestCount:3,clarification:undefined});
+ expect(parseCallReviewFilter(q).consultants).toBeUndefined();
+ expect(planCompanyRequest('Coach me on those calls').clarification).toBeTruthy();
+ expect(parseCallReviewFilter('latest 3 calls by Kate Melody. No assumptions.').consultants).toEqual(['Kate Melody']);
+});

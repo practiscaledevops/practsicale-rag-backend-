@@ -51,3 +51,10 @@ it('routes a singular consultant-name request to the people roster instead of sa
  const {planPayrollReports}=await import('@/lib/connectors/payroll-live');
  expect(planPayrollReports('Give me the consultant name','Asia/Karachi')?.reports).toEqual(['people']);
 });
+
+it('recognizes a named team show-rate refresh by its requested numerator and denominator',()=>{
+ const group={label:'Team Mike',booked:882,showed:122,happened:576,show_rate:122/576,closings:21,usd_minor:2360000};
+ const result=renderPayrollFacts('Refresh the November Payroll figures for Team Mike. State the exact reviewed show-ups and elapsed denominator again. Under 65 words.',{...performance,data:{...performance.data,teams:[group]}});
+ expect(result).toContain('122 reviewed show-ups / 576 elapsed meeting contacts');
+ expect(result).toContain('21.18%');expect(result).not.toContain('sales rows');
+});

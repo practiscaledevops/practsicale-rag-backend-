@@ -416,7 +416,7 @@ export function detectConsultants(query: string): string[] {
     // name words (initial cap, not all-caps, not a stop/month/practice word).
     // Stop words BEFORE the name are skipped, so a capitalised sentence opener
     // ("And David's?", "Review James's calls") doesn't swallow the name.
-    const words = raw.replace(/['’]s?\b/g, "").trim().split(/\s+/);
+    const words = raw.replace(/([A-Za-z]{2,})\.\s+.*/, "$1").replace(/['’]s?\b/g, "").trim().split(/\s+/);
     const kept: string[] = [];
     for (const w of words) {
       const clean = w.replace(/[.,?!;:]+$/, "");

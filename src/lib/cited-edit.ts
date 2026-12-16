@@ -27,7 +27,7 @@ export async function authorizedEditChunks(db:SupabaseClient,orgId:string,scope:
  try{
   const key=JSON.stringify([args,scope,knowledge.retrieval]);
   const [sources,refs]=await inFlightRead('edit-docs:'+key,signal,async()=>{
-   const deadline=AbortSignal.timeout(4000);
+   const deadline=AbortSignal.timeout(10000);
    return Promise.all([loadSavedAnswerSources(db,orgId,scope,knowledge,ids,deadline),
     Promise.resolve().then(()=>db.rpc('read_research_references',args).abortSignal(deadline))]);
   });
