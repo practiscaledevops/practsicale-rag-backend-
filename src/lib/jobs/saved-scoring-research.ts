@@ -1,3 +1,5 @@
+import {scriptWorkload} from '@/lib/script-workload';
+import {advanceSeries,newSeries,seriesProgress,type SeriesCheckpoint} from './script-batches';
 import {priorVerifiedAnswer,verifiedAnswerKey} from './verified-deliverable';
 import {findVerifiedMapping} from './verified-scoring-groups';
 import {withActiveProviderStop} from './active-provider-stop';
@@ -34,14 +36,14 @@ export function savedScoringFailure(phase:string,error:unknown,elapsedMs:number)
 export const SAVED_SCORING_PROJECTION_VERSION=2;
 export const SAVED_SCORING_WRITING_TIMEOUT_MS=110000;
 export const SAVED_SCORING_WRITING_MIN_REMAINING_MS=125000;
-type State={version:1;reusedVerifiedGroups?:boolean;answerKey?:string;answerChecksum?:string;reusedAnswer?:boolean;projectionVersion?:2;lastFailure?:SavedScoringFailure;failureHistory?:SavedScoringFailure[];sourceFingerprint?:string;grouping?:SavedGroupingState;guidance?:Awaited<ReturnType<typeof taskGuidance>>;promptSnapshot?:string;evidenceFingerprint?:string;stage?:'generating'|'draft_saved'|'verifying'|'rejected'|'repairing'|'verified';attempts:Record<string,number>;draft?:string;answer?:string;verified?:boolean;issues?:string[];error?:string;repairs?:number;usage:{model:string;phase:string;inputTokens:number;outputTokens:number;estimatedCostUsd:number}[];recoveryCycle?:string;unknownAttempts?:{phase:string;attempt:number;cycle?:string;batchStart?:number}[]};
+type State={version:1;series?:SeriesCheckpoint;reusedVerifiedGroups?:boolean;answerKey?:string;answerChecksum?:string;reusedAnswer?:boolean;projectionVersion?:2;lastFailure?:SavedScoringFailure;failureHistory?:SavedScoringFailure[];sourceFingerprint?:string;grouping?:SavedGroupingState;guidance?:Awaited<ReturnType<typeof taskGuidance>>;promptSnapshot?:string;evidenceFingerprint?:string;stage?:'generating'|'draft_saved'|'verifying'|'rejected'|'repairing'|'verified';attempts:Record<string,number>;draft?:string;answer?:string;verified?:boolean;issues?:string[];error?:string;repairs?:number;usage:{model:string;phase:string;inputTokens:number;outputTokens:number;estimatedCostUsd:number}[];recoveryCycle?:string;unknownAttempts?:{phase:string;attempt:number;cycle?:string;batchStart?:number}[]};
 function markUnknownAttempt(state:State,phase:string,attempt:number,batchStart?:number){
  const cycle=state.recoveryCycle??'initial';state.unknownAttempts??=[];
  if(!state.unknownAttempts.some(p=>p.phase===phase&&p.attempt===attempt&&(p.cycle??'initial')===cycle&&p.batchStart===batchStart))state.unknownAttempts.push({phase,attempt,cycle,...(batchStart!==undefined?{batchStart}:{})});
 }
 const selected=(job:Job)=>job.params.selectedCalls as SavedScoringSelection[];
 async function checkpoint(task:JobTask,state:State){
- const label=state.stage==='verified'?'Saved Scoring deliverable verified':state.stage?'Saved Scoring — '+state.stage:state.grouping?'Grouping existing QA judgments — '+state.grouping.cursor+' reviewed':'Preparing saved Scoring evidence';
+ const label=state.stage==='verified'?'Saved Scoring deliverable verified':state.series?seriesProgress(state.series):state.stage?'Saved Scoring — '+state.stage:state.grouping?'Grouping existing QA judgments — '+state.grouping.cursor+' reviewed':'Preparing saved Scoring evidence';
  const r=await supabaseAdmin().from('job_tasks').update({result:state,label,lease_until:new Date(Date.now()+240000).toISOString(),updated_at:new Date().toISOString()}).eq('id',task.id).eq('job_id',task.job_id).eq('org_id',task.org_id).eq('status','running').eq('attempts',task.attempts).gt('lease_until',new Date().toISOString()).select('id');
  if(r.error||r.data?.length!==1)throw Error('Saved Scoring checkpoint lease lost');
 }
@@ -117,9 +119,10 @@ export const savedScoringResearchHandler:JobHandler={
   if(digest(prompt)!==state.evidenceFingerprint)return{...state,error:'Saved Scoring prompt checkpoint fingerprint changed.'};
   const begin=async(stage:NonNullable<State['stage']>)=>{await access();if((state.attempts[stage]??0)>=3)throw Error('Saved Scoring composition recovery exhausted');state.attempts[stage]=(state.attempts[stage]??0)+1;state.stage=stage;await save();};
   if(['generating','verifying','repairing'].includes(state.stage??'')){markUnknownAttempt(state,state.stage!,state.attempts[state.stage!]??1);if((state.attempts[state.stage!]??1)>=3)return{...state,error:'Saved composition provider outcome uncertain after bounded recovery; evidence and any known draft retained.'};state.stage=state.stage==='repairing'&&state.draft?'rejected':state.draft?'draft_saved':undefined;}
+  const seriesSpec=!wordLimit?scriptWorkload(query):null;
   const system=RESPONSE_GUIDANCE+' Use saved Scoring reports as source-attributed judgments, not newly analyzed transcripts. Deliver the latest requested coaching, analysis or finished script. Existing source scores are never recalculated. No invented company policy, guarantees, results, client quotes or identities. Keep analysis concise unless a detailed report is requested. Cite evidence IDs in a short source note. Preserve the requested script length and every deliverable. Keep coverage limitations outside public-facing script.'+(wordLimit?' Entire output at most '+wordLimit+' words.':'');
   if(!state.draft&&!state.stage&&!state.unknownAttempts?.length){
-   state.answerKey=verifiedAnswerKey(job,prompt,sourceFingerprint,system,model.modelId);
+   state.answerKey=verifiedAnswerKey(job,prompt,sourceFingerprint,seriesSpec?system+" / per-script v1":system,model.modelId);
    if(state.answerKey&&!state.usage.length){
     const prior=await priorVerifiedAnswer(supabaseAdmin(),job,state.answerKey);
     if(prior&&(!wordLimit||answerWords(prior)<=wordLimit)){
@@ -129,6 +132,42 @@ export const savedScoringResearchHandler:JobHandler={
      await save();return state;
     }
    }
+  }
+  if(seriesSpec){
+   if(!state.series)state.series=newSeries(seriesSpec);
+   if(state.series.spec.count!==seriesSpec.count||state.series.spec.minutes!==seriesSpec.minutes)return {...state,error:'Saved script series specification changed.'};
+   if(state.series.items.some(r=>r.pending)){
+    for(const [i,r] of state.series.items.entries())if(r.pending){
+     markUnknownAttempt(state,'script_'+(i+1)+'_'+r.pending,r.pending==='write'?r.writes:r.checks);
+     delete r.pending;
+    }
+    if(!automatic)return {...state,error:'Interrupted script provider outcome on an explicit budget. Verified scripts retained.'};
+   }
+   const result=await advanceSeries(state.series,{
+    save,enough,width:automatic?4:1,halted:()=>!!state.error,
+    write:async(instruction,limit,plan)=>{
+     await access();
+     const timeout=plan?30000:SAVED_SCORING_WRITING_TIMEOUT_MS;
+     const value=await paidPhase('writing',()=>withTrustedGenerateTimeout(timeout,()=>generateText({
+      model,system:system+' The current assignment determines which part to produce. The original request controls topics, audience, language and style.',
+      prompt:stableEvidenceJson({evidence:JSON.parse(prompt),assignment:instruction}),maxTokens:limit,maxRetries:0,abortSignal:AbortSignal.timeout(timeout)
+     })));
+     account(plan?'script_plan':'script_writing',value);return {text:value.text,finishReason:value.finishReason};
+    },
+    check:async(answer,assignment)=>{
+     await access();
+     const value=await paidPhase('answer_verification',()=>generateObject({
+      model,schema:z.object({supported:z.boolean(),issues:z.array(z.string()).max(8)}),
+      system:'Verify ONE assigned video, not the entire series. Check requested title, thumbnail if requested, completeness, and factual support against the supplied saved Scoring reports. Reject fabricated client quotes, client identities, invented figures, promises, misattribution of QA judgments to prospects or unsupported factual claims. Proposed advice, illustrative hypotheticals and creative wording are allowed. Timing is checked separately. Sources must be supplied identifiers. Return an empty issues list when supported.',
+      prompt:stableEvidenceJson({evidence:JSON.parse(prompt),assignment,answer}),maxTokens:1000,maxRetries:0,abortSignal:AbortSignal.timeout(30000)
+     }));account('script_verification',value);return value.object;
+    },
+   });
+   if(result.error||state.error)return {...state,error:state.error??result.error};
+   if(!result.answer)return {...state,continuation:true};
+   await access();state.answer=result.answer;state.verified=true;state.stage='verified';
+   if(state.answerKey)state.answerChecksum=digest(state.answerKey+state.answer);
+   await save();return state;
   }
   try{
    if(!state.draft){if(!enough(SAVED_SCORING_WRITING_MIN_REMAINING_MS))return{...state,continuation:true};await begin('generating');const v=await paidPhase('writing',()=>withTrustedGenerateTimeout(SAVED_SCORING_WRITING_TIMEOUT_MS,()=>generateText({model,system,prompt,maxTokens:requestedAnswerTokenLimit(query,12000),maxRetries:0,abortSignal:AbortSignal.timeout(SAVED_SCORING_WRITING_TIMEOUT_MS)})));account('writing',v);if(v.finishReason==='length'){state.draft=v.text;state.stage='draft_saved';state.error='Saved-report draft reached its output bound; incomplete draft not released.';await save();return state;}state.draft=v.text;state.stage='draft_saved';await save();}
@@ -141,5 +180,5 @@ export const savedScoringResearchHandler:JobHandler={
    if(v.object.supported){state.answer=state.draft;state.verified=true;if(state.answerKey)state.answerChecksum=digest(state.answerKey+state.answer);state.stage='verified';await save();return state;}state.stage='rejected';await save();return{...state,continuation:true};
   }catch(error){if(isJobStoppedError(error))throw error;await save();if(state.error)return state;if((state.attempts[state.stage??'']??3)<3)return{...state,continuation:true};return{...state,error:'Saved Scoring composition could not complete after bounded recovery; evidence and draft remain saved.'};}
  },
- async finalize(job,tasks){const evidence=aggregateSavedScoring(batchesFrom(tasks),selected(job).map(c=>c.documentId)),state=tasks.find(t=>t.input.phase==='compose')?.result as State|undefined;let synthesisEvidence:Record<string,unknown>|null=null;if(state?.promptSnapshot&&state.promptSnapshot.length<=60000)synthesisEvidence=JSON.parse(state.promptSnapshot);return{status:evidence.coverage.complete&&state?.verified?'completed':'partial',result:{coverage:evidence.coverage,statistics:evidence.statistics,sourceReportJudgments:evidence.sourceReportJudgments,sourceReports:evidence.reports.map(({sections,metadata,...r})=>({...r,sectionCount:sections.length})),reusedAnswer:state?.reusedAnswer===true,reusedVerifiedGroups:state?.reusedVerifiedGroups===true,sourceEvidenceStorage:'Complete saved report sections retained in saved_reports batch-task results; no transcripts were reanalyzed.',semanticConcerns:savedGroupedJudgments(evidence.rawConcerns,state?.grouping,evidence.coverage.reportsRead),roleViews:savedJudgmentRoleViews(evidence.rawConcerns,state?.grouping,evidence.coverage.reportsRead),projectionVersion:state?.projectionVersion??1,synthesisEvidence,deliverable:state?.verified?state.answer:null,partialDraft:state?.draft??null,deliverableError:state?.error??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,usage:state?.usage??[],unknownAttempts:state?.unknownAttempts??[],lastFailure:state?.lastFailure??null,failureHistory:state?.failureHistory??[],qualifications:evidence.qualifications}};},
+ async finalize(job,tasks){const evidence=aggregateSavedScoring(batchesFrom(tasks),selected(job).map(c=>c.documentId)),state=tasks.find(t=>t.input.phase==='compose')?.result as State|undefined;let synthesisEvidence:Record<string,unknown>|null=null;if(state?.promptSnapshot&&state.promptSnapshot.length<=60000)synthesisEvidence=JSON.parse(state.promptSnapshot);return{status:evidence.coverage.complete&&state?.verified?'completed':'partial',result:{...(state?.series?{scriptsVerified:state.series.items.filter(i=>i.verified).length,scriptsRequested:state.series.spec.count}:{}),coverage:evidence.coverage,statistics:evidence.statistics,sourceReportJudgments:evidence.sourceReportJudgments,sourceReports:evidence.reports.map(({sections,metadata,...r})=>({...r,sectionCount:sections.length})),reusedAnswer:state?.reusedAnswer===true,reusedVerifiedGroups:state?.reusedVerifiedGroups===true,sourceEvidenceStorage:'Complete saved report sections retained in saved_reports batch-task results; no transcripts were reanalyzed.',semanticConcerns:savedGroupedJudgments(evidence.rawConcerns,state?.grouping,evidence.coverage.reportsRead),roleViews:savedJudgmentRoleViews(evidence.rawConcerns,state?.grouping,evidence.coverage.reportsRead),projectionVersion:state?.projectionVersion??1,synthesisEvidence,deliverable:state?.verified?state.answer:null,partialDraft:state?.draft??null,deliverableError:state?.error??null,request:job.params.query,selectionLimitation:job.params.selectionLimitation??null,usage:state?.usage??[],unknownAttempts:state?.unknownAttempts??[],lastFailure:state?.lastFailure??null,failureHistory:state?.failureHistory??[],qualifications:evidence.qualifications}};},
 };

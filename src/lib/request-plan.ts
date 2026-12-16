@@ -1,3 +1,4 @@
+import {scriptWorkload} from './script-workload';
 import {routingIntentText} from '@/lib/routing-intent';
 import {needsExhaustiveAnalysis} from '@/lib/exhaustive-analysis';
 /** The requested deliverable and the source selection are separate decisions.
@@ -107,12 +108,12 @@ export function resolveCallClarificationReply(query:string,history:readonly {rol
 }
 
 /** Large call-grounded deliverables use saved tasks; ordinary writing stays in chat. */
-export function needsCallResearchJob(query:string):boolean {
+export function needsCallResearchJob(query:string,allowNewSeries=true):boolean {
  query=routingIntentText(query);
  const positive=query.replace(/\b(?:do not|don't|never)\s+(?:analy[sz]e|audit|classify|investigate)\b[^.!?\n]*/gi,'');
  if(needsExhaustiveAnalysis(query)||(/\baudit\b/i.test(query)&&!['writing','coaching','build'].includes(requestedDeliverable(query))))return false;
  return ['writing','coaching','analysis','build'].includes(requestedDeliverable(query))&&/\b(calls?|transcripts?)\b/i.test(positive)
-  && ((latestCallCount(positive)??0)>10||/\b(?:all|every|entire|whole|hundreds? of|thousands? of)\s+(?:(?!calls?\b|transcripts?\b)[a-z][a-z-]*\s+){0,6}(?:calls?|transcripts?|call (?:library|corpus|database))\b/i.test(positive));
+  && ((latestCallCount(positive)??0)>10||(allowNewSeries&&!!latestCallCount(positive)&&!!scriptWorkload(positive))||/\b(?:all|every|entire|whole|hundreds? of|thousands? of)\s+(?:(?!calls?\b|transcripts?\b)[a-z][a-z-]*\s+){0,6}(?:calls?|transcripts?|call (?:library|corpus|database))\b/i.test(positive));
 }
 
 /** Narrow implicit deliverables that can continue an active call-analysis task. */
