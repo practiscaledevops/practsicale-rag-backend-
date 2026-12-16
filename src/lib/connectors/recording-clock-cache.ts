@@ -25,7 +25,21 @@ function validRecordingInstant(row:CallRecord,value:RecordingTime):boolean{
 /** Source-authenticated cache entries can carry a transcript-header URL absent
  * from the old feed. Never accept that URL on a generic live-clock write.
  * Both the signed-in feed import and cache reads bind the exact source revision. */
-export function validIndexedRecording(row:CallRecord,value:RecordingTime):boolean{
+export function recoveredClockFingerprint(row:CallRecord):string{
+ return createHash('sha256').update('recording-match-v1|'+recordingSourceKey(row)).digest('hex');
+}
+// A one-to-one source reconciliation can establish that an imported date or
+// an old form link was wrong. Only the privileged recovery writer publishes
+// these exact revision keys. A regular sync or live lookup cannot mint one.
+export function validIndexedRecording(row:CallRecord,value:RecordingTime,proof?:string):boolean{
+ if(proof!==undefined){
+  const m=row.metadata, date=recordedCallDate(m),instant=Date.parse(value.startedAt);
+  return typeof m.source_record_id==='string'&&!!m.source_record_id&&typeof m.source_updated_at==='string'&&
+   Number.isFinite(Date.parse(m.source_updated_at))&&proof===recoveredClockFingerprint(row)&&
+   value.url==='https://fathom.video/calls/'+value.recordingId&&/^[1-9]\d*$/.test(value.recordingId)&&
+   Number.isSafeInteger(Number(value.recordingId))&&Number.isFinite(instant)&&instant<=Date.now()+60000&&
+   (!date||Math.abs(instant-Date.parse(date+'T00:00:00Z'))<45*86400000);
+ }
  const m=row.metadata,links=canonicalRecordingLinks(m);
  if(links.length===1&&validRecordingForSource(row,value))return true;
  if(typeof m.source_record_id!=='string'||!m.source_record_id||
@@ -49,23 +63,30 @@ const cached=z.object({org_id:z.string(),document_id:z.string(),source_fingerpri
 /** Soft misses preserve source lookup behavior during rollout/outage. This is not an authorization cache. */
 export async function preloadRecordingClocks(db:SupabaseClient,orgId:string,rows:CallRecord[],cache:RecordingCache,signal?:AbortSignal):Promise<number>{
  let loaded=0;
+ async function readPages(rows:CallRecord[],recovered:boolean){
+ const fingerprint=recovered?recoveredClockFingerprint:recordingSourceFingerprint;
  for(let offset=0;offset<rows.length;offset+=1000){
   await Promise.all([0,250,500,750].filter(delta=>offset+delta<rows.length).map(async delta=>{
   signal?.throwIfAborted();const page=rows.slice(offset+delta,offset+delta+250),byId=new Map(page.map(row=>[row.document_id,row]));
   try{
-   const query=db.rpc('preload_scoring_recording_times',{p_org_id:orgId,p_requests:page.map(row=>({document_id:row.document_id,source_fingerprint:recordingSourceFingerprint(row)}))});
+   const query=db.rpc('preload_scoring_recording_times',{p_org_id:orgId,p_requests:page.map(row=>({document_id:row.document_id,source_fingerprint:fingerprint(row)}))});
    const result=await (signal?query.abortSignal(signal):query);if(result.error)return;
    for(const raw of result.data??[]){
     const parsed=cached.safeParse(raw);if(!parsed.success)continue;const value=parsed.data,row=byId.get(value.document_id);
-    if(value.org_id!==orgId||!row||value.source_fingerprint!==recordingSourceFingerprint(row)||!Number.isFinite(Date.parse(value.verified_at)))continue;
+    if(value.org_id!==orgId||!row||value.source_fingerprint!==fingerprint(row)||!Number.isFinite(Date.parse(value.verified_at)))continue;
     if(!Number.isFinite(Date.parse(value.recording_started_at)))continue;
     const clock={startedAt:new Date(value.recording_started_at).toISOString(),url:value.recording_url,recordingId:value.recording_id};
-    if(!validIndexedRecording(row,clock))continue;
-    cache.set(row.document_id,{key:recordingSourceKey(row),value:clock,verifiedAt:new Date(value.verified_at).toISOString()});loaded++;
+    const proof=recovered?value.source_fingerprint:undefined;
+    if(!validIndexedRecording(row,clock,proof)||Date.parse(clock.startedAt)>Date.parse(value.verified_at)+60000)continue;
+    cache.set(row.document_id,{key:recordingSourceKey(row),value:clock,proof,verifiedAt:new Date(value.verified_at).toISOString()});loaded++;
    }
   }catch{signal?.throwIfAborted();}
   }));
  }
+ }
+ await readPages(rows,false);
+ // Fetch additional proof only for misses, with the same org and page bound.
+ await readPages(rows.filter(row=>row.metadata.source_record_id&&cache.get(row.document_id)?.key!==recordingSourceKey(row)),true);
  return loaded;
 }
 /** Insert only source-validated positive immutable clock facts. No null/error/scheduled-time entry. */

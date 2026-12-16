@@ -16,6 +16,9 @@ export async function savedGroupingStep(raw:RawConcern[],previous:SavedGroupingS
  const batch=raw.slice(state.cursor,state.cursor+32),ids=batch.map(savedJudgmentId);if(!ids.length)return state;
  if(state.pending&&stableEvidenceJson(state.pending.ids)!==stableEvidenceJson(ids))throw Error('Saved grouping checkpoint batch changed');
  const byId=new Map(batch.map(r=>[savedJudgmentId(r),r]));
+ // Use short per-batch references for the model. Every persisted proposal
+ // and every verification still uses stable, source-derived identities.
+ const refs=new Map(ids.map((id,i)=>[String(i+1),id]));
  const brief=batch.map(r=>({id:savedJudgmentId(r),sourceHeading:r.category,sourceJudgment:r.reason.length<=4000?r.reason:null,omittedOversizedJudgment:r.reason.length>4000}));
  const tokens=new Set(batch.flatMap(r=>(r.reason.toLowerCase().match(/[a-z]{4,}/g)??[])));
  const candidates=[...state.groups].filter(g=>g.verified).sort((a,b)=>[...tokens].filter(t=>(b.label+' '+b.meaning).toLowerCase().includes(t)).length-[...tokens].filter(t=>(a.label+' '+a.meaning).toLowerCase().includes(t)).length||a.id.localeCompare(b.id)).slice(0,32);
@@ -29,7 +32,10 @@ export async function savedGroupingStep(raw:RawConcern[],previous:SavedGroupingS
  if(state.pending.stage==='classify'){
   if(state.pending.classificationAttempts>=2)return finish(null,new Set(),'Classification uncertain after two bounded attempts; source judgments retained separately.');
   await deps.beforeProvider();state.pending.classificationAttempts++;await deps.save(state);const start=Date.now();
-  try{const proposal=savedGroupingProposalSchema.parse(await deps.classify({sourceRole:'Existing Scoring app judgments; not independently verified client facts',judgments:brief,canonicalCandidates:candidates.map(({id,label,meaning})=>({id,label,meaning}))}));const members=proposal.groups.flatMap(g=>g.memberIds);if(members.length!==ids.length||new Set(members).size!==ids.length||members.some(id=>!ids.includes(id))||proposal.groups.some(g=>g.existingId&&!candidates.some(c=>c.id===g.existingId)))throw Error('Invalid complete source-judgment membership');state.pending.proposal=proposal;state.pending.stage='verify';state.timings.push({phase:'classification',ms:Date.now()-start,outcome:'completed'});await deps.save(state);}catch(error){if(isJobStoppedError(error))throw error;state.timings.push({phase:'classification',ms:Date.now()-start,outcome:'unavailable_or_invalid'});await deps.save(state);if(state.pending.classificationAttempts<2)return state;return finish(null,new Set(),'Classification unavailable or invalid; no source judgments dropped.');}
+  try{const proposal=savedGroupingProposalSchema.parse(await deps.classify({sourceRole:'Existing Scoring app judgments; not independently verified client facts',judgments:brief.map((row,i)=>({...row,id:String(i+1)})),canonicalCandidates:candidates.map(({id,label,meaning})=>({id,label,meaning}))}));for(const group of proposal.groups){
+   group.memberIds=group.memberIds.map(value=>refs.get(value)??value);
+  }
+  const members=proposal.groups.flatMap(g=>g.memberIds);if(members.length!==ids.length||new Set(members).size!==ids.length||members.some(id=>!ids.includes(id))||proposal.groups.some(g=>g.existingId&&!candidates.some(c=>c.id===g.existingId)))throw Error('Invalid complete source-judgment membership');state.pending.proposal=proposal;state.pending.stage='verify';state.timings.push({phase:'classification',ms:Date.now()-start,outcome:'completed'});await deps.save(state);}catch(error){if(isJobStoppedError(error))throw error;state.timings.push({phase:'classification',ms:Date.now()-start,outcome:'unavailable_or_invalid'});await deps.save(state);if(state.pending.classificationAttempts<2)return state;return finish(null,new Set(),'Classification unavailable or invalid; no source judgments dropped.');}
  }
  if(state.pending.verificationAttempts>=2)return finish(null,new Set(),'Verification uncertain after two bounded attempts; source judgments retained separately.');
  await deps.beforeProvider();state.pending.verificationAttempts++;await deps.save(state);const start=Date.now();

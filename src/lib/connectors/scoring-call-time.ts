@@ -7,7 +7,7 @@ import {parseFathomUrl} from '@/lib/ingest-adapters/fathom';
 import {recordedCallDate,validCallDate} from '@/lib/call-dates';
 export type CallRecord={document_id:string;metadata:Record<string,unknown>};
 export type RecordingTime={startedAt:string;url:string;recordingId:string};
-export type RecordingCache=Map<string,{key:string;value:RecordingTime|null;verifiedAt?:string}>;
+export type RecordingCache=Map<string,{key:string;value:RecordingTime|null;proof?:string;verifiedAt?:string}>;
 export type RecordingSelectionStats={requested:number;checkedRecordingTimes:number;unknownTimesExcluded:number;olderRecordsNotInspected:number;policy?:'current_verified_index';indexedClockRecords?:number;totalSourceRecords?:number;unindexedAtOrAfterCutoff?:number;undatedRecordsRanked?:number;selectedUndatedRecords?:number;undatedRecordsExcluded?:number;sourceMetadataCheckedAt?:string;clockEvidenceCheckedFrom?:string;clockEvidenceCheckedThrough?:string};
 
 /** Only the recording clock is evidence of occurrence. call.started_at can be scheduled time. */
@@ -41,7 +41,7 @@ export async function latestRecordingRows(db:SupabaseClient,orgId:string,rows:Ca
  // or proof of an exact global latest ranking. Never re-fetch every unresolved
  // recording on the interactive path when the index already satisfies N.
  if(verifiedOnly){
-  const indexed=rows.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.key===recordingSourceKey(row)&&entry.value&&validIndexedRecording(row,entry.value)?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
+  const indexed=rows.flatMap(row=>{const entry=cache.get(row.document_id);return entry?.key===recordingSourceKey(row)&&entry.value&&validIndexedRecording(row,entry.value,entry.proof)?[{row,time:entry.value,verifiedAt:entry.verifiedAt}]:[];});
   if(indexed.length>=count){
    indexed.sort((a,b)=>Date.parse(b.time.startedAt)-Date.parse(a.time.startedAt));
    const threshold=Date.parse(indexed[count-1].time.startedAt),indexedIds=new Set(indexed.map(entry=>entry.row.document_id));

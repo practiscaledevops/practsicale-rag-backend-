@@ -22,9 +22,11 @@ export async function readRecordingRoster(db:SupabaseClient,orgId:string,filter:
    // Defend snapshot scope and filter parity even against a malformed RPC result.
    if(filter.practiceType&&String(raw.metadata.practice_type??'').toLowerCase()!==filter.practiceType.toLowerCase()||filter.ticketCategory&&raw.metadata.ticket_category!==filter.ticketCategory||filter.originalOutcome&&raw.metadata.call_outcome!==filter.originalOutcome||filter.crmStatus&&(filter.crmStatus==='pending'?raw.metadata.call_status!=null&&raw.metadata.call_status!=='pending':raw.metadata.call_status!==filter.crmStatus))return null;
    for(const clock of raw.clocks){
-    if(!object(clock)||clock.org_id!==orgId||clock.document_id!==row.document_id||clock.source_fingerprint!==recordingSourceFingerprint(row)||clock.policy_version!==RECORDING_CLOCK_POLICY||typeof clock.recording_started_at!=='string'||typeof clock.recording_url!=='string'||typeof clock.recording_id!=='string'||typeof clock.verified_at!=='string'||!Number.isFinite(Date.parse(clock.verified_at))||!Number.isFinite(Date.parse(clock.recording_started_at)))continue;
+    if(!object(clock)||clock.org_id!==orgId||clock.document_id!==row.document_id||typeof clock.source_fingerprint!=='string'||clock.policy_version!==RECORDING_CLOCK_POLICY||typeof clock.recording_started_at!=='string'||typeof clock.recording_url!=='string'||typeof clock.recording_id!=='string'||typeof clock.verified_at!=='string'||!Number.isFinite(Date.parse(clock.verified_at))||!Number.isFinite(Date.parse(clock.recording_started_at)))continue;
     const value={startedAt:new Date(clock.recording_started_at).toISOString(),url:clock.recording_url,recordingId:clock.recording_id};
-    if(validIndexedRecording(row,value))cache.set(row.document_id,{key:recordingSourceKey(row),value,verifiedAt:new Date(clock.verified_at).toISOString()});
+    const proof=clock.source_fingerprint===recordingSourceFingerprint(row)?undefined:clock.source_fingerprint;
+    if(proof&&cache.has(row.document_id))continue;
+    if(validIndexedRecording(row,value,proof)&&Date.parse(value.startedAt)<=Date.parse(clock.verified_at)+60000)cache.set(row.document_id,{key:recordingSourceKey(row),value,proof,verifiedAt:new Date(clock.verified_at).toISOString()});
    }
   }
   return {rows,cache};
