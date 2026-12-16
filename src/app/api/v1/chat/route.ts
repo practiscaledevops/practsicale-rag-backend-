@@ -1,3 +1,4 @@
+import {concernBrief,CONCERN_CHECK,CONCERN_FORMAT,reviseConcernList} from '@/lib/concern-brief';
 import {expandEvidenceCitations} from '@/lib/expand-evidence-citations';
 import {resolveCallTaskContinuity} from '@/lib/call-task-continuity';
 import {ModelRetiredError,retiredModelReason} from '@/lib/model-lifecycle';
@@ -1272,7 +1273,10 @@ export async function POST(req: Request) {
       const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
         /\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(query)&&
         !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(lastUser?.content??query);
-      const deliveryContract=[deliveryInstruction(currentBrief),conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
+      const focusedBrief=conciseThemes&&latestSavedEvidence&&latestEvidence&&settings.features.groundOrRefuse&&settings.features.faithfulnessCheck&&!hasAttachments&&!creative&&!liveSection&&!performanceSection&&latestSavedEvidence.projection?.profile==='focused_concerns_coaching'
+        ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
+      const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
+      const deliveryContract=[deliveryInstruction(currentBrief),focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const system = assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
@@ -1281,7 +1285,7 @@ export async function POST(req: Request) {
         requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:resolvedTask.latestRequest,resolvedRequest:resolvedTask.resolvedRequest}),
         creative:creative?creativeInstruction(prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history),seed):'',
         directives,attachments:hasAttachments?attachmentBlock:'',
-        context:context+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
+        context:generationEvidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
       });
       const generationTurns=draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
       const baseMessages = [...convertToCoreMessages(generationTurns),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
@@ -1447,7 +1451,7 @@ export async function POST(req: Request) {
       if (!fullText.trim()) throw new Error("The provider returned no answer text");
       // Restore unique short citations before the independent check and storage.
       // Ambiguous/unknown IDs are still handled by the normal rejection path.
-      if(conciseThemes && verifyBeforeRelease && !series)fullText=expandEvidenceCitations(fullText,retrievedIds);
+      if(conciseThemes && verifyBeforeRelease && !series)fullText=focusedBrief?.expand(fullText)??expandEvidenceCitations(fullText,retrievedIds);
 
       if (clipped) {
         if (releaseWhileGenerating) writeAnswerText(CLIPPED_NOTE);
@@ -1506,7 +1510,7 @@ export async function POST(req: Request) {
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
         const verificationTask = {
           question: query,
-          trustedPolicy: verificationPolicy(groundingPrompt),
+          trustedPolicy: verificationPolicy(groundingPrompt)+(focusedBrief?' '+CONCERN_CHECK:''),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
         let fp: string | undefined;let verificationAvailabilityRetries=0;
@@ -1515,6 +1519,10 @@ export async function POST(req: Request) {
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
           verify: async text => {
             if(draftRef?.quote&&!text.replace(/\s+/g,' ').includes(draftRef.quote.replace(/\s+/g,' ')))return {grounded:false,checked:true,unsupported:['Return the requested excerpt exactly as supplied in the conversation draft.']};
+            if(focusedBrief){
+              const cited=validateCitations(text,latestSavedEvidence!.chunks.map(c=>c.id));
+              if(!cited.valid.length||cited.fabricated.length)return {grounded:false,checked:true,unsupported:['Cite the adjacent selected Scoring section for each example, using only the current call references.']};
+            }
             const taskIssues=resolvedTaskIssues(query,text,liveReports);
             if(taskIssues.length)return {grounded:false,checked:true,unsupported:taskIssues};
             const metricIssues=payrollMetricIssues(query,text,liveReports);
@@ -1534,6 +1542,8 @@ export async function POST(req: Request) {
           canRepair: () => Date.now() < deadline - 80_000,
           repair: async (text, unsupported, fabricated) => {
             dataStream.writeData({ type: "status", stage: "quality", label: "Correcting unsupported wording" });
+            const independent=focusedBrief&&!fabricated.length&&reviseConcernList(text,unsupported);
+            if(independent)return independent;
             const repairWriter=resolvedVerifierModel;
             qualityRepairModel=repairWriter.modelId;
             const revision = await generateText({ model: repairWriter, system,
@@ -1549,12 +1559,13 @@ export async function POST(req: Request) {
             if(revision.finishReason==='length')return null;
             const repairedMetric=clarifyPayrollMetricLabels(query,revision.text,liveReports,livePlan);
             metricLabelClarifications.push(...repairedMetric.clarifications);
-            return repairedMetric.answer;
+            return focusedBrief?.expand(repairedMetric.answer)??repairedMetric.answer;
           },
         });
         factualVerdict = checked.verdict;
         revised ||= checked.repaired;
         fullText = checked.text; verificationLabel = checked.label; withheld = !checked.verified;
+        if (checked.verified&&focusedBrief)fullText+='\n\n'+focusedBrief.scope;
         if (withheld && quoteFits) {
           fullText = fullOriginalQuote;
           verificationLabel = "Quoted from the original sources";
@@ -1581,7 +1592,7 @@ export async function POST(req: Request) {
       if(completedEvidence)writeAnswerText(completedResearchMarker(completedEvidence.fullSavedResearchJobId));
       const timing = {
         accessMs, backendSetupMs, generationRetries, sourceStages, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
-        compactAdvisoryPolicy: generationGrounding !== groundingPrompt,
+        compactAdvisoryPolicy: generationGrounding !== groundingPrompt, groupedCallSections:!!focusedBrief, answerRevised:revised,
         retrievalMs,
         citationMetadataMs,
         generationMs,
