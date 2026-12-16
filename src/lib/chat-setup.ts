@@ -1,7 +1,6 @@
-import {criticalDatabaseCall} from '@/lib/critical-database';
+import {currentConfigurationRead} from '@/lib/configuration-database';
 import {z} from 'zod';
 import {supabaseAdmin} from '@/lib/supabase';
-import {configurationRead} from '@/lib/configuration-read';
 import {inFlightRead} from '@/lib/connectors/inflight-read';
 import {mergeSettings} from '@/lib/settings';
 import {defaultPromptFor} from '@/lib/prompts';
@@ -14,11 +13,15 @@ const schema=z.object({settings:z.object({data:z.unknown(),updated_at:z.string()
 export async function loadChatSetup(orgId:string,effectiveTier?:string,signal:AbortSignal=new AbortController().signal){
  const requested=effectiveTier?resolveModelId(effectiveTier):null;
  const providers=requested&&!requested.startsWith('claude')?['openai']:['openai','anthropic'];
- const raw=await inFlightRead(JSON.stringify(['chat-setup',orgId,providers]),signal,()=>configurationRead(8000,async signal=>{
+ const raw=await inFlightRead(JSON.stringify(['chat-setup',orgId,providers]),signal,async()=>{
   const args={p_org_id:orgId,p_use_case:'chat',p_providers:providers};
-  const {data,error}=await criticalDatabaseCall('current_chat_setup',args,signal,()=>supabaseAdmin().rpc('current_chat_setup',args).abortSignal(signal));
-  if(error)throw new Error('Current chat configuration unavailable');return schema.parse(data);
- }));
+  // Keep retries inside the shared read. A hundred waiters must never
+  // schedule a hundred recoveries, repeat generation, or reuse stale grants.
+  const data=await currentConfigurationRead('current_chat_setup',args,
+    attempt=>supabaseAdmin().rpc('current_chat_setup',args).abortSignal(attempt)
+  ).catch(()=>{throw new Error('Current chat configuration unavailable');});
+  return schema.parse(data);
+ });
  if(Object.keys(raw.credentials).some(provider=>!providers.includes(provider)))throw new Error('Unexpected credential scope');
  const settings=mergeSettings(raw.settings?.data);
  const modelId=resolveModelId(effectiveTier??settings.generation.defaultTier);
