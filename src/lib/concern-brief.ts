@@ -13,6 +13,19 @@ function concernEvidence(heading:string,body:string){
  return body.split(/\r?\n/).filter(line=>!/^\s*[-* ]*(?:Consultant should have (?:asked|said)|Say this next time)\s*:/i.test(line)).join('\n');
 }
 
+// "Each with a citation" specifies how to source a bullet. Keep "each
+// call" and requests for individual breakdowns on the full analysis path.
+export function concernTask(task:string){
+ return task.replace(/\beach\s+(?:with\s+(?:its\s+(?:own\s+)?|a\s+)?|followed by (?:a )?)(?:scoring\s+|source\s+)?citations?\b/gi,'');
+}
+export function concernFormat(task:string){
+ const counts=['two','three','four','five','six','seven','eight','nine','ten'];
+ const matches=[...task.matchAll(/\b(10|[2-9]|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:distinct|supported|buyer|client|labeled|separate|different|unique)\s+)*(?:bullets?|concerns?|objections?|pain points?|blockers?)\b/gi)];
+ const sizes=new Set(matches.map(m=>Number(m[1])||counts.indexOf(m[1].toLowerCase())+2));
+ if(sizes.size!==1||/\b(?:at least|at most|up to|between)\b|\d\s*[-–]\s*\d/i.test(task))return CONCERN_FORMAT;
+ return CONCERN_FORMAT.replace('4–6 independent bullets when supported','exactly '+[...sizes][0]+' independent bullets when supported. If evidence is insufficient, give fewer and note the shortfall. Never split one concern to fill the list');
+}
+
 // Private, per-turn shorthand. The checker, UI, response history and source
 // links always get the actual chunk UUID. Never map text from an old turn.
 export function concernBrief(input:{
@@ -21,7 +34,7 @@ export function concernBrief(input:{
 }){
  const {reports,chunks,cards,zone,pinned}=input;
  if(!/^[A-Za-z_+-]+(?:\/[A-Za-z_+-]+){0,2}$/.test(zone)||!cards.length||reports.length!==cards.length||cards.some(c=>!c.startedAt||!Number.isFinite(Date.parse(c.startedAt))||!/^\d{4}-\d\d-\d\d$/.test(c.date)))return;
- if(/\b(?:rank|how many|count|percent|frequenc\w*|top|only|format|language|translate|spanish|urdu|compare|comparison|reasons?|why|revenue|times?|dates?|names?|quote|exact|coach\w*|scripts?|table|examples?|score\w*|per\b|each|every|all|comprehensive|detailed|complete|breakdown|verbatim)\b|[^\x00-\x7f]/i.test(input.task))return;
+ if(/\b(?:rank|how many|count|percent|frequenc\w*|top|only|format|language|translate|spanish|urdu|compare|comparison|reasons?|why|revenue|times?|dates?|names?|quote|exact|coach\w*|scripts?|table|examples?|score\w*|per\b|each|every|all|comprehensive|detailed|complete|breakdown|verbatim)\b|[^\x00-\x7f]/i.test(concernTask(input.task)))return;
  const byId=new Map(chunks.map(c=>[c.id,c]));
  if(byId.size!==chunks.length)return;
  const ids:string[]=[],blocks:string[]=[];

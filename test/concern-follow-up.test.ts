@@ -13,6 +13,11 @@ it('builds a current signed-report outline only when the whole previous list can
  for(const edit of ['Only the first two','three variations','2 minutes each','combine these','Top concerns','focus on funding'])
    expect(outlineScripts(brief+' '+edit,[list],reports,chunks)).toBeUndefined();
 });
+it('recognizes numbered Markdown headings while still checking every citation',()=>{
+ const content='- **1. Funds / cash flow.** Buyer asked for time. ['+ids[0]+']\n- **2. Trust & timing.** Buyer wants proof. ['+ids[1]+']';
+ expect(outlineScripts(brief,[{...list,content}],reports,chunks)?.[0]).toContain('Funds / cash flow (check current');
+ expect(outlineScripts(brief,[{...list,content:content+' [11111111-1111-1111-1111-111111111111]'}],reports,chunks)).toBeUndefined();
+});
 it('uses the current signed practice, never a niche mentioned as a style reference',()=>{
  expect(clipPractice('Write scripts on these concerns of NEMT unclosed calls, like you wrote for Home Care.','NEMT')).toBe('NEMT');
  expect(clipPractice(brief,'Home Care')).toBe('Home Care');

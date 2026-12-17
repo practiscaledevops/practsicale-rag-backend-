@@ -1,8 +1,17 @@
 import {describe,it,expect} from 'vitest';
-import {referencedScript} from '../src/lib/referenced-script';
+import {referencedScript,scoringScriptEdit} from '../src/lib/referenced-script';
 const series={role:'assistant',content:Array.from({length:10},(_,i)=>'## Script '+(i+1)+' — Title\n\n'+('First sentence. '.repeat(320))+'Idea '+(i+1)+'. That is the end.\n\n**Internal evidence note:** do not quote this.').join('\n\n')};
 
 describe('numbered draft edits',()=>{
+  it('locates source notes only within the requested script for a sourced edit',()=>{
+    const ids=['11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222'];
+    const draft={role:'assistant',content:ids.map((id,i)=>'## Script '+(i+1)+' — Title\n\n### Spoken script\n\nHello.\n\n### Production notes\n\nConcern ['+id+']').join('\n\n')};
+    const q='Rewrite the opening of script 2, citing the same Scoring section.';
+    expect(scoringScriptEdit(q,[draft])?.noteIds).toEqual([ids[1]]);
+    expect(scoringScriptEdit('Rewrite script 2',[draft])).toBeNull();
+    expect(scoringScriptEdit(q+' Compare calls.',[draft])).toBeNull();
+    expect(scoringScriptEdit(q,[{...draft,role:'user'}])).toBeNull();
+  });
   it('quotes verified speech rather than a strategy, alternative hook, or final audit',()=>{
     const draft={role:'assistant',content:'## Script 2 — Intro\n\nStrategy card. Alternate hook.\n\nSources: internal\n\n### Spoken script\n\nWho do you serve? Tell the provider.\n\n### Production notes\n\nCheck the recording.'};
     expect(referencedScript('Quote the first sentence of script 2',[draft])?.quote).toBe('Who do you serve?');

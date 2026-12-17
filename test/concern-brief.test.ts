@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {concernBrief,reviseConcernList} from '@/lib/concern-brief';
+import {concernBrief,concernFormat,reviseConcernList} from '@/lib/concern-brief';
 import type {ScorecardRow} from '@/lib/call-review';
 import type {RetrievedChunk} from '@/lib/retrieval';
 
@@ -8,6 +8,13 @@ const cards=ids.map((_,i)=>({startedAt:'2026-11-2'+i+'T19:20:30Z',date:'2026-11-
 const reports=ids.map((id,i)=>({reportId:'r'+i,callId:'c'+i,metadata:{phase_scores:{one:3}},selectedCall:{...cards[i]},sections:[{id,heading:'QA SUMMARY'}]}));
 const chunks=ids.map((id,i)=>({id,source_type:'call_score',document_id:'r'+i,content:'Full concern with qualifier '+i} as RetrievedChunk));
 const input={reports,chunks,cards,pinned:true,zone:'Asia/Karachi',task:'A consolidated list of client concerns and pain points',basis:'Saved QA',projection:{},note:'Selection caveat'};
+it('distinguishes the requested bullet count and citations from per-call analysis',()=>{
+ const task='Analyze last 10 calls. Give exactly six distinct supported buyer concerns as six labeled bullets, each with its Scoring citation.';
+ expect(concernBrief({...input,task})).toBeDefined();
+ expect(concernFormat(task)).toContain('exactly 6 independent bullets');
+ expect(concernFormat('Last 10 calls, 3 concerns')).toContain('exactly 3 independent bullets');
+ expect(concernBrief({...input,task:task+' Include each call.'})).toBeUndefined();
+});
 it('binds each temporary reference to the report section and shows local dates even when the cards are unordered',()=>{
  const b=concernBrief({...input,chunks:[...chunks].reverse()})!;
  expect(b.scope).toContain('Same 4 high-ticket Home Care calls · 2026-11-21 to 2026-11-24');

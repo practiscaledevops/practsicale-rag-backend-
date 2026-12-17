@@ -1,5 +1,5 @@
 import {isSelectedPayrollCoverage,selectedPayrollCoverage,renderSelectedPayrollCoverage} from '@/lib/connectors/selected-payroll-coverage';
-import {concernBrief,CONCERN_CHECK,CONCERN_FORMAT,reviseConcernList} from '@/lib/concern-brief';
+import {concernBrief,CONCERN_CHECK,concernTask,concernFormat,reviseConcernList} from '@/lib/concern-brief';
 import {expandEvidenceCitations} from '@/lib/expand-evidence-citations';
 import {resolveCallTaskContinuity} from '@/lib/call-task-continuity';
 import {ModelRetiredError,retiredModelReason} from '@/lib/model-lifecycle';
@@ -7,7 +7,7 @@ import {continuesCallSelection,callSelectionFiltersChanged,hasCurrentCallSelecti
 import {fetchPinnedCallSelection} from '@/lib/pinned-call-selection';
 import {assembleGenerationSystemPrompt} from '@/lib/generation-system-prompt';
 import {resolveEffectiveMode,writingWorkMode} from '@/lib/work-modes';
-import {referencedScript} from '@/lib/referenced-script';
+import {referencedScript,scoringScriptEdit} from '@/lib/referenced-script';
 import {deliveryInstruction} from '@/lib/delivery-plan';
 import {dataStreamHeartbeat} from '@/lib/data-stream-heartbeat';
 import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
@@ -458,11 +458,13 @@ export async function POST(req: Request) {
   const businessScopeHistory=[...olderUserTurns,...turns];
   const setterTeam=resolveSetterTeamRequest(lastUser?.content??"",businessScopeHistory);
   // Explicit numbered copy edits do not reselect the original call cohort.
-  const numberedDraftCandidate=!hasTurnAttachments&&!body.refreshSource?referencedScript(lastUser?.content??'',messages.slice(0,-1)):null;
+  const scoringEdit=body.callSelectionToken&&!hasTurnAttachments&&!body.refreshSource
+    ?scoringScriptEdit(lastUser?.content??'',messages.slice(0,-1)):null;
+  const numberedDraftCandidate=scoringEdit??(!hasTurnAttachments&&!body.refreshSource?referencedScript(lastUser?.content??'',messages.slice(0,-1)):null);
   const objectionBrief=!numberedDraftCandidate&&!hasTurnAttachments&&!body.refreshSource&&body.callSelectionToken
     ?priorObjectionBrief(lastUser?.content??'',businessScopeHistory):undefined;
   const callTaskContinuity=numberedDraftCandidate||objectionBrief?null:resolveCallTaskContinuity(lastUser?.content??'',businessScopeHistory,{referenceDate:todayIn(timeZone),timeZone});
-  const selectedEdit=!!objectionBrief||!numberedDraftCandidate&&!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
+  const selectedEdit=!!scoringEdit||!!objectionBrief||!numberedDraftCandidate&&!!body.callSelectionToken&&!hasTurnAttachments&&transformsSelectedAnswer(lastUser?.content??'',businessScopeHistory);
   const query: string = objectionBrief?OBJECTION_TASK:setterTeam?.query??(numberedDraftCandidate||selectedEdit?lastUser!.content:callTaskContinuity?.query??businessFollowup(lastUser?.content ?? '', businessScopeHistory));
   const routingQuery=routingIntentText(query);
   const selectedPayrollCheck=isSelectedPayrollCoverage(lastUser?.content??query);
@@ -1458,8 +1460,15 @@ export async function POST(req: Request) {
       const creativeContext = prepareCreativeContext(creativeContextSchema.parse(body.creative ?? {}),lastUser?.content ?? query,history);
       // Current-thread answers are included even when the caller has no saved draft memory.
       const priorDrafts = [...creativeContext.drafts, ...history.filter(m => m.role === "assistant").slice(-6).map((m, i) => ({ id: `thread-${i}`, content: m.content.slice(0, 2400) }))].slice(-18);
-      const originalBrief=(draftRef||editedChunks||framework||scriptSpec)
-        ?firstBriefContext(lastUser?.content??'',body.earlierContext?.firstUserBrief):'';
+      const editSections=scoringEdit&&usingPinnedSelection
+        ?scoringEdit.noteIds.filter(id=>latestSavedEvidence?.chunks.some(c=>c.id===id)):[];
+      if(scoringEdit&&!editSections.length){
+        dataStream.write(formatDataStreamPart('text','I could not match this script’s original citation to the current authorized call selection. Please select the original call set or request a wording-only edit.'));
+        return;
+      }
+      const editSource=scoringEdit?'\n'+scoringEdit.context+'\nEdit only the requested part of this draft. Preserve the concern and example. The prior draft is not evidence. Support the source note with the matching current Scoring section from this list: '+JSON.stringify(editSections)+'. Use full IDs in brackets. Keep client names private. Do not repeat production notes or the full script for a partial edit.':'';
+      const originalBrief=editSource||((draftRef||editedChunks||framework||scriptSpec)
+        ?firstBriefContext(lastUser?.content??'',body.earlierContext?.firstUserBrief):'');
       const wordLimit=answerWordLimit(currentBrief);
       const spokenLimit=!assignments&&!scriptSpec?spokenWordLimit(currentBrief):null;
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
@@ -1470,7 +1479,7 @@ export async function POST(req: Request) {
       const generationGrounding = focusedWriting?frameworkGrounding(groundingPrompt):advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
       const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
         /\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(query)&&
-        !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(lastUser?.content??query);
+        !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(concernTask(lastUser?.content??query));
       const focusedBrief=conciseThemes&&latestSavedEvidence&&latestEvidence&&settings.features.groundOrRefuse&&settings.features.faithfulnessCheck&&!hasAttachments&&!creative&&!liveSection&&!performanceSection&&latestSavedEvidence.projection?.profile==='focused_concerns_coaching'
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
@@ -1506,7 +1515,7 @@ export async function POST(req: Request) {
         frameworkOnly&&framework?draftingChecklist(currentBrief,framework.context,direction?.format?.key):'',
         spokenLimit?'When a strategy brief or alternate hooks are required, put them FIRST. Then use the exact heading ### Spoken script for the spoken section. Maximum '+spokenLimit+' spoken words. Plan for about '+Math.max(1,Math.floor(spokenLimit*0.82))+' spoken words to leave space for natural pacing. Any following production notes start under a new Markdown heading. Keep notes outside the spoken word count.':'',
         framework&&assignments&&strategyNotes?'Treat the assigned objection as the premise of the proposed creative, even when its wording differs from the source. State the supplied premise separately from what can be confirmed in the QA evidence. Do not silently switch to a related objection. Use the requested voice without naming a spokesperson or asserting authorship. For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
-        editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
+        editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?concernFormat(lastUser?.content??query):conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const styleContext=prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history);
       const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:focusedWriting?RESPONSE_GUIDANCE.split('\n').filter(line=>!/^(For analysis,|For coaching,|A request for coaching,)/.test(line)).join('\n'):RESPONSE_GUIDANCE,
@@ -1592,7 +1601,7 @@ export async function POST(req: Request) {
             const topic=firstDraftTopic??(!assignments?instruction:undefined);
             const packet=packetFor?.(instruction);
             if(packet)seriesWork.focusedWrites++;
-            const guidance=citedTopics?objectionDirection(instruction,sourceRequest.process,packet?.topic):'';
+            const guidance=citedTopics?objectionDirection(instruction,sourceRequest.process,packet?.topic,!!(packet&&outline&&clipScope)):'';
             const writerSystem=planningContext??(forTopic&&topic?generationSystem(common+'\n\n'+(packet?.context??forTopic(topic))):system);
             seriesWork.writerChars+=writerSystem.length;
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
@@ -1800,6 +1809,7 @@ export async function POST(req: Request) {
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
           verify: async text => {
             if(draftRef?.quote&&!text.replace(/\s+/g,' ').includes(draftRef.quote.replace(/\s+/g,' ')))return {grounded:false,checked:true,unsupported:['Return the requested excerpt exactly as supplied in the conversation draft.']};
+            if(scoringEdit&&!validateCitations(text,editSections).valid.length)return {grounded:false,checked:true,unsupported:['Cite the original Scoring section for the concern in a separate source note.']};
             if(focusedBrief){
               const cited=validateCitations(text,latestSavedEvidence!.chunks.map(c=>c.id));
               if(!cited.valid.length||cited.fabricated.length)return {grounded:false,checked:true,unsupported:['Cite the adjacent selected Scoring section for each example, using only the current call references.']};

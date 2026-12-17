@@ -44,7 +44,10 @@ export function citedConcernTopics(brief:string,count:number,history:readonly {r
   if(lines.length<count||!lines.some(l=>/\b(?:buyers?|prospects?|client|concerns?|objections?|said|asked)\b/i.test(l)))return;
   const topics=new Map<string,string>();
   for(const line of lines){
-   const label=line.replace(/^\s*\*\s+/, '- ').replace(/\*/g,'').match(/^\s*(?:[-•]|\d+[.)])\s+([\p{L}\p{N}][\p{L}\p{N} ,/'’()-]{2,70})\s*[:—–]\s+/u)?.[1]?.trim();
+   const item=line.trim().replace(/^(?:[-*•]|\d+[.)])\s+/,'').replace(/^\*{2}(\d+[.)]\s+)/,'**').replace(/^\d+[.)]\s+/,'');
+   const heading=item.match(/^\*\*([^*\n]{3,72})\*\*(?:\s*[:—–.])?\s+/u)?.[1]?.replace(/[.:—–]$/,'')
+    ??item.replace(/\*/g,'').match(/^([^:—–\n]{3,70})\s*[:—–]\s+/u)?.[1];
+   const label=heading?.trim().match(/^[\p{L}\p{N}][\p{L}\p{N} ,/&'’()-]{2,70}$/u)?.[0];
    const ids=[...line.matchAll(/\[([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\]/gi)].map(m=>m[1]);
    if(!label||!ids.length||ids.some(id=>!mapped.byId.has(id)))return;
    const key=label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -125,9 +128,10 @@ function objectionScene(label:string){
 }
 
 /** Give each parallel worker a distinct scene before it drafts. */
-export function objectionDirection(instruction:string,referrals:boolean,topic?:string){
+export function objectionDirection(instruction:string,referrals:boolean,topic?:string,automaticClip=false){
  const index=Number(/Write only script (\d+) of/.exec(instruction)?.[1]??1)-1;
  return [
+  automaticClip?'When no length is specified by the user or the guide, aim for a tight 170–210 spoken words. Show one specific example in depth. Keep all required metadata and evidence, using short lines. Preserve longer requirements. Avoid invented numbers, pricing and client details even as illustrations. Attribute a buyer concern to Scoring in notes only. Separate the documented mechanism from proposed advice.':'',
   'This is one editorial topic from the prior outline. Follow the original brief and framework, never rank by frequency. Use a short title without numbering.',
   'Use only the assigned report for buyer detail. Quote only literal buyer wording from that section. Otherwise paraphrase without quotation marks. Do not mix buyers or assume the viewer has the same circumstances.',
   'Use ordinary spoken language. Acknowledge the concern by showing its consequences. Skip filler like “that’s fair” or “that’s a reasonable concern”. Use a conditional cost of waiting from that report and one next step the viewer controls. Avoid stock openings, generic handoffs, invented deadlines and repeated calls to action.',
