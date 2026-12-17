@@ -1,5 +1,6 @@
 import {it,expect} from 'vitest';
 import {concernPackets,objectionDirection} from '@/lib/script-evidence';
+import {correctedClip} from '@/lib/jobs/script-batches';
 import {writeScriptSeries} from '@/lib/script-series';
 const ids=['a','b'].map(a=>a.repeat(8)+'-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 const reports=ids.map((id,i)=>({reportId:'r'+i,callId:'c'+i,selectedCall:{number:i},metadata:{},sections:[{id,heading:'ROOT CAUSE'},{id:'other'+i,heading:'Buyer details'}]}));
@@ -46,6 +47,26 @@ it('uses the exact scheduler assignment for both drafting and independent review
  expect(result.retries).toBe(0);
 });
 
+it('only accepts bounded line edits and recomputes timing before review',()=>{
+ const raw='Title\n<spoken>\nTry this.\n</spoken>\n{{spoken_timing}}';
+ expect(correctedClip(raw,'[[3,"Try this example."]]')).toContain('3 spoken words');
+ for(const bad of ['[]','[[3,"Try this."]]','[[0,"bad"]]','[[2,"bad"]]','[[3,"<spoken>"]]','[[3,"A"],[3,"B"]]','bad'])expect(correctedClip(raw,bad)).toBeUndefined();
+});
+it('checks the whole corrected clip again and never publishes its rejected version',async()=>{
+ const checked:string[]=[],published:string[]=[];
+ const result=await writeScriptSeries({
+  spec:{count:2,minutes:0},isolatedClips:true,citedTopics:['a','b'],
+  signal:new AbortController().signal,deadline:Date.now()+120000,
+  generate:async task=>({finishReason:'stop',text:task.startsWith('Correct one')?'[[3,"Consider this option."]]':
+   task.includes('script 1 of')?'Example\n<spoken>\nUnsupported claim.\n</spoken>':'Other\n<spoken>\nAsk an expert.\n</spoken>'}),
+  verify:async text=>{checked.push(text);const ok=!text.includes('Unsupported');return {checked:true,grounded:ok,unsupported:ok?[]:['Remove this claim']};},
+  issues:()=>[],progress:()=>{},publish:text=>published.push(text),
+ });
+ expect(checked).toHaveLength(3);
+ expect(checked.at(-1)).toContain('Consider this option.');
+ expect(published.join('')).not.toContain('Unsupported');
+ expect(result).toMatchObject({verified:2,retries:1});
+});
 it('starts six mapped clips together, verifies independently and saves only ordered, verified copy',async()=>{
  for(const isolatedClips of [true,false]){
   const emitted:number[]=[],ordered:number[]=[],checked:number[]=[];

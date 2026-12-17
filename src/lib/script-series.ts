@@ -155,6 +155,6 @@ export async function writeScriptSeries(input:SeriesInput) {
   release(true);
   const missing=words.flatMap((v,i)=>v===null?[i+1]:[]);
   if(missing.length)input.publish((verified?'\n\n':'')+'**'+verified+' of '+count+' scripts verified.** Script numbers '+missing.join(', ')+' could not be completed and verified in time. Only completed, checked scripts are shown.');
-  const sections=state.items.reduce((n,r)=>n+(r.parts?.length??Number(r.verified)),0);
+  const sections=state.items.reduce((n,r)=>n+(r.parts?.length??Number(!!r.verified)),0);
   return {verified,retries:Math.max(0,writes-sections)+Math.max(0,checks-writes),words};
 }
