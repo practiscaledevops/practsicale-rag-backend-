@@ -68,22 +68,73 @@ export function agendaEvidence(reports:SelectedSavedScoringReport[],chunks:Secti
  }).join('\n\n');
 }
 
-/** Each worker has its own angle and still receives all source restrictions. */
-export function objectionDirection(instruction:string,referrals:boolean){
+/** A cited rewrite is already planned against the reauthorized call set.
+ * Route by the scheduler's topic, never by a model-produced citation.
+ * Keep every selected section of the assigned report. Any missing mapping,
+ * other cited report, or cross-call assertion uses the full review context. */
+export function concernPackets(topics: readonly string[],reports:SelectedSavedScoringReport[],chunks:Section[]){
+ const mapped=mappedReports(reports,chunks);
+ if(!mapped || !topics.length)return;
+ const owners=new Map(reports.flatMap((report,i)=>report.sections.map(s=>[s.id,i] as const)));
+ const packets=new Map<string,{topic:string;section:string;context:string;ids:Set<string>}>();
+ for(const topic of topics){
+  const id=topic.match(/\(check current Scoring section ([a-f0-9-]+)\)$/i)?.[1];
+  if(!id||packets.has(topic))return;
+  const index=owners.get(id);
+  if(index===undefined)return;
+  const report=reports[index];
+  const sections=report.sections.map(s=>mapped.byId.get(s.id)!);
+  const context='Single assigned buyer example from call '+(index+1)+' of '+reports.length+'. Only this call supports buyer details. Never infer frequency, comparisons or facts about any other call. Distinguish recorded buyer language from coaching suggestions.\n'
+    +JSON.stringify({selectedCall:report.selectedCall,metadata:report.metadata})+'\n'+buildContext(sections);
+  packets.set(topic,{topic,section:id,context,ids:new Set(sections.map(s=>s.id))});
+ }
+ return (task:string,review?:{text:string;citations:string[]})=>{
+  // The focus is serialized by advanceSeries. Require both the exact position
+  // and exact topic, including the authorized ID, even on repair attempts.
+  const match=task.match(/(?:^Batch position: |\nWrite only )script (\d+) of (\d+)\. [^\n]*?Focus on ("[^"\n]+")\./);
+  if(!match||Number(match[2])!==topics.length)return;
+  const topic=topics[Number(match[1])-1];
+  if(!topic||match[3]!==JSON.stringify(topic))return;
+  const packet=packets.get(topic)!;
+  if(review&&(!review.citations.includes(packet.section)||
+     review.citations.some(id=>owners.has(id)&&!packet.ids.has(id))||
+     /\b(?:across|frequency|prevalence|most common|majority|(?:all|other|multiple|\d+) (?:buyers|calls|prospects|reports))\b/i.test(review.text)))return;
+  return packet;
+ };
+}
+
+const styles=[
+ 'Open mid-decision with a concrete choice. End with the one question that separates those paths.',
+ 'Let the viewer inspect one tangible example. Finish with what to look for in that example.',
+ 'Contrast two plausible situations. Leave the viewer with a test they can apply immediately.',
+ 'Open in the buyer’s language, then rehearse one line the viewer could use in a real conversation.',
+];
+
+function objectionScene(label:string){
+ if(/\b(?:trust|legitimacy|company|research|credibility|verification|proof)\b/i.test(label))
+  return 'Address trust directly. Demonstrate how to check one specific detail about the provider or one sample of its work. The viewer decides what would count as proof.';
+ if(/\b(?:paperwork|capacity|intake|overwhelm|staffing)\b/i.test(label))
+  return 'Show the moment a new inquiry reaches a busy team. Give the viewer a concrete capacity decision before arranging the next conversation.';
+ if(/\b(?:payer|private[ -]?pay|medicaid|reimbursement|collection|payment uncertainty|payment risk)\b/i.test(label))
+  return 'Follow an inquiry to intake. Show the difference between who refers and who pays with a concrete question about accepted payment arrangements.';
+ if(/\b(?:funds?|money|cash|financ\w*|budget|afford\w*|payment|investment|cost|price)\b/i.test(label))
+  return 'Separate a delay in funds from affordability. Make the decision about cash available after operating expenses. Use a practical planning step that costs nothing.';
+ if(/\b(?:think\w*|decision|delay|timing|hesita\w*)\b/i.test(label))
+  return 'Turn hesitation into one unresolved question. Demonstrate how to ask it in a follow-up meeting and decide what would make the answer useful.';
+ return 'Choose a concrete moment unique to this objection and one action the buyer could take there.';
+}
+
+/** Give each parallel worker a distinct scene before it drafts. */
+export function objectionDirection(instruction:string,referrals:boolean,topic?:string){
  const index=Number(/Write only script (\d+) of/.exec(instruction)?.[1]??1)-1;
- const angles=[
- 'Distinguish two possible blockers with a decision question. Use an example of service fit where relevant.',
- 'Show one example of what to inspect. Close by naming the specific evidence to request.',
- 'Use a concrete hypothetical contrast. End with a practical check the viewer can do.',
- 'Walk through a decision using a follow-up example. Close with a specific choice the viewer controls.',
- ];
  return [
-  'This topic is an editorial choice from earlier cited concerns. Do not rank by prevalence. Follow the original brief and source framework. Use a short title without numbering.',
-  'In plain spoken language address ONE concern. Use a verbatim buyer phrase only if present in the assigned Scoring section. Otherwise paraphrase openly without quote marks. Cite that exact section in internal notes. Never combine details of different buyers or assume this viewer has their circumstances.',
-  'Validate why it matters. Make the practical cost of waiting concrete and conditional, using that same report. Identify what would resolve the barrier. Separate ability to pay from payment date, and trust from service scope where applicable.',
-  (referrals?'Demonstrate the relevant referral step':'Show the relevant verified process')+' with a simple example. Include actual support or clarify the contractual boundary explicitly. For trust, show how to verify the work against a sample or written scope without promising access, results or terms. Explain what changes for the buyer and give one matching next step. Avoid generic offers to contact a consultant. Focus on one relevant step instead of repeating the whole process in every script unless the brief requires it.',
-  'Suggested delivery if compatible with the brief: '+angles[index%angles.length],
-  'Put supporting IDs, source qualifications and concise framework notes outside the recording. Do not skip required sections. Use everyday spoken language and one clear action. Refer to people respectfully. Avoid stock transitions, artificial deadlines and duplicating the CTA.',
+  'This is one editorial topic from the prior outline. Follow the original brief and framework, never rank by frequency. Use a short title without numbering.',
+  'Use only the assigned report for buyer detail. Quote only literal buyer wording from that section. Otherwise paraphrase without quotation marks. Do not mix buyers or assume the viewer has the same circumstances.',
+  'Use ordinary spoken language. Acknowledge the concern, show a specific conditional cost of delay supported by the same report and give one matching next step. Avoid stock openings, generic handoffs, invented deadlines and repeated calls to action.',
+  (referrals?'Demonstrate one relevant referral step':'Demonstrate one verified process step')+' through the scene. Make any limits specific to the example. No promised results or unsupported contract terms. Put source caveats in the notes unless needed to avoid misleading the viewer.',
+  'For this entry, if compatible with the brief: '+objectionScene(topic?.split(' (check current')[0]??'')+' '+styles[index%styles.length],
+  'Use your own words. Avoid boilerplate about checking written scope, waiting another week or introductions not being referrals. Show the actual distinction when relevant. Never remove a required warning or requested quotation.',
+  'Include all required strategy fields and hooks before <spoken> in under 650 characters. Keep notes after </spoken> under 1000 characters. Cite the assigned Scoring section and the applicable mechanism and framework with exact IDs outside the recording. Keep the audit concise.',
  ].join(' ');
 }
 
