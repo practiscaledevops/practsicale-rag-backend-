@@ -11,6 +11,8 @@ export type SeriesInput = {
   brief?: string;
   concernsOnly?: boolean;
   citedTopics?: string[];
+  /** Each topic has a separate, reauthorized Scoring context. */
+  isolatedClips?: boolean;
   signal: AbortSignal;
   deadline: number;
   generate: (instruction:string, maxTokens:number, signal:AbortSignal, firstDraftTopic?:string, planning?:boolean)=>Promise<Draft>;
@@ -91,6 +93,7 @@ export async function writeScriptSeries(input:SeriesInput) {
   const {count}=input.spec;
   if(input.brief)state.agenda=orderedTopics(input.brief,count);
   if(!state.agenda&&input.citedTopics?.length===count)state.agenda=input.citedTopics;
+  const isolatedClips=!!input.isolatedClips&&!state.spec.minutes&&!!input.citedTopics&&state.agenda===input.citedTopics;
   const remaining=()=>input.deadline-Date.now()-9000;
   const signalFor=(ms:number)=>AbortSignal.any([input.signal,AbortSignal.timeout(Math.max(1,Math.min(ms,remaining())))]);
   const words:(number|null)[]=state.items.map(()=>null);
@@ -124,7 +127,7 @@ export async function writeScriptSeries(input:SeriesInput) {
     input.signal.throwIfAborted();
     const before=attempts;
     const result=await advanceSeries(state,{
-      width:4,concernsOnly:input.concernsOnly,halted:()=>input.signal.aborted,
+      width:isolatedClips?6:4,isolatedClips,concernsOnly:input.concernsOnly,halted:()=>input.signal.aborted,
       enough:ms=>remaining()>(ms===125000?10000:5000),
       save:async()=>{
         input.signal.throwIfAborted();

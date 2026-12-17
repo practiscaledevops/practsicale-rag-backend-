@@ -45,3 +45,32 @@ it('uses the exact scheduler assignment for both drafting and independent review
  expect(published).toHaveLength(2);
  expect(result.retries).toBe(0);
 });
+
+it('starts six mapped clips together, verifies independently and saves only ordered, verified copy',async()=>{
+ for(const isolatedClips of [true,false]){
+  const emitted:number[]=[],ordered:number[]=[],checked:number[]=[];
+  let active=0,peak=0;
+  const result=await writeScriptSeries({
+   spec:{count:7,minutes:0},isolatedClips,citedTopics:Array.from({length:7},(_,i)=>'Topic '+i),
+   signal:new AbortController().signal,deadline:Date.now()+120000,
+   generate:async task=>{
+    const n=Number(/Write only script (\d+)/.exec(task)![1]);
+    peak=Math.max(++active,peak);
+    await new Promise<void>(r=>setImmediate(r));active--;
+    return {text:'Title '+n+'\n<spoken>Question'+n+' response'+n+' action'+n+'</spoken>',finishReason:'stop'};
+   },
+   verify:async text=>{
+    const n=Number(/Question(\d+)/.exec(text)![1]);
+    if(n===1)await new Promise<void>(r=>setImmediate(r));
+    checked.push(n);return {checked:true,grounded:true,unsupported:[]};
+   },
+   issues:()=>[],progress:()=>{},onVerified:n=>emitted.push(n),
+   publish:text=>ordered.push(Number(/## Script (\d+)/.exec(text)![1])),
+  });
+  expect(peak).toBe(isolatedClips?6:4);
+  expect(result.verified).toBe(7);
+  expect(emitted).toEqual(checked);
+  expect(emitted[0]).not.toBe(1);
+  expect(ordered).toEqual([1,2,3,4,5,6,7]);
+ }
+});

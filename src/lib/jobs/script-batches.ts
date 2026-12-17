@@ -15,6 +15,7 @@ export type SeriesIO={
  enough:(ms:number)=>boolean;
  width:number;
  background?:boolean;
+ isolatedClips?:boolean;
  concernsOnly?:boolean;
  write:(instruction:string,limit:number,plan:boolean)=>Promise<{finishReason:string;text:string}>;
  check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[]}>;
@@ -209,9 +210,10 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
    repair(row,['The spoken copy measured '+parsed.words+' words. Aim for '+140*duration+' words. '+(parsed.words<130*duration?'Add a specific example and a practical walkthrough.':'Tighten examples and remove repetition.')]);
   }
  };
- // Interactive requests keep the small pool. Only the durable worker
- // can opt into eight slots. Explicit budgets supply width 1.
- const width=Math.min(Math.max(1,Math.floor(io.width)||1),io.background?8:4);
+ // Only pre-mapped short clips have bounded per-writer evidence. Keep
+ // timed scripts, shared evidence and background budgets on their own limits.
+ const limit=io.background?8:io.isolatedClips&&!s.spec.minutes&&s.agenda?.length===count?6:4;
+ const width=Math.min(count,Math.max(1,Math.floor(io.width)||1),limit);
  // Never race checkpoint writes. Combine reservations made in one turn,
  // but changes made during a save must be committed in the next save.
  let chain=Promise.resolve(),queued:Promise<void>|undefined;

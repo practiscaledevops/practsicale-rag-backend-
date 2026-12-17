@@ -1581,7 +1581,7 @@ export async function POST(req: Request) {
           ?concernPackets(citedTopics,focusedReports.structuredReports,focusedReports.chunks):undefined;
         const sharedIds=new Set([...selectedSources.flatMap(s=>s.chunks),...(selectedGuidance?.chunks??[])].map(c=>c.id));
         seriesResult=await writeScriptSeries({
-          spec:series,brief:currentBrief,citedTopics,concernsOnly:!!agenda,assignments,signal:requestSignal,deadline,progress,
+          spec:series,brief:currentBrief,citedTopics,isolatedClips:!!packetFor,concernsOnly:!!agenda,assignments,signal:requestSignal,deadline,progress,
           onVerified:(number,total,text)=>{
             requestSignal.throwIfAborted();
             scriptReadyMs.push({number,ms:Date.now()-startedAt});
