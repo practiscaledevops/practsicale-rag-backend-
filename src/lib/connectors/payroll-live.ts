@@ -58,7 +58,10 @@ function ticketEarningsDates(query: string, timeZone: string, context?: TicketEa
 }
 
 export function planPayrollReports(query: string, timeZone: string, earningsContext?: TicketEarningsContext): { reports: PayrollReport[]; from: string; through: string; unsupported?: string } | null {
-  query=routingIntentText(query);
+  // A sales technique is source material, not a request for sales figures.
+  // Remove only the creative noun phrase so real metrics in a mixed brief
+  // still follow the normal permissions and report path.
+  query=routingIntentText(query).replace(/\b(?:sales|closing)\s+(?:techniques?|frameworks?|master\s*class(?:es)?|scripts?|training|coaching|copywriting|methods?|playbooks?|strateg(?:y|ies)|psychology|language|tactics?|process|videos?|pitches|pitch)\b/gi,' ');
   if (isPayrollTicketEarningsRequest(query)) {
     return { reports: ['payroll'], ...ticketEarningsDates(query, timeZone, earningsContext) };
   }

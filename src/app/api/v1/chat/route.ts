@@ -33,6 +33,7 @@ import {taskGuidance} from '@/lib/task-guidance';
 import {resolvedGenerationTask,resolvedTaskIssues} from '@/lib/resolved-generation-task';
 import {planCompanyRequest,requestedDeliverable} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
+import {sourceRefs as priorSourceCodes} from '@/lib/source-brief';
 import {namedClass} from '@/lib/training-series';
 import {ticketSummary} from '@/lib/call-filter-intent';
 import {describeFilter,parseCallReviewFilter} from '@/lib/call-review';
@@ -1457,12 +1458,13 @@ export async function POST(req: Request) {
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
       // Explicit sales teaching supplies the persuasion technique. A process
       // source supplies company facts. Neither supplies a buyer quotation.
+      const requestedCodes=sourceRequest.direct.length?sourceRequest.direct:priorSourceCodes(sourceRequest.prior);
       const teaching=selectedSources.filter(g=>g.object.object_type==='framework'&&g.object.source_expert
-        && (trainingRequest?g.object.source_expert.toLowerCase().split(/\s+/).at(-1)===trainingRequest:sourceRequest.direct.includes(g.object.ref)));
+        && (trainingRequest?g.object.source_expert.toLowerCase().split(/\s+/).at(-1)===trainingRequest:requestedCodes.includes(g.object.ref)));
       const methods=selectedSources.filter(g=>/\breferrals?\b/i.test(g.object.name));
       const application=creative?[
         teaching.length?'Use an applicable sales technique from the requested training in the actual copy. Demonstrate it with a concrete question or action. Cite the matching training passage outside the spoken text when notes are allowed. A source label alone is insufficient.':'',
-        methods.length&&(sourceRequest.process||methods.some(g=>sourceRequest.direct.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
+        methods.length&&(sourceRequest.process||methods.some(g=>requestedCodes.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
       ].filter(Boolean).join(' '):'';
       const guideCheck=[framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
       const deliveryContract=[application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',

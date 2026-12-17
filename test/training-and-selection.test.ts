@@ -1,3 +1,4 @@
+import {planPayrollReports} from '../src/lib/connectors/payroll-live';
 import {it,expect} from 'vitest';
 import {resolveCallTaskContinuity} from '../src/lib/call-task-continuity';
 import {sourceBrief} from '../src/lib/source-brief';
@@ -5,6 +6,13 @@ import {namedClass,classRefs} from '../src/lib/training-series';
 import {fetchPinnedCallSelection} from '../src/lib/pinned-call-selection';
 
 const history=(items:string[])=>items.flatMap(content=>[{role:'user' as const,content},{role:'assistant' as const,content:'Findings'}]);
+it('keeps the sales technique in an edit without asking Payroll for totals',()=>{
+ const query='Rewrite it in a warmer tone. Keep the process and the sales technique.';
+ const prior='Write a short Home Care video script. Use GEN-031 and GRO-001.';
+ expect(sourceBrief(query,history([prior])).refs).toEqual(['GEN-031','GRO-001']);
+ expect(planPayrollReports(query,'Asia/Karachi')).toBeNull();
+ expect(planPayrollReports('Use the sales technique and show total sales this month','Asia/Karachi')?.reports).toContain('performance');
+});
 const options={referenceDate:'2026-12-17',timeZone:'Asia/Karachi'};
 const first='Analyze the last 10 LT calls for Home Care and list the concerns for not closing.';
 it('switches practice, then ticket, while carrying the requested sample and task',()=>{
