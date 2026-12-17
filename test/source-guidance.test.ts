@@ -38,6 +38,7 @@ it('reads exact source codes and carries them across an edit without trusting as
  expect(sourceRefs('Review gro–001, BR-CON-014 and GRO-001. Skip GRO-002. CALL-002 INV-1234 ISO-9001')).toEqual(['GRO-001','BR-CON-014']);
  const history=[{role:'user',content:raw},{role:'assistant',content:'GEN-099'}];
  expect(sourceBrief('Rewrite only the opening hook',history).refs).toEqual(sourceBrief(raw).refs);
+ expect(sourceBrief('Rewrite script 2',history).refs).toEqual(sourceBrief(raw).refs);
  expect(sourceBrief('Rewrite that using GRO-002 instead',history).refs).toEqual(['GRO-002']);
  expect(sourceBrief('What about Payroll?',history).refs).toEqual([]);
  expect(sourceBrief('What about NEMT?',history).process).toBe(true);

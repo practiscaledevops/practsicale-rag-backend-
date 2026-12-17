@@ -51,7 +51,7 @@ import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
 import {sourceBrief,splitSourceBrief} from '@/lib/source-brief';
 import {causeSeries} from '@/lib/script-workload';
 import {resolveSourceGuidance,seriesLayout,sourceUse,referralUse,sourceLane} from '@/lib/source-guidance';
-import {frameworkRule,frameworkCheck,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection} from '@/lib/writing-framework';
+import {shortScriptLayout,frameworkRule,frameworkCheck,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
@@ -1440,6 +1440,7 @@ export async function POST(req: Request) {
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
       const deliveryContract=[deliveryInstruction(currentBrief),
         framework?frameworkRule:'',
+        framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
         support.length?sourceUse:'',support.length&&sourceRequest.process?referralUse:'',
         sourceRequest.refs.length&&objectionBrief?'The latest request supersedes the earlier format, number of scripts, topics and research workflow. Group related objections into the requested themes only where supported. State observed concerns as observations and inferred causes as interpretations. For each script connect a specific supported pain point to the actual service process. Use the primary writing guide for the relevant stage and the process sources for the mechanism. Include source notes for the call and mechanism outside the spoken copy. Use direct wording only when it is verbatim in selected call evidence, otherwise label a paraphrase. Do not invent urgency or imply a guaranteed referral.':'',
@@ -1697,7 +1698,7 @@ export async function POST(req: Request) {
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
         const priorBriefs=framework?earlierWritingBriefs(currentBrief,recentTurns.slice(0,-1)):[];
         const verificationTask = {
-          question:objectionBrief&&sourceRequest.refs.length?currentBrief:query,
+          question:objectionBrief||framework&&selectedEdit?currentBrief:query,
           earlierWritingBriefs:priorBriefs,
           writingFramework:framework?frameworkCheck:undefined,
           trustedPolicy: verificationPolicy(groundingPrompt)+(focusedBrief?' '+CONCERN_CHECK:''),

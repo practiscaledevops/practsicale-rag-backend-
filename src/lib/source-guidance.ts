@@ -108,10 +108,21 @@ export async function resolveSourceGuidance(db:SupabaseClient,org:string,scope:S
   if(!docs.length)return {...empty,required:true,explicit:true};
   // A writing framework and a process playbook answer different questions.
   // An explicit, exclusive source restriction always wins.
-  const includeMethod=plan.process&&classes.includes('playbook')&&!docs.some(g=>referral.test(g.object.name))
-   &&!/\b(?:only|solely|exclusively|without|exclude|ignore|skip|do not use|don't use)\b/i.test(plan.task+' '+plan.prior);
-  const method=includeMethod?await processSources(db,org,scope,plan.task):[];
-  return selectSourceRoles(plan,[...docs,...method],!!d||channel.test(plan.task)&&/\b(?:write|rewrite|create|develop|draft|compose|make)\b/i.test(plan.task));
+  const canSupplement=classes.includes('playbook')&&!/\b(?:only|solely|exclusively|without|exclude|ignore|skip|do not use|don't use)\b/i.test(plan.task+' '+plan.prior);
+  const includeMethod=canSupplement&&plan.process&&!docs.some(g=>referral.test(g.object.name));
+  const writing=!!d||channel.test(plan.task)&&/\b(?:write|rewrite|create|develop|draft|compose|make)\b/i.test(plan.task);
+  // A named process alone isn't a voice guide. Honor an additional request
+  // for founder-led writing without interpreting the process ID as a VSL.
+  const wantVoice=canSupplement&&writing&&founder.test(plan.task+' '+plan.prior)
+   &&docs.some(g=>referral.test(g.object.name))&&!docs.some(g=>scoreGuide(g,plan.task+' '+plan.prior)>0)
+   &&(!d?.format||['video','vsl'].includes(d.format.key))
+   &&/\b(?:vsls?|video|scripts?)\b/i.test(plan.task+' '+plan.prior);
+  const [method,voice]=await Promise.all([
+   includeMethod?processSources(db,org,scope,plan.task):[],
+   wantVoice?resolveWritingFramework(db,org,scope,writingDirection('Write a founder-led VSL')):null,
+  ]);
+  const supplemental=voice?.guide&&founder.test(voice.guide.object.name)&&!plan.refs.includes(voice.guide.object.ref)?[voice.guide]:[];
+  return selectSourceRoles(plan,[...docs,...method,...supplemental],writing);
  }
  const [method,selected]=await Promise.all([
   plan.process&&allowed&&classes.includes('playbook')?processSources(db,org,scope,/\bhome[ -]?care\b/i.test(plan.task)?plan.task:plan.task+' '+plan.prior):[],

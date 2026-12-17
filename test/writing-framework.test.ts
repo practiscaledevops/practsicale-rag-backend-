@@ -13,6 +13,16 @@ const choose=(brief:string,previous:string[]=[])=>{
  return d?rankFramework(d,choices)?.ref:undefined;
 };
 describe('current editorial guidance',()=>{
+ it('recognizes a founder-led objection video without an explicit VSL code',()=>{
+  const founder={...base,name:'PractiScale Founder-Led VSL Writing System',ref:'CON-016'};
+  const other={...base,name:'Intro to video sales letters',ref:'CON-014'};
+  for(const who of ["the founder's voice","Afra's tone"]){
+   const d=writingDirection('Using these same calls, write an objection-handling video script in '+who);
+   expect(d?.format?.key).toBe('vsl');
+   expect(rankFramework(d!,[...choices,founder,other])?.ref).toBe('CON-016');
+  }
+  expect(writingDirection("Write a weekly roundup email in Afra's tone")?.format?.key).toBe('email');
+ });
  it.each([
   ['Write five objection VSL scripts from our call analysis. Include pain and pitch.','GEN-019'],
   ['Write a video sales letter for a new niche.','GEN-019'],

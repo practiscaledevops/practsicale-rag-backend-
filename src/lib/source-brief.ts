@@ -53,7 +53,7 @@ export function sourceBrief(raw:string,history:readonly {role:string;content:str
   }
  }
  if(!refs.length&&/^(?:please\s+)?(?:now\s+)?(?:rewrite|polish|shorten|expand|edit|change|rework|translate|revise|make|turn|adapt|use|write|and|keep|give)\b/i.test(task.trim())
-    &&/\b(?:these|those|same|that|them|it|this|above|previous|earlier|opening|hook|shorter|longer)\b/i.test(task)
+    &&/\b(?:these|those|same|that|them|it|this|above|previous|earlier|opening|hook|shorter|longer|script\s*#?\s*\d+)\b/i.test(task)
     &&!/\b(?:new topic|different (?:document|source|framework)|instead|forget|ignore|without|skip|do not use|don't use|payroll|GHL)\b/i.test(task)){
   for(const t of history.filter(t=>t.role==='user').slice(-5).reverse()){
    const old=splitSourceBrief(t.content);

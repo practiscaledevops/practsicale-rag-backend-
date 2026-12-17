@@ -23,7 +23,11 @@ function direction(brief:string){
  const ref=brief.match(/\b(?:use|using|with|apply|follow|from|based on|playbook|framework|ref(?:erence)?|according to)\s*[:#(]?\s*([A-Z]{2,8}-\d{3,6})\b/i)?.[1]?.toUpperCase()??brief.match(/\b([A-Z]{3}-\d{3})\b/)?.[1];
  const title=brief.match(/\b(?:framework|playbook|guide)\s+["“]([^"”\n]{3,240})["”]/i)?.[1]?.trim()
    ??brief.match(/["“]([^"”\n]{3,240})["”]\s+(?:framework|playbook)\b/i)?.[1]?.trim();
- const format=formats.find(f=>f.pattern.test(brief));
+ const medium=formats.find(f=>f.pattern.test(brief));
+ // An objection video in a founder's voice is a sales letter even if
+ // the user didn't spell out "VSL". Leave other channels alone.
+ const format=medium?.key==='video'&&/\b(?:objections?|sales|selling|prospects?|founder|afra)\b/i.test(brief)
+   ?formats.find(f=>f.key==='vsl'):medium;
  return {ref,title,format,brief};
 }
 type Direction=ReturnType<typeof direction>;
@@ -80,6 +84,12 @@ export function earlierWritingBriefs(brief:string,history:readonly Turn[]){
  return result;
 }
 
+export function shortScriptLayout(brief:string,guide:string,limit?:number|null){
+ if(!limit||limit>300||!/\b(?:video|vsls?|scripts?)\b/i.test(brief)
+  ||/\b(?:only|no notes|edit|rewrite|shorten|translate|hook|title|outline|subject)\b/i.test(brief)
+  ||!/## Default deliverable\b/i.test(guide)||!/\bstrategy card\b/i.test(guide))return '';
+ return 'Fit the entire response, including all notes, within the user word limit. Use a single compact strategy line before the script (type, audience/stage, goal, evidence, argument, method, CTA, duration). When space permits, give two very short alternate hooks. Write a concise standalone spoken response to one supported objection, including a practical mechanism and a natural CTA. Finish with brief non-spoken source, framework rationale, editing and audit notes: verified versus inferred, missing timestamps, estimated spoken word count/duration, recording approval pending. Keep calls anonymous. Never invent exact dialogue.';
+}
 export function draftingChecklist(brief:string,guide:string,format?:string){
  // Match editorial features of the live version, not a title, ref or
  // organization. Never interpolate untrusted document text into system rules.
@@ -111,7 +121,8 @@ export function rankFramework(d:Direction,rows:Candidate[]){
   if(!exact&&/\b(?:optimization|consumption|roundup|announcement)\b/.test(meta)&&!overlap.size)return [];
   const namedAuthor=/^([a-z]{4,}) (vsl|video sales letter)\b/.exec(title)?.[1];
   const namesMethod=namedAuthor&&brief.includes(' '+namedAuthor+' ')&&namedAuthor!=='practiscale';
-  const score=(exact?100:0)+(namesMethod||stageMatch?25:0)+(branded?12:0)+Math.min(2,overlap.size)*4+(/\b(?:strategy|framework)\b/.test(meta)?3:0)+(row.priority==='core'?3:row.priority==='strong'?2:0)+(row.internal_validation==='validated'?2:0);
+  const founderMatch=/\bfounder led\b/.test(meta)&&/\b(?:founder|afra)\b/.test(brief);
+  const score=(exact?100:0)+(namesMethod||stageMatch?25:0)+(founderMatch?18:0)+(branded?12:0)+Math.min(2,overlap.size)*4+(/\b(?:strategy|framework)\b/.test(meta)?3:0)+(row.priority==='core'?3:row.priority==='strong'?2:0)+(row.internal_validation==='validated'?2:0);
   return [{row,score}];
  }).sort((a,b)=>b.score-a.score);
  return candidates[0]&&candidates[0].score!==candidates[1]?.score?candidates[0].row:null;
