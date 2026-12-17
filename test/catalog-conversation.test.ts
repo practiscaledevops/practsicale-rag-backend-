@@ -46,6 +46,11 @@ describe('Use the existing catalog across domains',()=>{
   expect(conversationWork('Give me three hooks for a pottery class',h).draft).toBe('');
   const translated=(q:string,a:string)=>conversationWork('Ab isko Roman Urdu mein likho',[user(q),assistant(a)]).general;
   expect(translated(q,'Sweet dreams, fresh from our oven.')).toBe(true);
+  const pottery='Write 3 hooks for a fictional pottery studio. Include the words “our studio” in each.';
+  expect(conversationWork(pottery,[]).general).toBe(true);
+  expect(translated(pottery,'Try our studio.')).toBe(true);
+  expect(conversationWork(pottery+' Mention our process.',[]).general).toBe(false);
+  expect(conversationWork(pottery.replace('our studio','our revenue'),[]).general).toBe(false);
   expect(translated(q,'Our revenue grew')).toBe(false);
   expect(translated(q,'Fresh from our oven [abc01234]')).toBe(false);
   expect(translated('Write from our brand guide','Our bakery.')).toBe(false);
