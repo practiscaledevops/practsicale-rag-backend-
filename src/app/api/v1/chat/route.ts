@@ -33,7 +33,8 @@ import {taskGuidance} from '@/lib/task-guidance';
 import {resolvedGenerationTask,resolvedTaskIssues} from '@/lib/resolved-generation-task';
 import {planCompanyRequest,requestedDeliverable} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
-import {parseCallReviewFilter} from '@/lib/call-review';
+import {ticketSummary} from '@/lib/call-filter-intent';
+import {describeFilter,parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
@@ -950,7 +951,7 @@ export async function POST(req: Request) {
         sourceStages.callSelectionMs=Date.now()-callSelectionStartedAt;
         if(wantsStructuredCallReport(query,callHistory)||latestEvidence.complete===false||latestEvidence.scorecard.length!==requestedLatestCount||(!latestFilter.byScoringDay&&!latestFilter.verifiedTimesOnly&&(latestEvidence.undated??0)>0)){
           const prefix=!wantsStructuredCallReport(query,callHistory)?'I cannot establish the exact requested set of latest calls from the verified recording times. Missing times or tied records remain. Choose a call from the candidates below; no older calls or invented objections were substituted.\n\n':'';
-          const latestText=latestEvidence.complete!==false&&latestEvidence.scorecard.length===0?'No calls match the requested consultant and filters in the authorized roster. No script or objections were inferred. Please check the name or change the filters.':latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated,latestEvidence.selectionStats);
+          const latestText=latestEvidence.complete!==false&&latestEvidence.scorecard.length===0?clarificationWithOptions('No accessible calls matched '+describeFilter(latestFilter)+'. Which filter should I change? You can specify a different niche, ticket type or period.', ['[input] Change the selection']):latestEvidence.complete===false?'The selected-call lookup could not be completed. Your analysis and writing brief is preserved. Retry this request; no call content or totals were inferred.':prefix?clarificationWithOptions('I found '+latestEvidence.scorecard.length+' candidate calls for your requested '+requestedLatestCount+'. Candidate examples: '+latestEvidence.scorecard.slice(0,5).map(r=>r.consultant+' — '+r.prospect).join('; ')+'. Some recording times are missing or tied, so I cannot claim these are exactly the latest '+requestedLatestCount+'. Your analysis and writing brief is preserved. Choose a call selection to continue.',latestSelectionChoices(query)):renderCallReport(latestEvidence.scorecard,latestFilter,timeZone,true,latestEvidence.undated,latestEvidence.selectionStats);
           dataStream.write(formatDataStreamPart('text',latestText));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'latest recorded call lookup',mode:'call report',creative:false,words:latestText.split(/\s+/).length,evidenceDocuments:latestEvidence.scorecard.length,evidenceChunks:0,layers:[],validCitations:0,invalidCitations:0,faithfulness:'Verified recording times; missing-time ambiguity disclosed',warnings:latestEvidence.note?[latestEvidence.note]:[],...(callSelectionToken?{callSelectionToken}: {})});return;
         }
@@ -1031,7 +1032,7 @@ export async function POST(req: Request) {
                 } else {
                   row = await readPayrollClosings(payrollFilter.dateFrom, payrollFilter.dateTo, requestSignal);
                 }
-                text = renderPayrollClosings(row, payrollFilter.dateFrom, payrollFilter.dateTo, payrollFilter.ticketCategory);
+                text = renderPayrollClosings(row, payrollFilter.dateFrom, payrollFilter.dateTo, payrollFilter.ticketCategory === "both" ? undefined : payrollFilter.ticketCategory);
                 if (process.env.PAYROLL_BRIDGE_KEY) text += '\n\nIncludes admin entries assigned to the Payroll month whose exact closing date is not recorded. These entries cannot be assigned to a day or hour.';
                 success = true;
               } catch {
@@ -1518,7 +1519,8 @@ export async function POST(req: Request) {
       if(series){
         const fp=(await verificationPromptPromise).prompt;
         if(!fp)throw Error('Verification policy is unavailable');
-        await sourcesReady;
+        // Source dates are presentation metadata. Draft in parallel and join
+        // before verification so no public script precedes the source list.
         const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
         let usage:FaithfulnessVerdict['usage'];
         const focusedReports=objectionBrief&&!assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments&&causeSeries(objectionBrief)
@@ -1568,6 +1570,7 @@ export async function POST(req: Request) {
             ...resolvedTaskIssues(query,text,liveReports),...payrollMetricIssues(query,text,liveReports),
           ],
           verify:async(text,signal,assignment)=>{
+            await sourcesReady;
             const citations=validateCitations(text,retrievedIds).valid;
             const packet=packetFor?.(assignment,{text,citations});
             const focused=packet&&citations.every(id=>sharedIds.has(id)||packet.ids.has(id));
@@ -1579,7 +1582,7 @@ export async function POST(req: Request) {
               signal,canRetry:()=>deadline-Date.now()>30000,
               onRetry:()=>{seriesWork.reviewRetries++;progress('Rechecking a script after a temporary interruption');},
               verify:retry=>checkFaithfulness(reviewContext,
-                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused?(retry?18000:28000):14000)]),
+                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused&&retry?18000:14000)]),
                 {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(!verdict?.checked)seriesWork.unavailable++;else if(!verdict.grounded)seriesWork.rejected++;
@@ -1591,6 +1594,7 @@ export async function POST(req: Request) {
           },
           publish:text=>{fullText+=text;writeAnswerText(text);},
         });
+        await sourcesReady;
         generationRetries=seriesResult.retries;
         withheld=seriesResult.verified!==series.count;
         factualVerdict={checked:true,grounded:!withheld,unsupported:[],usage};
@@ -1801,6 +1805,7 @@ export async function POST(req: Request) {
         factualVerdict = checked.verdict;
         revised ||= checked.repaired;
         fullText = checked.text; verificationLabel = checked.label; withheld = !checked.verified;
+        if (checked.verified&&conciseThemes&&latestFilter.ticketCategory==='both'&&latestEvidence)fullText=ticketSummary(latestEvidence.scorecard)+'\n\n'+fullText;
         if (checked.verified&&focusedBrief)fullText+='\n\n'+focusedBrief.scope;
         if (withheld && quoteFits) {
           fullText = fullOriginalQuote;

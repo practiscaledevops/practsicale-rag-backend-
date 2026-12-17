@@ -1,3 +1,4 @@
+import {classifiedTickets} from '../call-filter-intent';
 import {selectScoringDays} from './scoring-days';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {CallReviewFilter} from '@/lib/call-review';
@@ -13,15 +14,18 @@ export function latestSnapshotEligible(filter:CallReviewFilter,opts:{metadataOnl
  * clocks returns null so the unchanged legacy path retains its recovery. */
 export async function readRecordingRoster(db:SupabaseClient,orgId:string,filter:Pick<CallReviewFilter,'practiceType'|'ticketCategory'|'crmStatus'|'originalOutcome'>,signal?:AbortSignal):Promise<{rows:CallRecord[];cache:RecordingCache}|null>{
  try{
-  signal?.throwIfAborted();const read=db.rpc('read_latest_scoring_recording_snapshot',{p_org_id:orgId,p_filters:{practice_type:filter.practiceType??null,ticket_category:filter.ticketCategory??null,crm_status:filter.crmStatus??null,original_outcome:filter.originalOutcome??null}});
+  signal?.throwIfAborted();const read=db.rpc('read_latest_scoring_recording_snapshot',{p_org_id:orgId,p_filters:{practice_type:filter.practiceType??null,ticket_category:filter.ticketCategory==='both'?null:filter.ticketCategory??null,crm_status:filter.crmStatus??null,original_outcome:filter.originalOutcome??null}});
   const result=await read.abortSignal(AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(5000)]));
   if(result.error||!object(result.data)||result.data.complete!==true||!Array.isArray(result.data.rows)||result.data.rows.length>10000)return null;
   const rows:CallRecord[]=[],cache:RecordingCache=new Map(),seen=new Set<string>();
   for(const raw of result.data.rows){
    if(!object(raw)||raw.org_id!==orgId||typeof raw.document_id!=='string'||!/^[a-f0-9-]{36}$/i.test(raw.document_id)||seen.has(raw.document_id)||!object(raw.metadata)||!Array.isArray(raw.clocks)||raw.clocks.length>32)return null;
-   seen.add(raw.document_id);const row={document_id:raw.document_id,metadata:raw.metadata};rows.push(row);
+   seen.add(raw.document_id);
+   // The RPC accepts one category. Apply the union before ranking the complete snapshot.
+   if(filter.ticketCategory==='both'&&!classifiedTickets.some(t=>raw.metadata.ticket_category===t))continue;
+   const row={document_id:raw.document_id,metadata:raw.metadata};rows.push(row);
    // Defend snapshot scope and filter parity even against a malformed RPC result.
-   if(filter.practiceType&&String(raw.metadata.practice_type??'').toLowerCase()!==filter.practiceType.toLowerCase()||filter.ticketCategory&&raw.metadata.ticket_category!==filter.ticketCategory||filter.originalOutcome&&raw.metadata.call_outcome!==filter.originalOutcome||filter.crmStatus&&(filter.crmStatus==='pending'?raw.metadata.call_status!=null&&raw.metadata.call_status!=='pending':raw.metadata.call_status!==filter.crmStatus))return null;
+   if(filter.practiceType&&String(raw.metadata.practice_type??'').toLowerCase()!==filter.practiceType.toLowerCase()||filter.ticketCategory&&filter.ticketCategory!=='both'&&raw.metadata.ticket_category!==filter.ticketCategory||filter.originalOutcome&&raw.metadata.call_outcome!==filter.originalOutcome||filter.crmStatus&&(filter.crmStatus==='pending'?raw.metadata.call_status!=null&&raw.metadata.call_status!=='pending':raw.metadata.call_status!==filter.crmStatus))return null;
    for(const clock of raw.clocks){
     if(!object(clock)||clock.org_id!==orgId||clock.document_id!==row.document_id||typeof clock.source_fingerprint!=='string'||clock.policy_version!==RECORDING_CLOCK_POLICY||typeof clock.recording_started_at!=='string'||typeof clock.recording_url!=='string'||typeof clock.recording_id!=='string'||typeof clock.verified_at!=='string'||!Number.isFinite(Date.parse(clock.verified_at))||!Number.isFinite(Date.parse(clock.recording_started_at)))continue;
     const value={startedAt:new Date(clock.recording_started_at).toISOString(),url:clock.recording_url,recordingId:clock.recording_id};

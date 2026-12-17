@@ -1,3 +1,4 @@
+import {isTicketChange} from './call-filter-intent';
 import {resolveReviewFilterWithHistory,type ReviewHistoryTurn} from './call-review';
 import {isAnswerRefinement,isCallDeliverableContinuation,latestCallCount} from './request-plan';
 import {routingIntentText} from './routing-intent';
@@ -14,7 +15,7 @@ export function resolveCallTaskContinuity(task:string,history:ReviewHistoryTurn[
  const origin=[...users].reverse().find(turn=>!retry.test(turn.content.trim())&&latestCallCount(turn.content)!==undefined);
  if(origin&&/\b(payroll|ghl|earnings?|salary|salaries|revenue|show[ -]?rate|attendance|both sources?)\b/i.test(routingIntentText(origin.content)))return null;
  if(!origin||!/\b(concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(origin.content))return null;
- const swap=/^(?:(?:please|give|show|get|me|only|just|now|and)\s+)*(?:ht|lt|high[ -]?ticket|low[ -]?ticket)(?:\s+calls?)?[.!? ]*$/i.test(task.trim());
+ const swap=isTicketChange(task);
  const refinement=isAnswerRefinement(task);
  // Once the deliverable changes to a series, "shorter" edits that series.
  // It must not silently turn back into a new concerns analysis.
@@ -31,7 +32,7 @@ export function resolveCallTaskContinuity(task:string,history:ReviewHistoryTurn[
  if(!filter.latest||!filter.latestCount)return null;
  if(retryNow&&filter.latestCount!==Number(retryNow[1]))return null;
  if(legacyReport&&filter.latestCount!==Number(retry.exec(priorUser)?.[1]))return null;
- const parts=['the latest '+filter.latestCount,filter.ticketCategory==='high_ticket'?'high-ticket':filter.ticketCategory==='low_ticket'?'low-ticket':'',filter.practiceType??'',filter.crmStatus?filter.crmStatus.replace('_','-'):'','calls'];
+ const parts=['the latest '+filter.latestCount,filter.ticketCategory==='both'?'HT and LT':filter.ticketCategory==='high_ticket'?'high-ticket':filter.ticketCategory==='low_ticket'?'low-ticket':'',filter.practiceType??'',filter.crmStatus?filter.crmStatus.replace('_','-'):'','calls'];
  if(filter.consultants?.length)parts.push('by '+filter.consultants.join(' and '));if(filter.date)parts.push('on '+filter.date);if(filter.dateFrom&&filter.dateTo)parts.push('from '+filter.dateFrom+' through '+filter.dateTo);if(filter.originalOutcome)parts.push('with original outcome '+filter.originalOutcome);
  const selection=parts.filter(Boolean).join(' '),deliverable=pending??(swap||retryNow?'Analyze client concerns and pain points':refinement
    ?'Summarize the same client concerns and pain points. '+task.replace(/[.!?]+$/,'')+'. Keep the prior scope and cite the selected reports. Treat top items as a qualitative synthesis unless frequencies are verified'

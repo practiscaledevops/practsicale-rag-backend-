@@ -1,3 +1,4 @@
+import { callDimensions, classifiedTickets, type TicketScope } from './call-filter-intent';
 import {splitSourceBrief} from './source-brief';
 import {selectScoringDays} from '@/lib/connectors/scoring-days';
 import {preloadRecordingClocks} from '@/lib/connectors/recording-clock-cache';
@@ -61,7 +62,7 @@ export interface CallReviewFilter {
   /** One of the six canonical practice types, if named. */
   practiceType?: string;
   /** Ticket category is independent of whether the deal is currently closed. */
-  ticketCategory?: "low_ticket" | "high_ticket";
+  ticketCategory?: TicketScope;
   crmStatus?: "closed" | "not_closed" | "pending" | "disqualified";
   originalOutcome?: "FOLLOW_UP" | "CLOSED" | "LOST";
   /** true = exhaustive review path should run (review intent + ≥1 filter dim). */
@@ -363,17 +364,7 @@ export function resolveDateRange(
 
 /** The named practice type (canonical casing), or undefined. */
 export function detectPracticeType(query: string): string | undefined {
-  const q = query;
-  // Order: specific multi-word phrases before generic ones.
-  if (/\bnemt\b/i.test(q)) return "NEMT";
-  if (/\bhome[-\s]*health\b/i.test(q)) return "Home Health";
-  if (/\bhome[-\s]*care\b/i.test(q)) return "Home Care";
-  if (/\bassisted\s*living\b/i.test(q)) return "Assisted Living";
-  if (/\bphlebotomy\b/i.test(q)) return "Phlebotomy";
-  // "Other" is a real practice type but a dangerous bare word — only when it is
-  // clearly a practice reference ("Other calls", "Other practice type").
-  if (/\bother\s+(?:practice|calls?|type|prospects?)\b/i.test(q) || /\b(?:practice(?:\s*type)?|type)\s*:?\s*other\b/i.test(q)) return "Other";
-  return undefined;
+  return callDimensions(query).practiceType;
 }
 
 // Tokens a capitalised phrase might be that are NEVER a consultant name.
@@ -391,7 +382,7 @@ const NAME_STOPWORDS = new Set<string>([
   "do", "did", "can", "could", "would", "should", "deep", "dive", "score", "scores", "grade", "compare",
   "coach", "them", "these", "those", "both", "everyone", "everybody", "team", "whole", "using", "use", "based", "following",
   "last", "this", "next", "past", "previous", "recent", "current", "week", "month", "year",
-  "low", "high", "ticket", "lt", "ht", "total", "count", "number", "closed", "pending", "not", "disqualified", "follow", "up", "closing", "closings",
+  "niche", "niches", "type", "types", "category", "categories", "low", "high", "ticket", "lt", "ht", "total", "count", "number", "closed", "pending", "not", "disqualified", "follow", "up", "closing", "closings",
   "give", "names", "name", "client", "clients", "customer", "customers", "deal", "deals", "won",
 ]);
 
@@ -410,6 +401,10 @@ const NAME_CORE = "[A-Z][A-Za-z'’.-]*(?:\\s+[A-Z][A-Za-z'’.-]*)*";
  * so possessive + practice noise ("James Ephrim's NEMT") never rides along.
  */
 export function detectConsultants(query: string): string[] {
+  return consultantCandidates(callDimensions(query).people);
+}
+
+function consultantCandidates(query: string): string[] {
   const out: string[] = [];
   const add = (raw: string | undefined) => {
     if (!raw) return;
@@ -477,9 +472,7 @@ export function parseCallReviewFilter(
 
   const range = resolveDateRange(q, ref);
   const date = range ? undefined : resolveDate(q, ref);
-  const practiceType = detectPracticeType(q);
-  const low = /\b(?:low[-\s]*ticket|lt)\b/i.test(q), high = /\b(?:high[-\s]*ticket|ht)\b/i.test(q);
-  const ticketCategory = low !== high ? low ? "low_ticket" as const : "high_ticket" as const : undefined;
+  const {practiceType, ticketCategory, people} = callDimensions(q);
   const statuses = new Set<NonNullable<CallReviewFilter["crmStatus"]>>();
   if (/\bnot[-\s]*closed\b/i.test(q)) statuses.add("not_closed");
   if (/\bpending\b/i.test(q)) statuses.add("pending");
@@ -496,17 +489,17 @@ export function parseCallReviewFilter(
   const originalOutcome = /\bfollow[-\s]*ups?\b/i.test(q) && !/\b(?:including|include|columns?|and|with)\b/i.test(q) ? "FOLLOW_UP" as const : undefined;
   // "calls by Scoring date" is a sort instruction. Keep named consultants
   // elsewhere in the query, including "calls by Kate Melody by call date".
-  const peopleQuery=q.replace(/\bby\s+(?:the\s+)?(?:(?:call\s+)?scoring(?:\s+app)?|recording|call|source|original call)\s+(?:date|time|day|timestamp)\b/gi,' ');
-  let consultants = detectConsultants(peopleQuery);
+  const peopleQuery=people.replace(/\bby\s+(?:the\s+)?(?:(?:call\s+)?scoring(?:\s+app)?|recording|call|source|original call)\s+(?:date|time|day|timestamp)\b/gi,' ');
+  let consultants = consultantCandidates(peopleQuery);
   // Fallback: match KNOWN consultant names case-insensitively, so a lowercase
   // first name ("audit of james calls") still resolves. The DB match is an
   // ILIKE substring, so "james" correctly covers every "James ...".
   if (consultants.length === 0 && opts?.knownConsultants?.length) {
-    const lc = " " + q.toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+    const lc = " " + peopleQuery.toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
     const hits = new Set<string>();
     for (const full of opts.knownConsultants) {
       const fl = full.toLowerCase();
-      if (lc.includes(" " + fl + " ") || lc.includes(fl)) { hits.add(full); continue; }
+      if (lc.includes(" " + fl + " ")) { hits.add(full); continue; }
       const first = fl.split(" ")[0];
       if (first.length >= 3 && lc.includes(" " + first + " ")) hits.add(first);
     }
@@ -548,7 +541,7 @@ export function describeFilter(f: CallReviewFilter): string {
   else if (f.dateFrom && f.dateTo) parts.push(f.dateFrom === f.dateTo ? f.dateFrom : `${f.dateFrom} to ${f.dateTo}`);
   if (f.consultants?.length) parts.push(f.consultants.join(" / "));
   if (f.practiceType) parts.push(`${f.practiceType} calls`);
-  if (f.ticketCategory) parts.push(f.ticketCategory === "low_ticket" ? "Low Ticket" : "High Ticket");
+  if (f.ticketCategory) parts.push(f.ticketCategory === "both" ? "High and Low Ticket combined" : f.ticketCategory === "low_ticket" ? "Low Ticket" : "High Ticket");
   if (f.crmStatus) parts.push(`CRM ${f.crmStatus.replaceAll("_", " ")}`);
   if (f.originalOutcome) parts.push(`original ${f.originalOutcome.replaceAll("_", " ")}`);
   if (f.dateBasis === "outcome") parts.push("by recorded CRM outcome date");
@@ -656,15 +649,15 @@ const FRAGMENT_FILLER = new Set<string>([
   "calls", "call", "transcripts", "transcript", "his", "her", "their", "those", "these", "them", "with",
   "yesterday", "yesterdays", "today", "todays", "last", "this", "past", "previous", "prior", "recent", "current",
   "day", "days", "week", "weeks", "month", "months", "year", "few", "st", "nd", "rd", "th",
-  "yes", "all", "low", "high", "ticket", "lt", "ht", "pending", "closed", "not", "disqualified", "follow", "up", "closings",
+  "yes", "all", "both", "types", "categories", "tiers", "low", "high", "ticket", "lt", "ht", "pending", "closed", "not", "disqualified", "follow", "up", "closings",
 ]);
 
 /** True when the turn is ONLY a filter swap: nothing but date / consultant / practice + filler words. */
 function isBareFilterFragment(query: string, own: CallReviewFilter): boolean {
-  let s = " " + query.toLowerCase() + " ";
+  let s = " " + callDimensions(query).people.toLowerCase() + " ";
   for (const n of own.consultants ?? []) s = s.split(n.toLowerCase()).join(" ");
   s = s
-    .replace(/\b(?:nemt|home\s*health|home\s*care|assisted\s*living|phlebotomy|other)\b/g, " ")
+    .replace(/\bother\b/g, ' ')
     .replace(new RegExp(`\\b(?:${MONTH_ALT})\\b`, "g"), " ")
     .replace(/['’]s?\b/g, " ")
     .replace(/[^a-z]+/g, " ");
@@ -1056,7 +1049,8 @@ export function applyCallReviewFilter<T extends { eq: Function; ilike: Function;
       else out = out.eq("metadata->>call_date_basis", "source").gte("metadata->>call_date", from).lte("metadata->>call_date", to);
     }
     if (filter.practiceType) out = out.ilike("metadata->>practice_type", filter.practiceType);
-    if (filter.ticketCategory) out = out.eq("metadata->>ticket_category", filter.ticketCategory);
+    if (filter.ticketCategory === "both") out = out.in("metadata->>ticket_category", [...classifiedTickets]);
+    else if (filter.ticketCategory) out = out.eq("metadata->>ticket_category", filter.ticketCategory);
     if (filter.crmStatus === "pending") out = out.or("metadata->>call_status.is.null,metadata->>call_status.eq.pending");
     else if (filter.crmStatus) out = out.eq("metadata->>call_status", filter.crmStatus);
     if (filter.originalOutcome) out = out.eq("metadata->>call_outcome", filter.originalOutcome);
