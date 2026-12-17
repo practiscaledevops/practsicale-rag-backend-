@@ -1,4 +1,4 @@
-import {readSavedCallSnapshot} from './saved-call-snapshot';
+import {readSavedCallSnapshot,type SavedSnapshot} from './saved-call-snapshot';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {digest} from './historical/schema';
 import {stableEvidenceJson} from './stable-evidence';
@@ -22,9 +22,11 @@ export function savedScoringSections(chunks:{id:string;content:string;parent_id?
  });
 }
 /** No embeddings, extraction, rescoring or transcript reads. Exact indexed source identity only. */
-export async function loadSavedScoringBatch(db:SupabaseClient,orgId:string,calls:SavedScoringSelection[],signal:AbortSignal):Promise<SavedScoringBatch>{
+export async function loadSavedScoringBatch(db:SupabaseClient,orgId:string,calls:SavedScoringSelection[],signal:AbortSignal,current?:SavedSnapshot):Promise<SavedScoringBatch>{
  if(!calls.length||calls.length>20||unique(calls.map(c=>c.documentId)).length!==calls.length)throw Error('Saved report batch must contain 1–20 unique calls');
- const snapshot=await readSavedCallSnapshot(db,orgId,calls.map(c=>c.documentId),signal);
+ if(current&&(current.org!==orgId||current.docs.data.length!==calls.length||
+  !calls.every(c=>current.docs.data.some(d=>d.id===c.documentId))))throw Error('Scoring snapshot membership changed');
+ const snapshot=current??await readSavedCallSnapshot(db,orgId,calls.map(c=>c.documentId),signal);
  const {docs,candidates,allowed,chunks}=snapshot??await readScoringPages(db,orgId,calls,signal);
  return assembleSavedReports(calls,docs.data??[],candidates.data??[],allowed,chunks);
 }

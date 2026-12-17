@@ -43,6 +43,8 @@ async function awaitVerifierWork<T>(pending:PromiseLike<T>,signal?:AbortSignal):
  });
 }
 export interface FaithfulnessVerdict {
+  /** Untrusted editorial suggestions from a failed check, never certification. */
+  replacements?:unknown;
   unavailableReason?:VerificationUnavailableReason;
   availabilityRecovery?:{retries:number;unknownUsageAttempts:number;outcomes:string[]};
   grounded: boolean;
@@ -175,7 +177,7 @@ export async function checkFaithfulness(
   systemPrompt: string,
   tier: string = "recommended",
   signal?: AbortSignal,
-  task?: { question: string; trustedPolicy: string; documentLookupPolicy?: string; writingFramework?: string; earlierWritingBriefs?: string[] },
+  task?: { question: string; trustedPolicy: string; documentLookupPolicy?: string; writingFramework?: string; earlierWritingBriefs?: string[]; suggestClipRepair?:boolean },
   resolvedModel?: Awaited<ReturnType<typeof getModel>>
 ): Promise<FaithfulnessVerdict> {
   const permissive: FaithfulnessVerdict = { grounded: true, unsupported: [], checked: false };
@@ -190,6 +192,15 @@ export async function checkFaithfulness(
       prompt: JSON.stringify({ applicationPolicy: task?.trustedPolicy ?? "", ...(task?.earlierWritingBriefs?.length?{earlierWritingBriefs:task.earlierWritingBriefs}:{}), userTask, context, answer }),
       parse: safeParseVerdict,
     }];
+    if(task?.suggestClipRepair){
+      inputs[0].system+=' For this script only, if rejecting it, keep grounded false and list every unsupported assertion as usual. Where a local correction is sufficient also include an optional replacements array in the JSON, up to three [exact original substring, replacement phrase] pairs. Use unique short literal text on one line. Keep citations, timing, tags, meaning and length. Correct the actual problem without dropping examples or required content. Do not suggest an edit if broader work is needed. A separate check will be required for any change.';
+      inputs[0].parse=text=>{
+        const verdict=safeParseVerdict(text);
+        if(!verdict||verdict.grounded)return verdict;
+        const replacements=(parseVerifierJson(text) as {replacements?:unknown}).replacements;
+        return {...verdict,replacements};
+      };
+    }
     if (!task?.writingFramework && task?.documentLookupPolicy && systemPrompt === FAITHFULNESS_SYSTEM) {
       inputs.unshift({
         system: DOCUMENT_VERIFIER,

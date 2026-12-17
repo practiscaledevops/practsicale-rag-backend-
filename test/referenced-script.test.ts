@@ -1,8 +1,15 @@
 import {describe,it,expect} from 'vitest';
-import {referencedScript,scoringScriptEdit} from '../src/lib/referenced-script';
+import {referencedScript,scoringScriptEdit,editGuideRefs} from '../src/lib/referenced-script';
 const series={role:'assistant',content:Array.from({length:10},(_,i)=>'## Script '+(i+1)+' — Title\n\n'+('First sentence. '.repeat(320))+'Idea '+(i+1)+'. That is the end.\n\n**Internal evidence note:** do not quote this.').join('\n\n')};
 
 describe('numbered draft edits',()=>{
+  it('carries the cited writing method and separates supporting guides on an explicit same-framework edit',()=>{
+    const id='12345678-1234-1234-1234-123456789abc';
+    const draft={role:'assistant',content:'## Script 2 — Edit\n\n### Spoken script\n\nTry it.\n\n### Production notes\n- **Framework:** ABC-999 ['+id+']\n- Method: XYZ-120 ['+id+']'};
+    const ref=referencedScript('Rewrite script 2',[draft]);
+    expect(editGuideRefs('Keep the same concern, example and framework.',ref)).toEqual({main:'ABC-999',refs:['ABC-999','XYZ-120']});
+    expect(editGuideRefs('Use a different framework.',ref)).toBeUndefined();
+  });
   it('locates source notes only within the requested script for a sourced edit',()=>{
     const ids=['11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222'];
     const draft={role:'assistant',content:ids.map((id,i)=>'## Script '+(i+1)+' — Title\n\n### Spoken script\n\nHello.\n\n### Production notes\n\nConcern ['+id+']').join('\n\n')};

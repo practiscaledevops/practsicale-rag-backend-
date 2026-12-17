@@ -4,10 +4,10 @@ import {expandEvidenceCitations} from '@/lib/expand-evidence-citations';
 import {resolveCallTaskContinuity} from '@/lib/call-task-continuity';
 import {ModelRetiredError,retiredModelReason} from '@/lib/model-lifecycle';
 import {continuesCallSelection,callSelectionFiltersChanged,hasCurrentCallSelectionLineage,issueCallSelectionReference,readCallSelectionReference,type CallSelectionReference} from '@/lib/call-selection-reference';
-import {fetchPinnedCallSelection} from '@/lib/pinned-call-selection';
+import {fetchPinnedCallSelection,pinnedScoringSnapshot} from '@/lib/pinned-call-selection';
 import {assembleGenerationSystemPrompt} from '@/lib/generation-system-prompt';
 import {resolveEffectiveMode,writingWorkMode} from '@/lib/work-modes';
-import {referencedScript,scoringScriptEdit} from '@/lib/referenced-script';
+import {referencedScript,scoringScriptEdit,editGuideRefs} from '@/lib/referenced-script';
 import {deliveryInstruction} from '@/lib/delivery-plan';
 import {dataStreamHeartbeat} from '@/lib/data-stream-heartbeat';
 import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
@@ -840,9 +840,16 @@ export async function POST(req: Request) {
   const titleRequest=catalogHint(sourceRequest.task)??catalogHint(sourceRequest.prior);
   // Overlap a specifically named, permission-scoped document read with setup.
   // No provider work or answer can start until both checks succeed.
-  const readGuide=()=>resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,sourceRequest,direction,knowledgeScope.retrieval.lanes);
-  const earlyGuide=titleRequest&&!completedJobId&&requestPlan.deliverable!=='report'&&!objectionBrief&&!callTaskContinuity&&!hasTurnAttachments?readGuide():null;
+  const priorGuides=scoringEdit&&!sourceRequest.direct.length&&!trainingRequest&&!direction?.title&&!direction?.ref
+    ?editGuideRefs(currentBrief,scoringEdit):undefined;
+  const activePlan=priorGuides?{...sourceRequest,task:currentBrief,prior:'',refs:priorGuides.refs,direct:priorGuides.main?[priorGuides.main]:[],process:false}:sourceRequest;
+  const readGuide=()=>resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,activePlan,direction,knowledgeScope.retrieval.lanes);
+  const earlyGuide=(priorGuides||titleRequest)&&!completedJobId&&requestPlan.deliverable!=='report'&&!objectionBrief&&!callTaskContinuity&&!hasTurnAttachments?readGuide():null;
   earlyGuide?.catch(()=>{});
+  const identityToken=req.headers.get('x-chatbot-user-token');
+  const identityRead=requestedSameCalls&&body.callSelectionToken&&identityToken&&!completedJobId&&gates.callReview
+    ?requireSourceIdentity(identityToken,requestSignal):null;
+  identityRead?.catch(()=>{});
   let setup:Awaited<ReturnType<typeof loadChatSetup>>;
   try{setup=await loadChatSetup(ctx.orgId,effectiveTier,req.signal,body.creditFallbackModels);}catch{
     abort.abort();
@@ -950,13 +957,18 @@ export async function POST(req: Request) {
         // The existing org/key and call scope gates above authorize the roster.
         // No documents are read for a pinned selection until its actor is verified.
         const [actor,rosterNames]=await Promise.all([
-          req.headers.get('x-chatbot-user-token')?requireSourceIdentity(req.headers.get('x-chatbot-user-token'),requestSignal):null,
+          identityRead??(identityToken?requireSourceIdentity(identityToken,requestSignal):null),
           requestedSameCalls&&body.callSelectionToken?null:knownConsultants(db,ctx.orgId)
         ]);
         const binding={orgId:ctx.orgId,keyId:ctx.key.id,scope,actor,secret:(req.headers.get('authorization')??'').replace(/^Bearer\s+/i,'')};
         let pinned:CallSelectionReference|null=null;
         if(requestedSameCalls&&body.callSelectionToken){try{const reference=readCallSelectionReference(body.callSelectionToken,binding);const size=requestedSelectionSize(objectionBrief??lastUser?.content??query);if(size!==undefined&&size!==reference.ids.length)throw Error('Requested size differs from the current call selection');if(!callSelectionFiltersChanged(objectionBrief??lastUser?.content??query,reference.filter)){if(!hasCurrentCallSelectionLineage(reference,callHistory))throw Error('Saved call selection was superseded by a newer selection attempt');pinned=reference;}}catch(error){dataStream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call selection is expired, invalid, outside your current identity/source scope, or superseded by a newer selection attempt. Restore or select the intended calls explicitly; no older or replacement cohort was used.',['Select the latest '+requestedLatestCount+' calls again','[input] Specify the calls'])));return;}}
-        if(pinned){try{latestEvidence=await fetchPinnedCallSelection(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);Object.assign(latestFilter,pinned.filter);requestedLatestCount=pinned.ids.length;callSelectionToken=body.callSelectionToken;usingPinnedSelection=true;}catch{requestSignal.throwIfAborted();dataStream.write(formatDataStreamPart('text','A call or source in the saved selection is missing, inactive or unavailable under current access. No replacement call was selected. Restore access or explicitly select fresh calls.'));return;}}else{
+        let currentRead:Awaited<ReturnType<typeof pinnedScoringSnapshot>>;
+        if(pinned){try{
+          if((objectionBrief||scoringEdit)&&latestSourceMode==='saved_scoring'&&latestScoringInScope(scope)&&!wantsStructuredCallReport(query,callHistory)){
+            currentRead=await pinnedScoringSnapshot(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);
+          }
+          latestEvidence=currentRead?.cards??await fetchPinnedCallSelection(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);Object.assign(latestFilter,pinned.filter);requestedLatestCount=pinned.ids.length;callSelectionToken=body.callSelectionToken;usingPinnedSelection=true;}catch{requestSignal.throwIfAborted();dataStream.write(formatDataStreamPart('text','A call or source in the saved selection is missing, inactive or unavailable under current access. No replacement call was selected. Restore access or explicitly select fresh calls.'));return;}}else{
          const names=rosterNames??await knownConsultants(db,ctx.orgId);
          Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
          dataStream.writeData({type:'status',stage:'searching',label:'Selecting the requested calls by recording time'});
@@ -979,7 +991,7 @@ export async function POST(req: Request) {
         const callGuidanceStartedAt=Date.now();
         const niche=pinned&&objectionBrief&&!sourceRequest.process&&!sourceRequest.refs.length&&!titleRequest&&!trainingRequest&&!direction?.title&&!direction?.ref
           ?clipPractice(objectionBrief,pinned.filter.practiceType):undefined;
-        const guidanceWork=abortableModelWork(niche?resolveSourceGuidance(db,ctx.orgId,scope,{...sourceBrief(niche),process:true},null,knowledgeScope.retrieval.lanes)
+        const guidanceWork=abortableModelWork(scoringEdit&&priorGuides?Promise.resolve({chunks:[],warning:undefined}):niche?resolveSourceGuidance(db,ctx.orgId,scope,{...sourceBrief(niche),process:true},null,knowledgeScope.retrieval.lanes)
           .then(result=>{
             clipGuides=result.support;
             return {chunks:[],warning:clipGuides.length?undefined:'No matching process guide was available for this selection. Use only supported buyer evidence and clearly hypothetical suggestions.'};
@@ -995,9 +1007,17 @@ export async function POST(req: Request) {
           dataStream.writeData({type:'status',stage:'expanding',label:'Reading existing Scoring scores and saved analysis'});
           try{
             const savedScoringStartedAt=Date.now();
-            latestSavedEvidence=await loadLatestScoringEvidence({db,orgId:ctx.orgId,scope,calls:ids.map((documentId,index)=>({documentId,card:{...(latestEvidence!.scorecardByDocument?.get(documentId)??latestEvidence!.scorecard[index])}})),signal:requestSignal,maxTokens:140000,query,latestTask:lastUser?.content??query});
+            latestSavedEvidence=await loadLatestScoringEvidence({db,orgId:ctx.orgId,scope,snapshot:currentRead?.snapshot,calls:ids.map((documentId,index)=>({documentId,card:{...(latestEvidence!.scorecardByDocument?.get(documentId)??latestEvidence!.scorecard[index])}})),signal:requestSignal,maxTokens:140000,query,latestTask:lastUser?.content??query});
             sourceStages.savedScoringReadMs=Date.now()-savedScoringStartedAt;
-            latestEvidence={...latestEvidence,chunks:latestSavedEvidence.chunks};
+            // Preserve the entire revalidated selection for lineage. A numbered
+          // partial edit needs the complete cited report(s), not other buyers.
+          const matched=scoringEdit&&usingPinnedSelection?latestSavedEvidence.structuredReports.filter(r=>r.sections.some(s=>scoringEdit.noteIds.includes(s.id))):[];
+          const editDocs=new Set(matched.map(r=>r.reportId));
+          if(matched.length&&scoringEdit&&/\b(?:opening|hook|first sentence|ending|cta)\b/i.test(currentBrief)){
+            latestSavedEvidence={...latestSavedEvidence,structuredReports:matched,chunks:latestSavedEvidence.chunks.filter(c=>editDocs.has(c.document_id))};
+            latestEvidence={...latestEvidence,scorecard:matched.map(r=>latestEvidence!.scorecardByDocument!.get(r.callId)!),note:latestEvidence.note+' Partial script edit. All selected reports checked. Only the referenced reports are supplied to the writer.'};
+          }
+          latestEvidence={...latestEvidence,chunks:latestSavedEvidence.chunks};
           }catch(error){
             requestSignal.throwIfAborted();
             const large=error instanceof Error&&error.message.includes('exceed the chat evidence allowance');
@@ -1274,6 +1294,11 @@ export async function POST(req: Request) {
       const framework=resolvedFramework?.guide;
       const support=clipGuides.length&&!resolvedFramework?.support.length?clipGuides:resolvedFramework?.support??[];
       const selectedSources=framework?[framework,...support]:support;
+      if(priorGuides&&scoringEdit&&(!framework||priorGuides.main&&framework.object.ref!==priorGuides.main||
+        !scoringEdit.guides.every(ref=>selectedSources.some(g=>g.object.ref===ref.ref&&g.chunks.some(c=>c.id===ref.id))))){
+        dataStream.write(formatDataStreamPart('text','I could not confirm the original script guide and its cited version under the current access. Please select the updated guide or ask for a wording-only edit.'));
+        return;
+      }
       if(resolvedFramework?.required&&!framework&&(!resolvedFramework.explicit||!support.length)){
         dataStream.write(formatDataStreamPart('text',clarificationWithOptions(sourceProblem+(sourceRequest.direct.length===1&&sourceRequest.refs.length===1?' Send the corrected source code to reuse your brief, or retry after checking the search scope.':' You can retry this brief after checking the source selection or tell me which sources to use.'),[sourceRetry,sourceRequest.direct.length===1&&sourceRequest.refs.length===1?'[input] Corrected source code':'[input] Revised request and sources'])));
         dataStream.writeData({type:'generation_receipt',model:'none',engine:'writing framework lookup',mode:'clarification',creative:false,faithfulness:'Named framework unavailable in current scope'});return;
@@ -1529,7 +1554,8 @@ export async function POST(req: Request) {
       });
       const system=generationSystem(generationEvidence);
       const focusedJob=completedEvidence?.focusedScriptNumber?completedEvidence.fullSavedResearchJobId:null;
-      const generationTurns=focusedJob?messages.map(m=>m.role==='assistant'&&m.content.includes('[Completed research job: '+focusedJob+']')&&m.content.includes('## Script 1 —')&&m.content.includes('## Script 2 —')?{...m,content:'[The requested script is included in the authorized job evidence]'}:m):draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
+      const generationTurns=scoringEdit&&editSections.length?messages.map(m=>m.role==='assistant'&&m.content.includes(scoringEdit.spoken)
+        ?{...m,content:'[The requested script is provided separately with its current source sections.]'}:m):focusedJob?messages.map(m=>m.role==='assistant'&&m.content.includes('[Completed research job: '+focusedJob+']')&&m.content.includes('## Script 1 —')&&m.content.includes('## Script 2 —')?{...m,content:'[The requested script is included in the authorized job evidence]'}:m):draftRef?messages.map(m=>m.role==='assistant'&&m.content.includes(draftRef.spoken)?{...m,content:'[Relevant script included in the supplied conversation draft]'}:m):messages;
       const baseMessages = [...convertToCoreMessages(generationTurns),...(objectionBrief&&objectionBrief!==lastUser?.content?[{role:'user' as const,content:'Complete my previous writing brief now using the original selected evidence. The repeated question identifies the source, not a new analysis task.'}]:[]),...(resolvedTask.context?[{role:"user" as const,content:resolvedTask.context}]:[])];
 
       // Generate with automatic continuation. A single model call stops at its
@@ -1636,7 +1662,7 @@ export async function POST(req: Request) {
               onRetry:()=>{seriesWork.reviewRetries++;progress('Rechecking a script after a temporary interruption');},
               verify:retry=>checkFaithfulness(reviewContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused&&retry?18000:14000)]),
-                {question:(objectionBrief&&(outline||assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                {suggestClipRepair:!!(focused&&outline&&!series.minutes),question:(objectionBrief&&(outline||assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(!verdict?.checked)seriesWork.unavailable++;else if(!verdict.grounded)seriesWork.rejected++;
             if(verdict?.usage){

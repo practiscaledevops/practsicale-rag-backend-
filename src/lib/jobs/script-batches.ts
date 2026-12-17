@@ -18,7 +18,7 @@ export type SeriesIO={
  isolatedClips?:boolean;
  concernsOnly?:boolean;
  write:(instruction:string,limit:number,plan:boolean)=>Promise<{finishReason:string;text:string}>;
- check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[]}>;
+ check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[];replacements?:unknown}>;
  halted:()=>boolean;
 };
 const maxAttempts=4;
@@ -59,6 +59,33 @@ export function renderVerified(s:SeriesCheckpoint,i:number){
  const parsed=parts.map(part=>readScript(part)!);
  return display(i,parsed[0].title,parsed[0].before,parsed.map(r=>r.spoken).join('\n\n'),
   [...new Set(parsed.map(r=>r.after).filter(Boolean))].join('\n\n'));
+}
+
+/** Accept only unambiguous literal edits, never regexes, tags or new
+ * references. The full resulting draft must pass an independent check. */
+export function suggestedClip(raw:string,pairs:unknown){
+ const before=readScript(raw);
+ if(!before||!Array.isArray(pairs)||pairs.length<1||pairs.length>3)return;
+ const spans:{start:number;end:number;text:string}[]=[];
+ for(const pair of pairs){
+  if(!Array.isArray(pair)||pair.length!==2)return;
+  const [old,value]=pair;
+  if(typeof old!=='string'||typeof value!=='string'||old.trim().length<5||old.length>320||
+     !value.trim()||value.length>350||old===value||/[\r\n<>\[\]{}]/.test(old+value))return;
+  const start=raw.indexOf(old);
+  if(start<0||raw.lastIndexOf(old)!==start)return;
+  spans.push({start,end:start+old.length,text:value});
+ }
+ let draft=raw,limit=raw.length;
+ for(const span of spans.sort((a,b)=>b.start-a.start)){
+  if(span.end>limit)return;
+  draft=draft.slice(0,span.start)+span.text+draft.slice(span.end);
+  limit=span.start;
+ }
+ const after=readScript(draft);
+ if(!after||after.words<before.words*0.98||after.words>before.words*1.08||
+    draft.match(/\[[^\]]+\]/g)?.join()!==raw.match(/\[[^\]]+\]/g)?.join())return;
+ return fillScriptTiming(draft.replace(/(<\/spoken>[\s\S]*?)\d+ spoken words, approx\. \d+–\d+ seconds at 130–150 wpm/i,'$1{{spoken_timing}}'));
 }
 
 /** A correction is still an unverified draft. Only replace complete lines
@@ -203,7 +230,17 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
    // only", and must not suppress a framework's required production notes.
    const reviewTask='Batch position: '+position+'.'+focus+section;
    const review=await io.check(render(i,row.draft,true),reviewTask);
-   if(!review.supported||review.issues.length)repair(row,review.issues,true);
+   if(!review.supported||review.issues.length){
+    const suggestion=io.isolatedClips&&!duration&&row.checks===1&&row.writes===1
+     ?suggestedClip(row.draft,review.replacements):undefined;
+    if(suggestion){
+     // Leave unverified. The next reservation runs the complete review
+     // (including citation and overlap checks) on the new text.
+     row.draft=suggestion;
+     return;
+    }
+    repair(row,review.issues,true);
+   }
    else if(!conflict()){
     index.add(row.draft,!part);
     if(total>1){

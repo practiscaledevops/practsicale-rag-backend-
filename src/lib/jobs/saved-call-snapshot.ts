@@ -1,6 +1,7 @@
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {z} from 'zod';
 
+export type SavedSnapshot=NonNullable<Awaited<ReturnType<typeof readSavedCallSnapshot>>>;
 const doc=z.object({id:z.string().uuid(),data_source_id:z.string().uuid(),metadata:z.record(z.unknown())});
 const shape=z.object({
  org:z.string().uuid(),
@@ -26,5 +27,5 @@ export async function readSavedCallSnapshot(db:SupabaseClient,org:string,ids:str
     reportIds.size!==batch.reports.length||batch.reports.some(r=>!sources.has(r.data_source_id))||
     batch.chunks.some(c=>!reportIds.has(c.document_id))||new Set(batch.chunks.map(c=>c.id)).size!==batch.chunks.length)
    throw Error('Unexpected Scoring snapshot identities');
- return {docs:{data:batch.docs},candidates:{data:batch.reports},allowed:sources,chunks:batch.chunks};
+ return {org,docs:{data:batch.docs},candidates:{data:batch.reports},allowed:sources,chunks:batch.chunks};
 }

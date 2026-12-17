@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {concernPackets,objectionDirection} from '@/lib/script-evidence';
-import {correctedClip} from '@/lib/jobs/script-batches';
+import {correctedClip,suggestedClip} from '@/lib/jobs/script-batches';
 import {writeScriptSeries} from '@/lib/script-series';
 const ids=['a','b'].map(a=>a.repeat(8)+'-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 const reports=ids.map((id,i)=>({reportId:'r'+i,callId:'c'+i,selectedCall:{number:i},metadata:{},sections:[{id,heading:'ROOT CAUSE'},{id:'other'+i,heading:'Buyer details'}]}));
@@ -47,6 +47,29 @@ it('uses the exact scheduler assignment for both drafting and independent review
  expect(result.retries).toBe(0);
 });
 
+it('limits suggestions to unique phrases and protects citations, structure and length',()=>{
+ const raw='Title\n<spoken>\nOne choice. One issue. Try asking when.\n</spoken>\n[original]';
+ expect(suggestedClip(raw,[['One issue','One concern']])).toContain('One concern');
+ for(const pair of [['One choice',''],['One choice','<spoken>'],['One issue','[other]'],['original','changed'],['Try asking when','Wait'],['Missing term','Check this']]){
+  expect(suggestedClip(raw,[pair])).toBeUndefined();
+ }
+ expect(suggestedClip(raw,[['One issue','issue'],['One issue','new issue']])).toBeUndefined();
+});
+it('rechecks a suggested correction before delivery without another full draft',async()=>{
+ const seen:string[]=[],writes:string[]=[],published:string[]=[];
+ const result=await writeScriptSeries({
+  spec:{count:2,minutes:0},isolatedClips:true,citedTopics:['a','b'],
+  signal:new AbortController().signal,deadline:Date.now()+120000,
+  generate:async task=>{writes.push(task);return {finishReason:'stop',text:task.includes('script 1 of')?'Example\n<spoken>\nAlways works.\n</spoken>':'Other\n<spoken>\nTry another way.\n</spoken>'};},
+  verify:async text=>{seen.push(text);const ok=!text.includes('Always');return {checked:true,grounded:ok,unsupported:ok?[]:['unsupported guarantee'],replacements:[['Always works','Might help']]};},
+  issues:()=>[],progress:()=>{},onVerified:(_,__,text)=>published.push(text),publish:()=>{},
+ });
+ expect(writes).toHaveLength(2);
+ expect(seen).toHaveLength(3);
+ expect(seen.at(-1)).toContain('Might help');
+ expect(published.join('')).not.toContain('Always works');
+ expect(result.verified).toBe(2);
+});
 it('only accepts bounded line edits and recomputes timing before review',()=>{
  const raw='Title\n<spoken>\nTry this.\n</spoken>\n{{spoken_timing}}';
  expect(correctedClip(raw,'[[3,"Try this example."]]')).toContain('3 spoken words');

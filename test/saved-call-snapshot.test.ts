@@ -1,6 +1,7 @@
 import {it,expect,vi} from 'vitest';
 import {loadSavedScoringBatch} from '@/lib/jobs/saved-scoring-reports';
 import {readSavedCallSnapshot} from '@/lib/jobs/saved-call-snapshot';
+import {pinnedScoringSnapshot} from '@/lib/pinned-call-selection';
 import {randomUUID} from 'node:crypto';
 const org=randomUUID(),call=randomUUID(),source=randomUUID(),report=randomUUID();
 const meta={source_record_id:'x',source_index_state:'ready',source_updated_at:'2026-12-16T00:00:00Z',source_body_updated_at:'2026-12-16T00:00:00Z'};
@@ -8,6 +9,21 @@ const data={org,docs:[{id:call,data_source_id:source,metadata:meta}],reports:[{i
 const db=(data:unknown,error?:unknown)=>({rpc:vi.fn(()=>({abortSignal:async()=>({data,error})})),from:vi.fn()});
 const signal=AbortSignal.timeout(30000);
 const read=(x:any)=>loadSavedScoringBatch(x,org,[{documentId:call,card:{}}],signal);
+it('shares a single authorized snapshot between pinned cards and bodies only within this turn',async()=>{
+ const scope={sourceTypes:[],collectionIds:[],dataSourceIds:[]};
+ const rpc=vi.fn((name:string)=>({abortSignal:async()=>({data:name==='read_saved_call_evidence'?data:[],error:null})}));
+ const d={rpc,from:vi.fn()} as any;
+ const result=await pinnedScoringSnapshot(d,org,[call],scope,'Asia/Karachi',signal);
+ expect(result?.cards.documentIds).toEqual([call]);
+ const calls=[{documentId:call,card:{}}];
+ expect((await loadSavedScoringBatch(d,org,calls,signal,result?.snapshot)).reportsRead).toBe(1);
+ await expect(loadSavedScoringBatch(d,randomUUID(),calls,signal,result?.snapshot)).rejects.toThrow('membership');
+ await expect(pinnedScoringSnapshot(d,org,[call],{...scope,collectionIds:['restricted']},'Asia/Karachi',signal)).rejects.toThrow('outside');
+ expect(rpc.mock.calls.filter(([name])=>name==='read_saved_call_evidence')).toHaveLength(1);
+ expect(d.from).not.toHaveBeenCalled();
+ await pinnedScoringSnapshot(d,org,[call],scope,'Asia/Karachi',signal);
+ expect(rpc.mock.calls.filter(([name])=>name==='read_saved_call_evidence')).toHaveLength(2);
+});
 it('uses a single read and keeps the identity, source-revision and parent-section checks',async()=>{
  const d=db(data);
  const batch=await read(d);

@@ -14,14 +14,14 @@ export function latestScoringInScope(scope:ScopeFilters){
 export const LATEST_SAVED_SCORING_BASIS='Existing Scoring app scores and saved QA report sections for the selected calls. Reports are reused, not rescored. Attribute analyst judgments to Scoring; they are not independently verified transcript statements, buyer psychology or proven causes. Quotes in a QA report are source-reported quotations unless independently checked against a transcript. Original call outcome and current CRM status remain separate. Do not infer Payroll earnings, revenue or unique deals from these reports.';
 export type SelectedSavedScoringReport={reportId:string;callId:string;metadata:Record<string,unknown>;selectedCall:Record<string,unknown>;sections:{id:string;heading:string}[]};
 export async function loadLatestScoringEvidence(input:{
- db:SupabaseClient;orgId:string;scope:ScopeFilters;calls:SavedScoringSelection[];signal:AbortSignal;maxTokens?:number;query?:string;latestTask?:string;
+ db:SupabaseClient;orgId:string;scope:ScopeFilters;calls:SavedScoringSelection[];signal:AbortSignal;maxTokens?:number;query?:string;latestTask?:string;snapshot?:import('./jobs/saved-call-snapshot').SavedSnapshot;
 }):Promise<{chunks:RetrievedChunk[];reportIds:string[];basis:'saved_scoring_reports';reportsRead:number;structuredReports:SelectedSavedScoringReport[];projection:ReturnType<typeof projectScoringSections>['coverage']}>{
  if(!latestScoringInScope(input.scope))throw Error('Saved Scoring reports are outside the current source scope');
  if(!input.calls.length||input.calls.length>25||new Set(input.calls.map(c=>c.documentId)).size!==input.calls.length)throw Error('Complete unique selected call identities are required');
  const chunks:RetrievedChunk[]=[],reportIds:string[]=[],structuredReports:SelectedSavedScoringReport[]=[];const reports:SavedScoringReport[]=[];let reportsRead=0,totalChars=0;
  for(let start=0;start<input.calls.length;start+=20){
   input.signal.throwIfAborted();
-  const calls=input.calls.slice(start,start+20),batch=await loadSavedScoringBatch(input.db,input.orgId,calls,input.signal);
+  const calls=input.calls.slice(start,start+20),batch=await loadSavedScoringBatch(input.db,input.orgId,calls,input.signal,input.snapshot);
   if(batch.reportsRead!==calls.length||batch.reports.length!==calls.length||batch.missingReports.length||
    new Set(batch.reports.map(r=>r.callId)).size!==calls.length||batch.reports.some(r=>!calls.some(c=>c.documentId===r.callId)))
    throw Error('Complete current saved Scoring report coverage is unavailable; no raw transcript was substituted');

@@ -146,7 +146,7 @@ export async function writeScriptSeries(input:SeriesInput) {
         if(issues.length)return {supported:false,issues};
         const verdict=await input.verify(text,signalFor(input.citedTopics?48000:30000),assignment);
         if(!verdict?.checked)throw Error('Verification unavailable');
-        return {supported:verdict.grounded,issues:verdict.unsupported};
+        return {supported:verdict.grounded,issues:verdict.unsupported,replacements:verdict.replacements};
       },
     });
     input.signal.throwIfAborted();
