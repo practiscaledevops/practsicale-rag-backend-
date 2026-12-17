@@ -69,10 +69,12 @@ function verifiedDocument(row:unknown,orgId:string,classes:readonly string[],any
 // metadata lookup on broad matches, never infer uniqueness after truncation.
 export async function indexedMethod(db:SupabaseClient,org:string,scope:ScopeFilters,hint:NonNullable<ReturnType<typeof catalogHint>>){
  if(scope.dataSourceIds.length||scope.collectionIds.length||scope.sourceTypes.length&&!scope.sourceTypes.includes('document')||!/^[a-z0-9]{5,35}$/.test(hint.anchor))return null;
+ const terms=hint.title.split(' ').filter(t=>/^[a-z0-9]{3,35}$/.test(t));
+ const pattern=terms.includes(hint.anchor)?terms.join('%'):hint.anchor;
  const key=JSON.stringify(['indexed-method',org,scope,hint]);
  return inFlightRead(key,AbortSignal.timeout(4200),async()=>{
   const found=await indexQuery(db,org).eq('status','active').eq('intelligence_class','playbook')
-   .ilike('name','%'+hint.anchor+'%').limit(3).abortSignal(AbortSignal.timeout(3800));
+   .ilike('name','%'+pattern+'%').limit(3).abortSignal(AbortSignal.timeout(3800));
   if(found.error||!found.data||found.data.length>=3)return null;
   const rows=found.data as unknown as KnowledgeObjectRow[];
   const row=catalogMatch(hint,rows.filter(r=>eligibleKnowledge(r,'current')));

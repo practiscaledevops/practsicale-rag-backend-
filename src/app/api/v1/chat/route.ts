@@ -831,6 +831,15 @@ export async function POST(req: Request) {
   // A failed lookup can settle before setup completes. Keep the same rejected
   // promise for the stream to fail closed, including on a disconnected client.
   reopen?.catch(()=>{});
+  const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
+  const direction=writingDirection(currentBrief,recentTurns.slice(0,-1),requestPlan.deliverable==='writing');
+  const trainingRequest=namedClass(sourceRequest.task)??(!sourceRequest.direct.length?namedClass(sourceRequest.prior):undefined);
+  const titleRequest=catalogHint(sourceRequest.task)??catalogHint(sourceRequest.prior);
+  // Overlap a specifically named, permission-scoped document read with setup.
+  // No provider work or answer can start until both checks succeed.
+  const readGuide=()=>resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,sourceRequest,direction,knowledgeScope.retrieval.lanes);
+  const earlyGuide=titleRequest&&!completedJobId&&requestPlan.deliverable!=='report'&&!objectionBrief&&!callTaskContinuity&&!hasTurnAttachments?readGuide():null;
+  earlyGuide?.catch(()=>{});
   let setup:Awaited<ReturnType<typeof loadChatSetup>>;
   try{setup=await loadChatSetup(ctx.orgId,effectiveTier,req.signal,body.creditFallbackModels);}catch{
     abort.abort();
@@ -922,12 +931,8 @@ export async function POST(req: Request) {
       if(requestedSameCalls&&body.callSelectionToken&&!completedEvidence)latestFilter.latest=true;
       const latestSourceMode=researchEvidenceMode(query);
       let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
-      const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
-      const direction=writingDirection(currentBrief,recentTurns.slice(0,-1),requestPlan.deliverable==='writing');
-      const trainingRequest=namedClass(sourceRequest.task)??(!sourceRequest.direct.length?namedClass(sourceRequest.prior):undefined);
-      const titleRequest=catalogHint(sourceRequest.task)??catalogHint(sourceRequest.prior);
-      const frameworkWork=titleRequest||trainingRequest||direction||sourceRequest.refs.length||sourceRequest.process
-        ?resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,sourceRequest,direction,knowledgeScope.retrieval.lanes):null;
+      const frameworkWork=earlyGuide??(titleRequest||trainingRequest||direction||sourceRequest.refs.length||sourceRequest.process?readGuide():null);
+      frameworkWork?.catch(()=>{});
       let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
@@ -1474,7 +1479,7 @@ export async function POST(req: Request) {
       ].filter(Boolean).join(' '):'';
       const methodRule=titleRequest&&selectedSources.length?'Apply the named method to the requested deliverable. Translate its relevant steps into concrete actions or copy. Preserve the structure on edits and keep citations outside public copy unless requested. Distinguish proposed examples from source facts.':'';
       const guideCheck=[methodRule,framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
-      const deliveryContract=[methodRule,focusedWriting&&shortEdit(currentBrief)?'Change only the requested aspect of the most recent draft. Retain its original requested length unless the edit changes length. Keep the same supporting playbook section if it still supports the edit.':'',application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
+      const deliveryContract=[methodRule,focusedWriting?'Produce a single polished deliverable unless more are requested. Keep a separately requested source citation to a single line with the playbook reference, title and precise supporting section ID after a horizontal rule. Avoid repeating or summarizing the assignment. Respect the requested word count for the public copy.':'',focusedWriting&&shortEdit(currentBrief)?'Change only the requested aspect of the most recent draft. Retain its original requested length unless the edit changes length. Keep the same supporting playbook section if it still supports the edit.':'',application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
         framework?frameworkRule:'',
         framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
@@ -1488,9 +1493,9 @@ export async function POST(req: Request) {
         editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
       const styleContext=prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history);
       const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
-        grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
+        grounding:generationGrounding,responseGuidance:focusedWriting?RESPONSE_GUIDANCE.split('\n').filter(line=>!/^(For analysis,|For coaching,|A request for coaching,)/.test(line)).join('\n'):RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
-        reasoningOrder:out.fallback?'':REASONING_ORDER_INSTRUCTION,
+        reasoningOrder:out.fallback||focusedWriting?'':REASONING_ORDER_INSTRUCTION,
         delivery:deliveryContract,length:lengthInstruction,
         requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:objectionBrief?query:resolvedTask.latestRequest,resolvedRequest:objectionBrief?query:resolvedTask.resolvedRequest}),
         creative:creative?creativeInstruction(focusedWriting?noveltyHints(styleContext,currentBrief):styleContext,seed):'',
