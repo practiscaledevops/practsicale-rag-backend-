@@ -10,6 +10,7 @@ export type SeriesInput = {
   spec: ScriptSpec;
   brief?: string;
   concernsOnly?: boolean;
+  citedTopics?: string[];
   signal: AbortSignal;
   deadline: number;
   generate: (instruction:string, maxTokens:number, signal:AbortSignal, firstDraftTopic?:string, planning?:boolean)=>Promise<Draft>;
@@ -53,7 +54,8 @@ export function parseAgenda(raw:string, count:number, offset=0) {
 export function readScript(raw:string) {
   const parts=raw.trim().match(/^([^\n]{1,240})\n([\s\S]*?)<spoken>\s*([\s\S]*?)\s*<\/spoken>([\s\S]*)$/i);
   if(!parts || /<\/?spoken>/i.test(parts[1]+parts[2]+parts[3]+parts[4]))return null;
-  const title=parts[1].replace(/^[#*\s]+|[*\s]+$/g,'').trim();
+  const title=parts[1].replace(/^[#*\s]+|[*\s]+$/g,'').trim()
+    .replace(/^script\s*#?\d+(?:\s+of\s+\d+)?\s*[:—–-]\s*/i,'').trim();
   const spoken=parts[3].trim();
   if(!title||!spoken||parts[2].length>750||parts[4].length>1200||/(?:^|\n)\s*#{1,6}\s|\[[^\]]+\]/m.test(spoken))return null;
   return {title,spoken,words:answerWords(spoken),before:parts[2].trim(),after:parts[4].trim()};
@@ -73,6 +75,7 @@ export async function writeScriptSeries(input:SeriesInput) {
   const state=newSeries(input.spec);
   const {count}=input.spec;
   if(input.brief)state.agenda=orderedTopics(input.brief,count);
+  if(!state.agenda&&input.citedTopics?.length===count)state.agenda=input.citedTopics;
   const remaining=()=>input.deadline-Date.now()-9000;
   const signalFor=(ms:number)=>AbortSignal.any([input.signal,AbortSignal.timeout(Math.max(1,Math.min(ms,remaining())))]);
   const words:(number|null)[]=state.items.map(()=>null);
@@ -101,7 +104,7 @@ export async function writeScriptSeries(input:SeriesInput) {
       input.publish((verified++?'\n\n':'')+text);
     }
   }
-  input.progress(state.agenda?'Writing '+count+' scripts in the requested order':'Planning '+count+' scripts');
+  input.progress(state.agenda?'Writing '+count+' scripts from the selected topics':'Planning '+count+' scripts');
   do {
     input.signal.throwIfAborted();
     const before=attempts;

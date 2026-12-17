@@ -16,6 +16,19 @@ const setup=()=>{
 const indexOf=(task:string)=>Number(/Write only script (\d+) of/.exec(task)?.[1]??0);
 const plan={text:Array.from({length:10},(_,i)=>'New angle '+i).join('\n'),finishReason:'stop'};
 
+it('skips a second plan on a complete cited outline and removes redundant numbering before verification',async()=>{
+ const {args,published}=setup();
+ const result=await writeScriptSeries({...args,spec:{count:2,minutes:5},citedTopics:['Budget','Verification'],generate:async(task)=>{
+  const i=indexOf(task);
+  expect(i).toBeGreaterThan(0);
+  expect(task).toContain(i===1?'Budget':'Verification');
+  const d=draft(i);
+  return {...d,text:'Script '+i+' of 2: '+d.text};
+ }});
+ expect(result.verified).toBe(2);
+ expect(published[1]).toContain('## Script 2 — A question for audience 2');
+ expect(args.verify.mock.calls.some(([t])=>t.includes(' — Script '))).toBe(false);
+});
 it('requests only the previous concerns from the planner when rewriting a grounded analysis',async()=>{
   const {args}=setup();
   const tasks:string[]=[];

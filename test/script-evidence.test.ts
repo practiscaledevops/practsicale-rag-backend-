@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {agendaEvidence,writingEvidence} from '@/lib/script-evidence';
+import {agendaEvidence,citedConcernTopics,objectionDirection,writingEvidence} from '@/lib/script-evidence';
 const sections=[
  ['b','QA SUMMARY','Buyer detail'],['h','Other local heading','Do not omit'],
  ['f','ALL FIXES','specialist paperwork'],['g','PHASE SCORECARD','budget investment'],
@@ -7,6 +7,24 @@ const sections=[
 ];
 const chunks=sections.map(([id,,content])=>({id,document_id:'r',source_type:'call_score' as const,content}));
 const reports=[{callId:'c',reportId:'r',metadata:{},selectedCall:{date:'2026-11-01'},sections:sections.map(([id,heading])=>({id,heading}))}];
+it('reuses only current report references as untrusted topic pointers',()=>{
+ const ids=['b','h'].map((_,i)=>'00000000-0000-0000-0000-00000000000'+i);
+ const selection=[{...reports[0],sections:ids.map(id=>({id,heading:'Root cause'}))}];
+ const evidence=ids.map(id=>({...chunks[0],id}));
+ const lines='- **Timing:** Buyer said some words. ['+ids[0]+']\n- Trust: Buyer wants evidence. ['+ids[1]+']';
+ const brief='Rewrite these scripts about the concerns identified.';
+ const topic=(content=lines,task=brief,role='assistant')=>citedConcernTopics(task,2,[{role,content}],selection,evidence);
+ expect(topic()).toEqual(['Timing (check current Scoring section '+ids[0]+')','Trust (check current Scoring section '+ids[1]+')']);
+ expect(topic(lines,brief,'user')).toBeUndefined();
+ expect(topic(lines,'Rank these by frequency')).toBeUndefined();
+ expect(topic(lines.replace(ids[1],ids[1].replace(/^0/,'1')))).toBeUndefined();
+ expect(topic(lines.replace('Trust','timing'))).toBeUndefined();
+ expect(topic(lines.replace('Trust:','Trust'))).toBeUndefined();
+ expect(citedConcernTopics(brief,2,[{role:'assistant',content:lines}],selection,evidence.slice(1))).toBeUndefined();
+ expect(citedConcernTopics(brief,2,[{role:'assistant',content:lines},{role:'assistant',content:'- A newer outline'}],selection,evidence)).toBeUndefined();
+ expect(objectionDirection('Write only script 1 of 2',false)).not.toContain('referral step');
+ expect(objectionDirection('Write only script 2 of 2',true)).toContain('referral step');
+});
 it('plans from all selected calls and refuses incomplete or mismatched evidence',()=>{
  const selection=[...reports,{callId:'d',reportId:'s',metadata:{},selectedCall:{},sections:[{id:'q',heading:'Root cause'}]}];
  const both=[...chunks,{id:'q',content:'A different buyer',document_id:'s',source_type:'call_score' as const}];
