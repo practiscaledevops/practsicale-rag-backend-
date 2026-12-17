@@ -3,6 +3,13 @@ import {referencedScript} from '../src/lib/referenced-script';
 const series={role:'assistant',content:Array.from({length:10},(_,i)=>'## Script '+(i+1)+' — Title\n\n'+('First sentence. '.repeat(320))+'Idea '+(i+1)+'. That is the end.\n\n**Internal evidence note:** do not quote this.').join('\n\n')};
 
 describe('numbered draft edits',()=>{
+  it('quotes verified speech rather than a strategy, alternative hook, or final audit',()=>{
+    const draft={role:'assistant',content:'## Script 2 — Intro\n\nStrategy card. Alternate hook.\n\nSources: internal\n\n### Spoken script\n\nWho do you serve? Tell the provider.\n\n### Production notes\n\nCheck the recording.'};
+    expect(referencedScript('Quote the first sentence of script 2',[draft])?.quote).toBe('Who do you serve?');
+    expect(referencedScript('Quote the last sentence of script 2',[draft])?.quote).toBe('Tell the provider.');
+    expect(referencedScript('Rewrite script 2',[draft])?.spoken).toBe('Who do you serve? Tell the provider.');
+    expect(referencedScript('Rewrite script 2',[{...draft,content:draft.content+'\n### Spoken script\nAmbiguous.'}])).toBeNull();
+  });
   it('reads the requested late section without internal notes and ignores an intervening clarification',()=>{
     expect(series.content.indexOf('## Script 10')).toBeGreaterThan(40000);
     const found=referencedScript('Quote the last two spoken sentences of script 10 exactly, then give the team one coaching drill based on that close. Under 75 words.',[series,{role:'assistant',content:'Please paste the script.'}]);

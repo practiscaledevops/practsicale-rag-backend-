@@ -13,7 +13,7 @@ const clean=(s:string)=>s.replace(/^#+\s*/,'').trim();
  * additional QA sections by term rarity in this selection. No new source
  * reads, scoring, or invented citation IDs. Verification always gets the
  * original evidence, and incomplete mappings fall back to it for drafting. */
-export function writingEvidence(reports:SelectedSavedScoringReport[],chunks:Section[]){
+function mappedReports(reports:SelectedSavedScoringReport[],chunks:Section[]){
   if(!reports.length||new Set(reports.map(r=>r.reportId)).size!==reports.length)return;
   const byId=new Map(chunks.map(c=>[c.id,c]));
   if(byId.size!==chunks.length)return;
@@ -26,6 +26,26 @@ export function writingEvidence(reports:SelectedSavedScoringReport[],chunks:Sect
       if(!c||c.document_id!==report.reportId||c.source_type!=='call_score'||!c.content.trim())return;
     }
   }
+  return {byId,sections};
+}
+
+/** The agenda contains buyer themes, never publishable claims. Give the
+ * planner the relevant whole findings from every selected report without
+ * repeated sales training, skill drills or writing templates. Reuse is local
+ * to the signed selection. Writers and reviewers still see their own evidence. */
+export function agendaEvidence(reports:SelectedSavedScoringReport[],chunks:Section[]){
+ const mapped=mappedReports(reports,chunks);
+ if(!mapped)return;
+ return reports.map((report,i)=>{
+  const findings=report.sections.filter(s=>core.test(clean(s.heading))||/buyer|objection|concern|pain point|decision|customer|prospect/i.test(s.heading));
+  return 'Call '+(i+1)+'\n'+findings.map(s=>s.heading+'\n'+mapped.byId.get(s.id)!.content).join('\n');
+ }).join('\n\n');
+}
+
+export function writingEvidence(reports:SelectedSavedScoringReport[],chunks:Section[]){
+  const mapped=mappedReports(reports,chunks);
+  if(!mapped)return;
+  const {byId,sections}=mapped;
   const extra=sections.filter(s=>supplementary.test(clean(s.heading))).map(s=>({id:s.id,terms:words(byId.get(s.id)!.content)}));
   if(!extra.length)return;
   const freq=new Map<string,number>();

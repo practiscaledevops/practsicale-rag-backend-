@@ -8,9 +8,10 @@ type Draft = {text:string; finishReason:string};
 export type SeriesInput = {
   assignments?: import('./assigned-scripts').WritingAssignment[];
   spec: ScriptSpec;
+  brief?: string;
   signal: AbortSignal;
   deadline: number;
-  generate: (instruction:string, maxTokens:number, signal:AbortSignal, firstDraftTopic?:string)=>Promise<Draft>;
+  generate: (instruction:string, maxTokens:number, signal:AbortSignal, firstDraftTopic?:string, planning?:boolean)=>Promise<Draft>;
   verify: (text:string, signal:AbortSignal, assignment:string)=>Promise<FaithfulnessVerdict|null>;
   issues: (text:string)=>string[];
   progress: (label:string)=>void;
@@ -19,6 +20,26 @@ export type SeriesInput = {
   publish: (text:string)=>void;
 };
 const formats = ['an unexpected question','a decision checklist','a myth and a correction','a hypothetical comparison','a step-by-step demonstration','a common mistake and a better alternative','a short self-assessment','a before-you-commit walkthrough','a question-and-answer conversation','a practical experiment','a warning sign and a remedy','a planning exercise'];
+
+/** Only an explicit, complete numbered topic list in the current user brief
+ * can replace planning. Never guess from references, history or source text. */
+export function orderedTopics(brief:string,count:number){
+  if(count<2)return;
+  const blocks=brief.trim().split(/\b(?:script )?(?:topics|angles) in order:[ \t]*\r?\n/i);
+  if(blocks.length!==2)return;
+  const rows=blocks[1].split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if(rows.length!==count)return;
+  const seen=new Set<string>(),topics:string[]=[];
+  for(const row of rows){
+    const m=/^(\d+)[.)]\s+(.{1,320})$/u.exec(row);
+    if(!m||Number(m[1])!==topics.length+1)return;
+    const key=m[2].toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    if(!key||seen.has(key))return;
+    seen.add(key);
+    topics.push(m[2]);
+  }
+  return topics;
+}
 
 export function parseAgenda(raw:string, count:number, offset=0) {
   const lines=raw.split(/\r?\n/).map(line=>line.trim().replace(/^\d+[.)]\s*/, '')).filter(Boolean);
@@ -50,6 +71,7 @@ export async function writeScriptSeries(input:SeriesInput) {
   const {advanceSeries,newSeries,renderVerified,seriesProgress}=await import('./jobs/script-batches');
   const state=newSeries(input.spec);
   const {count}=input.spec;
+  if(input.brief)state.agenda=orderedTopics(input.brief,count);
   const remaining=()=>input.deadline-Date.now()-9000;
   const signalFor=(ms:number)=>AbortSignal.any([input.signal,AbortSignal.timeout(Math.max(1,Math.min(ms,remaining())))]);
   const words:(number|null)[]=state.items.map(()=>null);
@@ -78,7 +100,7 @@ export async function writeScriptSeries(input:SeriesInput) {
       input.publish((verified++?'\n\n':'')+text);
     }
   }
-  input.progress('Planning '+count+' scripts');
+  input.progress(state.agenda?'Writing '+count+' scripts in the requested order':'Planning '+count+' scripts');
   do {
     input.signal.throwIfAborted();
     const before=attempts;
@@ -94,7 +116,7 @@ export async function writeScriptSeries(input:SeriesInput) {
       write:async(task,limit,plan)=>{
         attempts++;
         if(!plan)writes++;
-        return input.generate(task,limit,signalFor(plan?22000:68000));
+        return input.generate(task,limit,signalFor(plan?22000:68000),undefined,plan);
       },
       check:async(text,assignment)=>{
         attempts++;checks++;

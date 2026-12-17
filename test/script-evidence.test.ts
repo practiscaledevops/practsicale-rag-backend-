@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {writingEvidence} from '@/lib/script-evidence';
+import {agendaEvidence,writingEvidence} from '@/lib/script-evidence';
 const sections=[
  ['b','QA SUMMARY','Buyer detail'],['h','Other local heading','Do not omit'],
  ['f','ALL FIXES','specialist paperwork'],['g','PHASE SCORECARD','budget investment'],
@@ -7,6 +7,17 @@ const sections=[
 ];
 const chunks=sections.map(([id,,content])=>({id,document_id:'r',source_type:'call_score' as const,content}));
 const reports=[{callId:'c',reportId:'r',metadata:{},selectedCall:{date:'2026-11-01'},sections:sections.map(([id,heading])=>({id,heading}))}];
+it('plans from all selected calls and refuses incomplete or mismatched evidence',()=>{
+ const selection=[...reports,{callId:'d',reportId:'s',metadata:{},selectedCall:{},sections:[{id:'q',heading:'Root cause'}]}];
+ const both=[...chunks,{id:'q',content:'A different buyer',document_id:'s',source_type:'call_score' as const}];
+ const plan=agendaEvidence(selection,both);
+ expect(plan).toContain('Buyer detail');
+ expect(plan).toContain('A different buyer');
+ expect(plan).not.toContain('specialist paperwork');
+ expect(agendaEvidence(selection,chunks)).toBeUndefined();
+ expect(agendaEvidence(selection,both.map(c=>({...c,document_id:'r'})))).toBeUndefined();
+ expect(agendaEvidence(selection,both.map(c=>c.id==='q'?{...c,content:' '}:c))).toBeUndefined();
+});
 it('keeps the full buyer observations and original citations while ranking supplementary sections separately',()=>{
  const snapshot=JSON.stringify(chunks);
  const render=writingEvidence(reports,chunks)!;

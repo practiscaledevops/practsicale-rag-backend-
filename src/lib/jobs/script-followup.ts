@@ -30,6 +30,15 @@ export function exactScriptMetadata(task:string,completedDraft:unknown){
  if(first&&Number(first[1])===n)return '**Title**  \n'+first[2].trim()+'\n\n**Thumbnail**  \n'+first[3].trim();
 }
 
+/** Read the bounded spoken body even when a framework puts source notes
+ * before the opening. Older saved drafts keep their original parsing. */
+export function spokenBody(entry:string){
+ const parts=entry.split(/^### Spoken script[ \t]*\r?$/m);
+ if(parts.length===1)return;
+ if(parts.length!==2)return '';
+ return parts[1].split(/^### Production notes[ \t]*\r?$/m)[0].trim();
+}
+
 /** Narrow copy edit, not factual analysis: retain complete opening and its next
  * paragraph as the same-point check. Never truncate a sentence or paragraph. */
 export function isScriptOpeningEdit(task:string){
@@ -38,7 +47,7 @@ export function isScriptOpeningEdit(task:string){
 }
 export function scriptOpeningProjection(task:string,body:string){
  if(!scriptOrdinal(task)||!isScriptOpeningEdit(task))return;
- const clean=body.trim().replace(/^## Script \d+ [—–-] [^\r\n]+\r?\n+/,'').replace(/^\**thumbnail(?: text)?\**:\**[^\r\n]*\r?\n+/i,'').trim();
+ const clean=spokenBody(body)??body.trim().replace(/^## Script \d+ [—–-] [^\r\n]+\r?\n+/,'').replace(/^\**thumbnail(?: text)?\**:\**[^\r\n]*\r?\n+/i,'').trim();
  const paragraphs=clean.split(/\r?\n\s*\r?\n/).map(p=>p.trim()).filter(Boolean);
  if(paragraphs.length<3)return;
  const opening=paragraphs[0],context=paragraphs[1];

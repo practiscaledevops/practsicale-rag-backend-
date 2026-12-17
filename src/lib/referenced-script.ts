@@ -1,4 +1,4 @@
-import {scriptOpeningProjection} from './jobs/script-followup';
+import {scriptOpeningProjection,spokenBody} from './jobs/script-followup';
 /** A script in the current thread is usable as copy, never as proof of a
  * company fact. Only resolve explicit edits/quotes of one unambiguous item. */
 type Turn = {role:string;content:string};
@@ -18,7 +18,8 @@ export function referencedScript(task:string, prior:readonly Turn[]) {
     const index=parts.findIndex(item=>Number(item[1])===number);
     if(index<0 || parts.filter(item=>Number(item[1])===number).length!==1)return null;
     const item=parts[index];
-    const entry=turn.content.slice(item.index!+item[0].length,parts[index+1]?.index)
+    const raw=turn.content.slice(item.index!+item[0].length,parts[index+1]?.index);
+    const entry=spokenBody(raw)??raw
       .split(/^\s*(?:\*{0,2}(?:internal (?:evidence|source)|evidence notes?|sources?:)|\*\*\d+ of \d+ scripts verified)/im)[0]
       .trim().replace(/^\**thumbnail(?: text)?\**:\**[^\n]*\n+/i,'').trim();
     // A complete creative brief includes strategy, copy and review sections.

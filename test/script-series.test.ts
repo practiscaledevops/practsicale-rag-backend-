@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {readScript,timedScriptSeries,writeScriptSeries} from '@/lib/script-series';
+import {orderedTopics,readScript,timedScriptSeries,writeScriptSeries} from '@/lib/script-series';
 
 const draft=(n:number,words=700,marker='')=>({
   text:'A question for audience '+n+'\n<spoken>\n'+Array.from({length:words},(_,j)=>marker+'item'+n+'word'+j).join(' ')+'\n</spoken>\nEvidence note',
@@ -15,6 +15,40 @@ const setup=()=>{
 };
 const indexOf=(task:string)=>Number(/Write only script (\d+) of/.exec(task)?.[1]??0);
 const plan={text:Array.from({length:10},(_,i)=>'New angle '+i).join('\n'),finishReason:'stop'};
+
+it('uses a complete explicit topic list without planning, releasing each checked script before a slower review',async()=>{
+  const {args,published}=setup();
+  let unblock!:()=>void;
+  const gate=new Promise<void>(resolve=>{unblock=resolve});
+  const live:number[]=[];
+  const result=await writeScriptSeries({...args,spec:{count:2,minutes:5},brief:'Write two scripts. Topics in order:\n1. Discussion\n2. Follow-up',
+    generate:async(task,_limit,_signal,_topic,planning)=>{
+      expect(planning).toBe(false);
+      const i=indexOf(task);
+      expect(task).toContain(i===1?'"Discussion"':'"Follow-up"');
+      return draft(i);
+    },
+    verify:async(text,_signal,assignment)=>{
+      expect(assignment).not.toMatch(/write only/i);
+      expect(assignment).toContain('Batch position: script');
+      if(text.includes('## Script 1 '))await gate;
+      return {checked:true,grounded:true,unsupported:[]};
+    },
+    onVerified:n=>{
+      if(n===2){expect(published).toHaveLength(0);unblock();}
+      live.push(n);
+    },
+  });
+  expect(live).toEqual([2,1]);
+  expect(published[0]).toContain('### Spoken script');
+  expect(published[1]).toContain('### Production notes');
+  expect(result.verified).toBe(2);
+  expect(published.map(s=>s.trim().slice(0,11))).toEqual(['## Script 1','## Script 2']);
+});
+it('keeps planning for instructions, ambiguous, duplicate or incomplete lists',()=>{
+  for(const task of ['1. A\n2. B','Topics in order:\n1. A','Topics in order:\n2. A\n1. B','Topics in order:\n1. A\n2. a!','Topics in order:\n1. A\n2. B\nOther details'])
+    expect(orderedTopics(task,2)).toBeUndefined();
+});
 
 describe('timed script requests',()=>{
   it.each(['generate 10 video scripts 5 minutes','Write ten five-minute YouTube scripts','From our last 3 calls, create 10 distinct ready-to-record video scripts of 5 mins each'])('separates requested output count and duration from call filters: %s',request=>{

@@ -21,9 +21,17 @@ export type SeriesIO={
 };
 const maxAttempts=4;
 const key=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+// Preserve the model's verified speech boundaries for the reader and for
+// subsequent edits. A strategy card or alternate hook is not the opening.
+function display(i:number,title:string,before:string,spoken:string,after:string){
+ const header='## Script '+(i+1)+' — '+title;
+ if(!before&&!after)return header+'\n\n'+spoken;
+ return [header,before,'### Spoken script',spoken,after?'### Production notes':'',after].filter(Boolean).join('\n\n');
+}
 function render(i:number,draft:string,checking=false){
  const s=readScript(draft)!;
- return ['## Script '+(i+1)+' — '+s.title,s.before,checking?'<spoken>'+s.spoken+'</spoken>':s.spoken,s.after].filter(Boolean).join('\n\n');
+ if(!checking)return display(i,s.title,s.before,s.spoken,s.after);
+ return ['## Script '+(i+1)+' — '+s.title,s.before,'<spoken>'+s.spoken+'</spoken>',s.after].filter(Boolean).join('\n\n');
 }
 export function seriesProgress(s:SeriesCheckpoint){
  const parts=s.items.reduce((n,r)=>r.verified?n:n+(r.parts?.length??0),0);
@@ -47,8 +55,8 @@ export function renderVerified(s:SeriesCheckpoint,i:number){
  // Do not parse the aggregate as a model draft. A series of source notes
  // can legitimately exceed the metadata budget of a single generation.
  const parsed=parts.map(part=>readScript(part)!);
- return ['## Script '+(i+1)+' — '+parsed[0].title,parsed[0].before,...parsed.map(r=>r.spoken),
-  ...new Set(parsed.map(r=>r.after).filter(Boolean))].filter(Boolean).join('\n\n');
+ return display(i,parsed[0].title,parsed[0].before,parsed.map(r=>r.spoken).join('\n\n'),
+  [...new Set(parsed.map(r=>r.after).filter(Boolean))].join('\n\n'));
 }
 
 // Compute the same five-word overlap as wordingOverlap, indexing verified
@@ -129,7 +137,9 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
   const {duration,total,index:part,last}=sectionSpec(s,row);
   const agenda=s.agenda!;
   const neighbors=agenda.slice(Math.max(0,i-7),i+9);
-  const assign='Write only script '+(i+1)+' of '+count+'. Focus on '+JSON.stringify(agenda[i])+'.';
+  const position='script '+(i+1)+' of '+count;
+  const focus=' Focus on '+JSON.stringify(agenda[i])+'.';
+  const assign='Write only '+position+'. This number selects a batch item, not a spoken-copy-only format. Preserve the user’s format and applicable framework for this entry.'+focus;
   const prior=row.parts?.map(r=>readScript(r)!)??[];
   const previous=prior.at(-1);
   const section=total===1?'':' This assignment is ONLY section '+(part+1)+' of '+total+' of one continuous '+s.spec.minutes+' minute video. The word target and <spoken> tags apply to this section alone. '+
@@ -159,7 +169,10 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
     return !!problem;
    };
    if(conflict())return;
-   const review=await io.check(render(i,row.draft,true),assignment);
+   // Scheduling text is for writers. It is not a user request for "script
+   // only", and must not suppress a framework's required production notes.
+   const reviewTask='Batch position: '+position+'.'+focus+section;
+   const review=await io.check(render(i,row.draft,true),reviewTask);
    if(!review.supported||review.issues.length)repair(row,review.issues);
    else if(!conflict()){
     index.add(row.draft,!part);
