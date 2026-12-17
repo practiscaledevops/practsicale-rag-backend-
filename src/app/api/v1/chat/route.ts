@@ -37,6 +37,7 @@ import {parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
+import {fillScriptTiming} from '@/lib/script-series';
 import {agendaEvidence,citedConcernTopics,concernPackets,objectionDirection,writingEvidence} from '@/lib/script-evidence';
 import {listedScriptAssignments} from '@/lib/assigned-scripts';
 import {priorObjectionBrief,objectionDelivery,OBJECTION_TASK} from '@/lib/objection-writing';
@@ -1512,7 +1513,7 @@ export async function POST(req: Request) {
       const series=creative && verifyBeforeRelease && !wordLimit
         ? scriptSpec??timedScriptSeries(currentBrief) : null;
       const scriptReadyMs:Array<{number:number;ms:number}>=[];
-      const seriesWork={focusedWrites:0,focusedChecks:0,writerChars:0,reviewChars:0};
+      const seriesWork={focusedWrites:0,focusedChecks:0,writerChars:0,reviewChars:0,rejected:0,unavailable:0,reviewRetries:0};
       let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
       if(series){
         const fp=(await verificationPromptPromise).prompt;
@@ -1557,7 +1558,7 @@ export async function POST(req: Request) {
             firstModelTextAt??=Date.now();
             promptTokens+=draft.usage.promptTokens??0;
             completionTokens+=draft.usage.completionTokens??0;
-            return {text:draft.text,finishReason:draft.finishReason};
+            return {text:packet?fillScriptTiming(draft.text):draft.text,finishReason:draft.finishReason};
           },
           issues:text=>[
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
@@ -1576,11 +1577,12 @@ export async function POST(req: Request) {
             seriesWork.reviewChars+=reviewContext.length;
             const verdict=await verifyWithAvailabilityRecovery({
               signal,canRetry:()=>deadline-Date.now()>30000,
-              onRetry:()=>progress('Rechecking a script after a temporary interruption'),
-              verify:()=>checkFaithfulness(reviewContext,
-                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
+              onRetry:()=>{seriesWork.reviewRetries++;progress('Rechecking a script after a temporary interruption');},
+              verify:retry=>checkFaithfulness(reviewContext,
+                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused?(retry?18000:28000):14000)]),
                 {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
+            if(!verdict?.checked)seriesWork.unavailable++;else if(!verdict.grounded)seriesWork.rejected++;
             if(verdict?.usage){
               const u=verdict.usage;
               usage={model:u.model,inputTokens:(usage?.inputTokens??0)+u.inputTokens,outputTokens:(usage?.outputTokens??0)+u.outputTokens,estimatedCostUsd:(usage?.estimatedCostUsd??0)+u.estimatedCostUsd};
