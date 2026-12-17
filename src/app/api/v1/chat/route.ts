@@ -326,7 +326,7 @@ export async function POST(req: Request) {
   // A long chat keeps only its most recent turns (the summary stands in for the
   // rest) so it degrades gracefully instead of failing validation.
   const rawTurns = body.messages.filter((m) => m.role === "user" || m.role === "assistant");
-  const sourceRequest=sourceBrief(rawTurns.at(-1)?.role==='user'?rawTurns.at(-1)!.content:'',rawTurns.slice(0,-1));
+  const sourceRequest=sourceBrief(rawTurns.at(-1)?.role==='user'?rawTurns.at(-1)!.content:'',[...olderUserTurns,...rawTurns.slice(0,-1)]);
   // Keep actual user constraints. Library previews are neither trusted evidence
   // nor instructions to select a new consultant, practice, ticket or date.
   const turns=rawTurns.map(m=>m.role==='user'?{...m,content:splitSourceBrief(m.content).task||m.content}:m);

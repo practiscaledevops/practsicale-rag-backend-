@@ -26,6 +26,17 @@ it('keeps pasted catalog metadata and voice out of the signed call selection',()
  expect(isObjectionBrief(raw+' Use the latest high ticket calls.')).toBe(false);
  expect(callSelectionFiltersChanged(raw+' Use the latest high ticket calls.',{isReview:true,latestCount:10,ticketCategory:'low_ticket'})).toBe(true);
 });
+it('reopens the same sources after multiple linked format changes, never across a topic switch',()=>{
+ const chain=[
+  'Use GRO-001 and GRO-002. What does this mean for an NEMT owner without a broker?',
+  "Turn that into a follow-up email in Afra's voice.",
+  'Make that email shorter. Keep both sources and explain the referral partner introduction.',
+  'Rewrite the opening hook only.'
+ ].map(content=>({role:'user',content}));
+ for(let i=1;i<chain.length;i++)expect(sourceBrief(chain[i].content,chain.slice(0,i)).refs).toEqual(['GRO-001','GRO-002']);
+ expect(sourceBrief('Keep it brief',[...chain,{role:'user',content:'Switch to Payroll.'}]).refs).toEqual([]);
+ expect(sourceBrief('Rewrite that without using the sources',chain).refs).toEqual([]);
+});
 it('uses the requested agenda size for an unambiguous rewrite and honors other formats',()=>{
  expect(causeSeries(brief)).toEqual({count:4,minutes:0});
  for(const t of ['Write 2 scripts based on the four main root causes','Write a script based on four causes','Write scripts for four objections in 30 seconds total'])expect(causeSeries(t)).toBeNull();

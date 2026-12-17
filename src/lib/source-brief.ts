@@ -38,6 +38,12 @@ export const processIntent=(task:string)=>/\b(?:ref+e+r+a+ls?|referrers?)\b/i.te
  &&/\b(?:practic?scale|afra|our|we|process|system|partners?|providers?|generate|get|build|work|works|nemt|introductions?)\b/i.test(task)
  &&!/\b(?:employee|staff|affiliate|hiring|loyalty|coupon|recruitment|payroll|salary|commission|bonus|referral code)\b/i.test(task);
 
+function sourceEdit(text:string){
+ return /^(?:please\s+)?(?:now\s+)?(?:rewrite|polish|shorten|expand|edit|change|rework|translate|revise|make|turn|adapt|use|write|and|keep|give|continue|based on|from|using|convert|transform|clarify|explain|can you|could you)\b/i.test(text.trim())
+   &&/\b(?:these|those|same|that|them|it|this|above|previous|earlier|opening|hook|shorter|longer|both sources|script\s*#?\s*\d+)\b/i.test(text)
+   &&!/\b(?:new topic|different (?:document|source|framework)|instead|forget|ignore|without (?:using )?(?:the |these |those )?(?:sources?|playbooks?|documents?|frameworks?)|skip|do not use|don't use|payroll|GHL)\b/i.test(text);
+}
+
 export function sourceBrief(raw:string,history:readonly {role:string;content:string}[]=[]){
  const {task,refs:cards}=splitSourceBrief(raw);
  const direct=sourceRefs(task);
@@ -52,15 +58,17 @@ export function sourceBrief(raw:string,history:readonly {role:string;content:str
    if(processIntent(earlier.task)){process=true;prior=earlier.task;}
   }
  }
- if(!refs.length&&/^(?:please\s+)?(?:now\s+)?(?:rewrite|polish|shorten|expand|edit|change|rework|translate|revise|make|turn|adapt|use|write|and|keep|give)\b/i.test(task.trim())
-    &&/\b(?:these|those|same|that|them|it|this|above|previous|earlier|opening|hook|shorter|longer|script\s*#?\s*\d+)\b/i.test(task)
-    &&!/\b(?:new topic|different (?:document|source|framework)|instead|forget|ignore|without|skip|do not use|don't use|payroll|GHL)\b/i.test(task)){
-  for(const t of history.filter(t=>t.role==='user').slice(-5).reverse()){
+ if(!refs.length&&sourceEdit(task)){
+  // Follow only consecutive user edits. A derived email or script may itself
+  // mention referrals, but it does not supersede the explicit source set.
+  for(const t of history.filter(t=>t.role==='user').slice(-12).reverse()){
    const old=splitSourceBrief(t.content);
    refs=[...new Set([...sourceRefs(old.task),...old.refs])];
-   process=process||processIntent(old.task);
-   if(refs.length||processIntent(old.task)){prior=old.task;break;}
-   if(!/^(?:now )?(?:rewrite|make|edit|polish|shorten|expand|revise|change|keep)\b/i.test(old.task.trim()))break;
+   const method=processIntent(old.task);
+   process=process||method;
+   if(refs.length){prior=old.task;break;}
+   if(method&&!prior)prior=old.task;
+   if(!sourceEdit(old.task))break;
   }
  }
  return {task,refs,direct,process,prior};
