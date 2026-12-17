@@ -25,12 +25,12 @@ async function loadCurrentCards(db:SupabaseClient,orgId:string,ids:string[],time
 // Only after signature, session, lineage and call access checks. The existing
 // RPC joins active Scoring sources, transcript identities and sections in one
 // statement. Never reuse a completed read between requests.
-export async function pinnedScoringSnapshot(db:SupabaseClient,orgId:string,ids:string[],scope:ScopeFilters,timeZone:string,signal:AbortSignal){
+export async function pinnedScoringSnapshot(db:SupabaseClient,orgId:string,ids:string[],scope:ScopeFilters,timeZone:string,signal:AbortSignal,copyOnly=false){
  if(ids.length>20)return;
  if(!ids.length||new Set(ids).size!==ids.length||scope.dataSourceIds.length||scope.collectionIds.length||
     scope.sourceTypes.length&&(!scope.sourceTypes.includes('transcript')||!scope.sourceTypes.includes('call_score')))throw Error('Scoring is outside this selection');
  if(!clients.has(db))clients.set(db,++clientSequence);
- const key=JSON.stringify(['scoring-snapshot',clients.get(db),orgId,scope,ids,timeZone]);
+ const key=JSON.stringify(['scoring-snapshot',clients.get(db),orgId,scope,ids,timeZone,copyOnly]);
  return inFlightRead(key,signal,async()=>{
   const deadline=AbortSignal.timeout(20000);
   const snapshot=await readSavedCallSnapshot(db,orgId,ids,deadline);
@@ -40,10 +40,13 @@ export async function pinnedScoringSnapshot(db:SupabaseClient,orgId:string,ids:s
    if(!doc)throw Error('A saved call is no longer accessible');
    return {document_id:id,metadata:doc.metadata};
   });
-  return {snapshot,cards:await currentCards(db,orgId,ids,timeZone,deadline,rows)};
+  return {snapshot,cards:await currentCards(db,orgId,ids,timeZone,deadline,rows,copyOnly)};
  });
 }
-async function currentCards(db:SupabaseClient,orgId:string,ids:string[],timeZone:string,signal:AbortSignal,current:{document_id:string;metadata:Record<string,unknown>}[]){
- const clocks:RecordingCache=new Map();await preloadRecordingClocks(db,orgId,current,clocks,signal);
- const cards=new Map<string,ScorecardRow>(current.map(row=>{const entry=clocks.get(row.document_id),time=entry?.key===recordingSourceKey(row)&&entry.value&&validIndexedRecording(row,entry.value)?entry.value:null;const metadata={...row.metadata,call_started_at:time?.startedAt??null,call_time_basis:time?'fathom_recording':null,call_time_source_url:time?.url??null,call_time_recording_id:time?.recordingId??null};return[row.document_id,toScorecardRow(metadata,timeZone)];}));const missingTimes=[...cards.values()].filter(card=>!card.startedAt).length;return{chunks:[],callCount:ids.length,note:missingTimes+' selected call(s) currently lack a source-matching verified recording clock; missing times are not inferred. '+'Exact membership retained from the saved call selection. Current metadata and QA reports are reloaded under current permissions; scores, outcomes, source versions and recording-date availability may have changed since selection. This is not a fresh latest-call ranking.',scorecard:ids.map(id=>cards.get(id)!),totalMatched:ids.length,complete:true,undated:0,documentIds:[...ids],scorecardByDocument:cards};
+async function currentCards(db:SupabaseClient,orgId:string,ids:string[],timeZone:string,signal:AbortSignal,current:{document_id:string;metadata:Record<string,unknown>}[],copyOnly=false){
+ const clocks:RecordingCache=new Map();
+ // A wording-only edit never ranks or describes recording times. Keep all
+ // actor, membership, document and source checks and suppress raw clocks.
+ if(!copyOnly)await preloadRecordingClocks(db,orgId,current,clocks,signal);
+ const cards=new Map<string,ScorecardRow>(current.map(row=>{const entry=clocks.get(row.document_id),time=entry?.key===recordingSourceKey(row)&&entry.value&&validIndexedRecording(row,entry.value)?entry.value:null;const metadata={...row.metadata,call_started_at:time?.startedAt??null,call_time_basis:time?'fathom_recording':null,call_time_source_url:time?.url??null,call_time_recording_id:time?.recordingId??null};return[row.document_id,toScorecardRow(metadata,timeZone)];}));const missingTimes=[...cards.values()].filter(card=>!card.startedAt).length;return{chunks:[],callCount:ids.length,note:(copyOnly?'Recording times were not requested or loaded for this copy edit. Do not infer dates or times. ':missingTimes+' selected call(s) currently lack a source-matching verified recording clock; missing times are not inferred. ')+'Exact membership retained from the saved call selection. Current metadata and QA reports are reloaded under current permissions; scores, outcomes, source versions and recording-date availability may have changed since selection. This is not a fresh latest-call ranking.',scorecard:ids.map(id=>cards.get(id)!),totalMatched:ids.length,complete:true,undated:0,documentIds:[...ids],scorecardByDocument:cards};
 }

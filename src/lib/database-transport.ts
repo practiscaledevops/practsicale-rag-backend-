@@ -108,5 +108,7 @@ function dedicatedPool(limit:number,connections:number){
  return createDatabaseFetch(limit,undefined,new Agent({connections,allowH2:true,maxConcurrentStreams:limit,pipelining:1}));
 }
 export const databaseFetch=shareScopedMetadata(routeDatabaseRequests(
- dedicatedPool(16,4),dedicatedPool(6,2),dedicatedPool(12,4)
+ // User and profile checks are per-session and cannot be combined across
+ // users. Keep this read-only queue separate from source and logging traffic.
+ dedicatedPool(16,4),dedicatedPool(20,10),dedicatedPool(12,4)
 ));

@@ -7,7 +7,7 @@ import {continuesCallSelection,callSelectionFiltersChanged,hasCurrentCallSelecti
 import {fetchPinnedCallSelection,pinnedScoringSnapshot} from '@/lib/pinned-call-selection';
 import {assembleGenerationSystemPrompt} from '@/lib/generation-system-prompt';
 import {resolveEffectiveMode,writingWorkMode} from '@/lib/work-modes';
-import {referencedScript,scoringScriptEdit,editGuideRefs} from '@/lib/referenced-script';
+import {referencedScript,scoringScriptEdit,editGuideRefs,openingCopyEdit} from '@/lib/referenced-script';
 import {deliveryInstruction} from '@/lib/delivery-plan';
 import {dataStreamHeartbeat} from '@/lib/data-stream-heartbeat';
 import {resolveSetterTeamRequest,setterTeamReportPlan,renderSetterTeamReport} from '@/lib/connectors/setter-team-performance';
@@ -966,7 +966,7 @@ export async function POST(req: Request) {
         let currentRead:Awaited<ReturnType<typeof pinnedScoringSnapshot>>;
         if(pinned){try{
           if((objectionBrief||scoringEdit)&&latestSourceMode==='saved_scoring'&&latestScoringInScope(scope)&&!wantsStructuredCallReport(query,callHistory)){
-            currentRead=await pinnedScoringSnapshot(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);
+            currentRead=await pinnedScoringSnapshot(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal,!!scoringEdit&&openingCopyEdit(currentBrief));
           }
           latestEvidence=currentRead?.cards??await fetchPinnedCallSelection(db,ctx.orgId,pinned.ids,scope,timeZone,requestSignal);Object.assign(latestFilter,pinned.filter);requestedLatestCount=pinned.ids.length;callSelectionToken=body.callSelectionToken;usingPinnedSelection=true;}catch{requestSignal.throwIfAborted();dataStream.write(formatDataStreamPart('text','A call or source in the saved selection is missing, inactive or unavailable under current access. No replacement call was selected. Restore access or explicitly select fresh calls.'));return;}}else{
          const names=rosterNames??await knownConsultants(db,ctx.orgId);
@@ -1013,7 +1013,7 @@ export async function POST(req: Request) {
           // partial edit needs the complete cited report(s), not other buyers.
           const matched=scoringEdit&&usingPinnedSelection?latestSavedEvidence.structuredReports.filter(r=>r.sections.some(s=>scoringEdit.noteIds.includes(s.id))):[];
           const editDocs=new Set(matched.map(r=>r.reportId));
-          if(matched.length&&scoringEdit&&/\b(?:opening|hook|first sentence|ending|cta)\b/i.test(currentBrief)){
+          if(matched.length&&scoringEdit&&openingCopyEdit(currentBrief)){
             latestSavedEvidence={...latestSavedEvidence,structuredReports:matched,chunks:latestSavedEvidence.chunks.filter(c=>editDocs.has(c.document_id))};
             latestEvidence={...latestEvidence,scorecard:matched.map(r=>latestEvidence!.scorecardByDocument!.get(r.callId)!),note:latestEvidence.note+' Partial script edit. All selected reports checked. Only the referenced reports are supplied to the writer.'};
           }
@@ -1627,7 +1627,7 @@ export async function POST(req: Request) {
             const topic=firstDraftTopic??(!assignments?instruction:undefined);
             const packet=packetFor?.(instruction);
             if(packet)seriesWork.focusedWrites++;
-            const guidance=citedTopics?objectionDirection(instruction,sourceRequest.process,packet?.topic,!!(packet&&outline&&clipScope)):'';
+            const guidance=citedTopics?objectionDirection(instruction,sourceRequest.process,packet?.topic,!!(packet&&outline&&clipScope&&!sourceRequest.process)):'';
             const writerSystem=planningContext??(forTopic&&topic?generationSystem(common+'\n\n'+(packet?.context??forTopic(topic))):system);
             seriesWork.writerChars+=writerSystem.length;
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({

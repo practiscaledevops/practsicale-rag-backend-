@@ -24,6 +24,14 @@ it('shares a single authorized snapshot between pinned cards and bodies only wit
  await pinnedScoringSnapshot(d,org,[call],scope,'Asia/Karachi',signal);
  expect(rpc.mock.calls.filter(([name])=>name==='read_saved_call_evidence')).toHaveLength(2);
 });
+it('keeps the full source read for a copy edit and skips only unrequested recording clocks',async()=>{
+ const d=db(data);
+ const result=await pinnedScoringSnapshot(d as any,org,[call],{sourceTypes:[],dataSourceIds:[],collectionIds:[]},'Asia/Karachi',signal,true);
+ expect(result?.cards.scorecard[0].startedAt).toBeNull();
+ expect(result?.cards.note).toContain('not requested');
+ expect(result?.snapshot.chunks).toHaveLength(1);
+ expect(d.rpc).toHaveBeenCalledTimes(1);
+});
 it('uses a single read and keeps the identity, source-revision and parent-section checks',async()=>{
  const d=db(data);
  const batch=await read(d);

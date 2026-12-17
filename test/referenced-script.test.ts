@@ -1,8 +1,13 @@
 import {describe,it,expect} from 'vitest';
-import {referencedScript,scoringScriptEdit,editGuideRefs} from '../src/lib/referenced-script';
+import {referencedScript,scoringScriptEdit,editGuideRefs,openingCopyEdit} from '../src/lib/referenced-script';
 const series={role:'assistant',content:Array.from({length:10},(_,i)=>'## Script '+(i+1)+' — Title\n\n'+('First sentence. '.repeat(320))+'Idea '+(i+1)+'. That is the end.\n\n**Internal evidence note:** do not quote this.').join('\n\n')};
 
 describe('numbered draft edits',()=>{
+  it('keeps time and comparison requests on the full evidence path',()=>{
+    expect(openingCopyEdit('Make the opening warmer.')).toBe(true);
+    for(const text of ['Include timestamps','When did it start?','Use the call date','Compare all clips','Mention 8:30'])
+      expect(openingCopyEdit('Rewrite the opening. '+text)).toBe(false);
+  });
   it('carries the cited writing method and separates supporting guides on an explicit same-framework edit',()=>{
     const id='12345678-1234-1234-1234-123456789abc';
     const draft={role:'assistant',content:'## Script 2 — Edit\n\n### Spoken script\n\nTry it.\n\n### Production notes\n- **Framework:** ABC-999 ['+id+']\n- Method: XYZ-120 ['+id+']'};

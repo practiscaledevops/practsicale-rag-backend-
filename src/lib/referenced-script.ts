@@ -15,6 +15,10 @@ export function editGuideRefs(brief:string,draft:ReturnType<typeof referencedScr
 
 // Resolve the draft as copy only. Its source IDs are candidate pointers,
 // never proof or authority to retrieve a call.
+export function openingCopyEdit(task:string){
+ return /\b(?:opening|hook|first sentence|ending|cta)\b/i.test(task)
+  &&!/\b(?:dates?|tim(?:e|es|ing)|timestamp\w*|when|recording\w*|duration|early|late\w*|rank\w*|before|after|chronolog\w*|order|yesterday|today|month|week|day|minute\w*|hours?|compare|between|earliest|newest|as of|all|every|across)\b|\d{1,2}:\d{2}/i.test(task);
+}
 export function scoringScriptEdit(task:string,prior:readonly Turn[]){
  const cleaned=task.replace(/\b(?:same|original|previous)\s+(?:call\s+)?scoring\s+(?:section|source|reference|citation|evidence|report)\b/gi,'same reference');
  if(cleaned===task||!/\b(?:rewrite|revise|edit|polish|change|improve|shorten|make)\b/i.test(task))return null;
