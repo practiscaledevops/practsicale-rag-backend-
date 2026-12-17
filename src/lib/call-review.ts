@@ -1,3 +1,4 @@
+import {splitSourceBrief} from './source-brief';
 import {selectScoringDays} from '@/lib/connectors/scoring-days';
 import {preloadRecordingClocks} from '@/lib/connectors/recording-clock-cache';
 import {latestSnapshotEligible,latestRecordingSnapshot} from '@/lib/connectors/latest-recording-snapshot';
@@ -466,7 +467,8 @@ export function parseCallReviewFilter(
   // Normalize dashed / slashed word-dates ("24-sep-2026", "sep-24-2026") so the
   // month-name parsers below see spaces; digit-digit dates (9/22, 2026-09-24) are
   // left intact.
-  const q = normalizeCallReportQuery(query)
+  const q = normalizeCallReportQuery(splitSourceBrief(query).task)
+    .replace(/\b(?:in|using|use|with|match|imitate|follow)\s+(?:sir\s+)?[\p{L}-]+(?:\s+[\p{L}-]+)?['’]s\s+(?:tone|voice|style)\b/giu,' ')
     .trim()
     .replace(/(\d)[-/](?=[a-z])/gi, "$1 ")
     .replace(/([a-z])[-/](?=\d)/gi, "$1 ");

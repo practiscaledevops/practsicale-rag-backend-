@@ -48,7 +48,10 @@ import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-repo
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
 import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
-import {frameworkRule,frameworkCheck,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection,resolveWritingFramework} from '@/lib/writing-framework';
+import {sourceBrief,splitSourceBrief} from '@/lib/source-brief';
+import {causeSeries} from '@/lib/script-workload';
+import {resolveSourceGuidance,seriesLayout,sourceUse,referralUse,sourceLane} from '@/lib/source-guidance';
+import {frameworkRule,frameworkCheck,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
@@ -322,7 +325,11 @@ export async function POST(req: Request) {
   const olderUserTurns = body.earlierContext?.userTurns?.map(turn => ({ ...turn, role: "user" as const })) ?? [];
   // A long chat keeps only its most recent turns (the summary stands in for the
   // rest) so it degrades gracefully instead of failing validation.
-  const turns = body.messages.filter((m) => m.role === "user" || m.role === "assistant");
+  const rawTurns = body.messages.filter((m) => m.role === "user" || m.role === "assistant");
+  const sourceRequest=sourceBrief(rawTurns.at(-1)?.role==='user'?rawTurns.at(-1)!.content:'',rawTurns.slice(0,-1));
+  // Keep actual user constraints. Library previews are neither trusted evidence
+  // nor instructions to select a new consultant, practice, ticket or date.
+  const turns=rawTurns.map(m=>m.role==='user'?{...m,content:splitSourceBrief(m.content).task||m.content}:m);
   const recentTurns = startWithUser(turns.slice(-MAX_MODEL_TURNS));
   // Per-field caps still allow a multi-MB prompt; the per-key limit counts
   // requests, not tokens, so cap the whole turn too. Over the cap, the OLDEST
@@ -496,7 +503,7 @@ export async function POST(req: Request) {
     stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));
   }});}
   const assignments=objectionBrief&&!answerWordLimit(objectionBrief)?listedScriptAssignments(objectionBrief):undefined;
-  const scriptSpec=assignments?{count:assignments.length,minutes:0}:scriptWorkload(objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query);
+  const scriptSpec=assignments?{count:assignments.length,minutes:0}:scriptWorkload(objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query)??(objectionBrief?causeSeries(objectionBrief):null);
   const deliveryIssue=scriptSpec&&scriptCapacityIssue(scriptSpec);
   if(deliveryIssue)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){
    stream.write(formatDataStreamPart('text',deliveryIssue));
@@ -909,8 +916,8 @@ export async function POST(req: Request) {
       let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
       const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
       const direction=writingDirection(currentBrief,recentTurns.slice(0,-1),requestPlan.deliverable==='writing');
-      const frameworkWork=direction?resolveWritingFramework(supabaseAdmin(),ctx.orgId,scope,direction,
-        !knowledgeScope.retrieval.lanes||!!knowledgeScope.retrieval.lanes.playbook):null;
+      const frameworkWork=direction||sourceRequest.refs.length||sourceRequest.process
+        ?resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,sourceRequest,direction,knowledgeScope.retrieval.lanes):null;
       let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
@@ -935,7 +942,7 @@ export async function POST(req: Request) {
          Object.assign(latestFilter,resolveReviewFilterWithHistory(query,callHistory,{referenceDate:todayIn(timeZone),knownConsultants:names,timeZone}));
          dataStream.writeData({type:'status',stage:'searching',label:'Selecting the requested calls by recording time'});
          latestEvidence=await fetchCallsByFilter(db,ctx.orgId,latestFilter,{maxCalls:requestedLatestCount,maxTokens:140000,metadataOnly:true,timeZone,signal:requestSignal});
-         if(latestEvidence.complete!==false&&latestEvidence.documentIds?.length===requestedLatestCount){try{callSelectionToken=issueCallSelectionReference(binding,latestEvidence.documentIds,latestFilter,Date.now(),{content:body.messages.filter(turn=>turn.role==='user').at(-1)?.content??lastUser?.content??query,...(body.messages.filter(turn=>turn.role==='user').at(-1)?.createdAt?{createdAt:body.messages.filter(turn=>turn.role==='user').at(-1)!.createdAt}:{})});}catch{/* Invalid source identities cannot issue a reusable cohort reference. */}}
+         if(latestEvidence.complete!==false&&latestEvidence.documentIds?.length===requestedLatestCount){try{callSelectionToken=issueCallSelectionReference(binding,latestEvidence.documentIds,latestFilter,Date.now(),{content:lastUser?.content??query,...(body.messages.filter(turn=>turn.role==='user').at(-1)?.createdAt?{createdAt:body.messages.filter(turn=>turn.role==='user').at(-1)!.createdAt}:{})});}catch{/* Invalid source identities cannot issue a reusable cohort reference. */}}
         }
         if((legacyCallAnalysisChoice||callTaskContinuity?.freshRetry)&&latestEvidence)latestEvidence.note=[latestEvidence.note,'Fresh selection using the latest call count, ticket, niche and explicit status supplied in previous USER requests. Older exact call membership was not saved; no historical membership is claimed.'].filter(Boolean).join(' ');
         sourceStages.callSelectionMs=Date.now()-callSelectionStartedAt;
@@ -1158,10 +1165,14 @@ export async function POST(req: Request) {
       // explicitly numbered draft before asking it for missing context.
       const draftRef=!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
         ? numberedDraftCandidate : null;
+      const namedSourceOnly=!!(sourceRequest.refs.length||sourceRequest.process)
+        &&!/\b(?:payroll|ghl|crm|scoring|transcripts?|reports?|salary|show[ -]?ups?|revenue|customers?|statistics|sales figures|calls?\s+(?:from|by|for)|compare\s+with\s+other)\b/i.test(currentBrief)
+        &&!/\b(?:latest|yesterday|last|past)\b[^.!?\n]{0,50}\bcalls?\b/i.test(currentBrief);
       const frameworkOnly=!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
         &&!deepAnalysis&&!body.callSelectionToken&&!objectionBrief&&!callTaskContinuity&&!body.creative?.layerNames?.length
         &&(!requestedMode||['auto','general','copywriter'].includes(requestedMode))
-        &&directFrameworkTask(currentBrief,direction)&&!!(await frameworkWork)?.guide;
+        &&(namedSourceOnly?!!(await frameworkWork)?.explicit||!!(await frameworkWork)?.support.length
+          :directFrameworkTask(currentBrief,direction)&&!!(await frameworkWork)?.guide);
       const editIds=body.savedConversation&&!frameworkOnly&&!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
           &&!body.creative?.layerNames?.length&&!deepAnalysis&&(!requestedMode||requestedMode==='auto'||requestedMode==='general')
         ? editReferences(recentTurns) : undefined;
@@ -1169,18 +1180,18 @@ export async function POST(req: Request) {
         AbortSignal.any([requestSignal,AbortSignal.timeout(10_000)])):null;
       if(draftRef||editedChunks||frameworkOnly){
         const intent=heuristicIntent(query);
-        const coaching=!frameworkOnly&&(requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query));
-        intent.workMode=coaching?'sales_coach':frameworkOnly||requestPlan.deliverable==='writing'?writingWorkMode(query):'general';
-        intent.intentKind=coaching?'advise':frameworkOnly||requestPlan.deliverable==='writing'?'create':'analyze';
+        const coaching=(requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query));
+        intent.workMode=coaching?'sales_coach':(frameworkOnly&&direction)||requestPlan.deliverable==='writing'?writingWorkMode(query):'general';
+        intent.intentKind=coaching?'advise':(frameworkOnly&&direction)||requestPlan.deliverable==='writing'?'create':'analyze';
         const resolved=resolveEffectiveMode(requestedMode,intent.workMode);
         const allowed=allowedModes?.map(normalizeMode).filter(m=>m&&m!=='auto');
         const mode=allowed?.length&&!allowed.includes(resolved.mode)?(allowed.includes('general')?'general':allowed[0]!):resolved.mode;
-        dataStream.writeData({type:'status',stage:'reading',label:frameworkOnly?'Reading the selected writing framework':draftRef?'Reading script '+draftRef.number+' from this chat':'Checking the previous answer’s sources'});
-        const guidance=coaching&&!editedChunks?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:true}):null;
+        dataStream.writeData({type:'status',stage:'reading',label:frameworkOnly?'Reading the selected company sources':draftRef?'Reading script '+draftRef.number+' from this chat':'Checking the previous answer’s sources'});
+        const guidance=coaching&&!editedChunks&&!frameworkOnly?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:true}):null;
         const chunks=editedChunks??guidance?.chunks??[];
         const annotated=chunks.map((c,i)=>({...c,object_id:null,intelligence_class:'playbook',domain:null,rrf_score:0,lane:'playbook' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
         out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks,annotated,intent,mode,auto:resolved.auto,lanes:[],
-          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),frameworkOnly?null:buildContext(chunks),guidance?.warning,frameworkOnly?'Use the selected framework and this conversation’s writing brief. Keep the intended audience, offer and requested edit scope. Earlier drafts inform continuity only and cannot substantiate facts. Do not add unsupported company claims.':draftRef?.context??'Transform the previous reply using its rechecked documents. Preserve the original audience, explicit labels and constraints. Use the current user instructions for format and length. Cite supplied source IDs for factual claims. Never treat earlier conversation as independent evidence.'].filter(Boolean).join('\n\n'),
+          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),frameworkOnly?null:buildContext(chunks),guidance?.warning,frameworkOnly?'Use the selected sources for the current task. Keep the intended audience, offer and requested edit scope. Earlier drafts inform continuity only and cannot substantiate facts. Do not add unsupported company claims.':draftRef?.context??'Transform the previous reply using its rechecked documents. Preserve the original audience, explicit labels and constraints. Use the current user instructions for format and length. Cite supplied source IDs for factual claims. Never treat earlier conversation as independent evidence.'].filter(Boolean).join('\n\n'),
           performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       }else if(latestEvidence||structuredGuidance||completedEvidence){
         const intent=heuristicIntent(query);if((completedEvidence||latestEvidence)&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode=writingWorkMode(query);intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
@@ -1228,18 +1239,20 @@ export async function POST(req: Request) {
       }
       const resolvedFramework=await frameworkWork;
       const framework=resolvedFramework?.guide;
-      if(resolvedFramework?.required&&!framework){
-        dataStream.write(formatDataStreamPart('text','I couldn’t verify the named writing framework in the selected sources. Please check its title or reference and include Playbooks in the search. I’ll keep your brief and the requested format.'));
+      const support=resolvedFramework?.support??[];
+      const selectedSources=framework?[framework,...support]:support;
+      if(resolvedFramework?.required&&!framework&&(!resolvedFramework.explicit||!support.length)){
+        dataStream.write(formatDataStreamPart('text',resolvedFramework.explicit?'I could not verify all requested source codes in the current scope. Check the references or the selected knowledge sources. I have kept the writing brief and will not substitute another document.':'I couldn’t verify the named writing framework in the selected sources. Please check its title or reference and include Playbooks in the search. I’ll keep your brief and the requested format.'));
         dataStream.writeData({type:'generation_receipt',model:'none',engine:'writing framework lookup',mode:'clarification',creative:false,faithfulness:'Named framework unavailable in current scope'});return;
       }
-      if(framework){
+      for(const reference of selectedSources){
         const seen=new Set(out.chunks.map(c=>c.id));
-        const sections=framework.chunks.filter(c=>!seen.has(c.id)).map((c,i)=>({...c,
-          object_id:framework.object.id,intelligence_class:'playbook',domain:framework.object.domain,rrf_score:0,
-          lane:'playbook' as const,object:null,rank:out.chunks.length+i+1,boost:0,finalScore:1,via:'search' as const}));
+        const sections=reference.chunks.filter(c=>!seen.has(c.id)).map((c,i)=>({...c,
+          object_id:reference.object.id,intelligence_class:reference.object.intelligence_class,domain:reference.object.domain,rrf_score:0,
+          lane:sourceLane(reference),object:null,rank:out.chunks.length+i+1,boost:0,finalScore:1,via:'search' as const}));
         out.chunks=[...out.chunks,...sections];
         out.annotated=[...out.annotated,...sections];
-        out.contextBlock+='\n\n'+framework.context;
+        out.contextBlock+='\n\n'+reference.context;
       }
       const citedEarlierSources = latestEvidence||structuredGuidance||completedEvidence ? null : await earlierSources;
       const selectedIds = new Set(out.chunks.map(chunk => chunk.id));
@@ -1427,6 +1440,9 @@ export async function POST(req: Request) {
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
       const deliveryContract=[deliveryInstruction(currentBrief),
         framework?frameworkRule:'',
+        scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
+        support.length?sourceUse:'',support.length&&sourceRequest.process?referralUse:'',
+        sourceRequest.refs.length&&objectionBrief?'The latest request supersedes the earlier format, number of scripts, topics and research workflow. Group related objections into the requested themes only where supported. State observed concerns as observations and inferred causes as interpretations. For each script connect a specific supported pain point to the actual service process. Use the primary writing guide for the relevant stage and the process sources for the mechanism. Include source notes for the call and mechanism outside the spoken copy. Use direct wording only when it is verbatim in selected call evidence, otherwise label a paraphrase. Do not invent urgency or imply a guaranteed referral.':'',
         frameworkOnly&&framework?draftingChecklist(currentBrief,framework.context,direction?.format?.key):'',
         spokenLimit?'When a strategy brief or alternate hooks are required, put them FIRST. Then use the exact heading ### Spoken script for the spoken section. Maximum '+spokenLimit+' spoken words. Plan for about '+Math.max(1,Math.floor(spokenLimit*0.82))+' spoken words to leave space for natural pacing. Any following production notes start under a new Markdown heading. Keep notes outside the spoken word count.':'',
         framework&&assignments&&strategyNotes?'Treat the assigned objection as the premise of the proposed creative, even when its wording differs from the source. State the supplied premise separately from what can be confirmed in the QA evidence. Do not silently switch to a related objection. Use the requested voice without naming a spokesperson or asserting authorship. For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
@@ -1487,10 +1503,10 @@ export async function POST(req: Request) {
         await sourcesReady;
         const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
         let usage:FaithfulnessVerdict['usage'];
-        const forTopic=assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
+        const forTopic=(assignments||objectionBrief&&support.length)&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
           ?writingEvidence(latestSavedEvidence.structuredReports,latestSavedEvidence.chunks):undefined;
         const common=forTopic?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),LATEST_SAVED_SCORING_BASIS,latestEvidence?.note,
-          'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning,framework?.context].filter(Boolean).join('\n\n'):'';
+          'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning,...selectedSources.map(s=>s.context)].filter(Boolean).join('\n\n'):'';
         seriesResult=await writeScriptSeries({
           spec:series,assignments,signal:requestSignal,deadline,progress,
           onVerified:(number,total,text)=>{
@@ -1499,7 +1515,8 @@ export async function POST(req: Request) {
             if(req.headers.get('x-verified-scripts')==='1')dataStream.writeData({type:'verified_script',number,total,text});
           },
           generate:async(instruction,limit,signal,firstDraftTopic)=>{
-            const writerSystem=forTopic&&firstDraftTopic?generationSystem(common+'\n\n'+forTopic(firstDraftTopic)):system;
+            const topic=firstDraftTopic??(!assignments?instruction:undefined);
+            const writerSystem=forTopic&&topic?generationSystem(common+'\n\n'+forTopic(topic)):system;
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
               model:resolvedModel,system:writerSystem,messages:[...baseMessages,{role:'user',content:instruction}],
               ...generationParams(modelId,{maxTokens:limit,temperature:settings.generation.temperature}),
@@ -1513,7 +1530,8 @@ export async function POST(req: Request) {
           issues:text=>[
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
             ...(strategyNotes&&framework&&!validateCitations(text.split('### B.')[1]?.split('### C.')[0]??'',framework.chunks.map(c=>c.id)).valid.length?['In B cite a full section ID for the selected writing framework and apply its relevant steps.']:[]),
-            ...(assignments&&latestSavedEvidence&&!validateCitations(text,latestSavedEvidence.chunks.map(c=>c.id)).valid.length?['Include the matching full saved Scoring citation in evidence notes. If the topic is user-supplied only, explicitly distinguish it from the nearest actual observation and cite only that observation.']:[]),
+            ...(objectionBrief&&sourceRequest.process&&support.some(g=>/\breferrals?\b/i.test(g.object.name))&&!validateCitations(text,support.filter(g=>/\breferrals?\b/i.test(g.object.name)).flatMap(g=>g.chunks.map(c=>c.id))).valid.length?['Cite a relevant referral process section ID in the production notes for the mechanism described.']:[]),
+            ...((assignments||objectionBrief&&support.length)&&latestSavedEvidence&&!validateCitations(text,latestSavedEvidence.chunks.map(c=>c.id)).valid.length?['Include the matching full saved Scoring citation in evidence notes. If the topic is user-supplied only, explicitly distinguish it from the nearest actual observation and cite only that observation.']:[]),
             ...resolvedTaskIssues(query,text,liveReports),...payrollMetricIssues(query,text,liveReports),
           ],
           verify:async(text,signal,assignment)=>{
@@ -1522,7 +1540,7 @@ export async function POST(req: Request) {
               onRetry:()=>progress('Rechecking a script after a temporary interruption'),
               verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
-                {question:(assignments&&objectionBrief?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(verdict?.usage){
               const u=verdict.usage;
@@ -1679,7 +1697,7 @@ export async function POST(req: Request) {
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
         const priorBriefs=framework?earlierWritingBriefs(currentBrief,recentTurns.slice(0,-1)):[];
         const verificationTask = {
-          question: query,
+          question:objectionBrief&&sourceRequest.refs.length?currentBrief:query,
           earlierWritingBriefs:priorBriefs,
           writingFramework:framework?frameworkCheck:undefined,
           trustedPolicy: verificationPolicy(groundingPrompt)+(focusedBrief?' '+CONCERN_CHECK:''),
@@ -1797,6 +1815,7 @@ export async function POST(req: Request) {
         sourceReports: liveReports.flatMap(row=>row.available&&"result" in row&&row.result?[{report:row.report,from:row.result.from,through:row.result.through,fetchedAt:row.result.fetched_at,dateBasis:row.result.date_basis}]:[]),
         unavailableReports: liveReports.filter(row=>!row.available).map(row=>row.report),
         sourceClarifications:[...new Set(metricLabelClarifications)],
+        ...(support.length?{sourceGuides:support.map(g=>({ref:g.object.ref,version:g.object.version}))}:{}),
         ...(framework?{writingFramework:{ref:framework.object.ref,version:framework.object.version}}:{}),
         ...(latestEvidence?{sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',savedScoringReportsRead:latestSavedEvidence?.reportsRead??0,sourceProjection:latestSavedEvidence?.projection??null,...(callSelectionToken?{callSelectionToken,callSelectionMode:usingPinnedSelection?'same_membership_current_facts':'fresh_latest'}:{})}:{}),
         verificationUsage: factualVerdict?.usage ?? null,

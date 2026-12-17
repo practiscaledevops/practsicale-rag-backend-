@@ -27,6 +27,18 @@ export function scriptWorkload(request:string,allowUntimed=true):ScriptSpec|null
   return count*minutes>=8?{count,minutes}:null;
 }
 
+// For an objection rewrite the user can specify the agenda size instead of
+// repeating it in front of "scripts". Explicit script counts take precedence.
+export function causeSeries(brief:string):ScriptSpec|null{
+ const task=digitize(brief.toLowerCase().replace(/[‐‑–—-]/g,' '));
+ if(!/\bscripts\b/.test(task)||/\b(?:one|1|single|only|combined|total|minutes?|seconds?|mins?|words?|hours?|each of the scripts)\b/.test(task)
+    ||/\b\d+\s+(?:\w+\s+){0,4}scripts?\b/.test(task))return null;
+ const matches=[...task.matchAll(/\bscripts\s+(?:based on|around|addressing|covering|for|about)\s+(?:the\s+)?(\d+)\s+(?:(?:main|key|primary|top|distinct|major)\s+)?(?:root causes|objections|concerns|pain points)\b/g)];
+ if(matches.length!==1)return null;
+ const count=Number(matches[0][1]);
+ return Number.isSafeInteger(count)&&count>=2?{count,minutes:0}:null;
+}
+
 export function timedScriptSeries(request:string){return scriptWorkload(request,false);}
 
 /** Estimate serialized delivery size before reserving provider work. The

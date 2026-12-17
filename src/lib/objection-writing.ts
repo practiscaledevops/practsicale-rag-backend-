@@ -1,14 +1,21 @@
+import {splitSourceBrief} from './source-brief';
+
 /** A drafting instruction can contain sample hooks, dates, voices and audience
  * descriptions. They are not filters on the previous evidence set. Only handle
  * references to existing findings, never a newly requested source selection. */
 export function isObjectionBrief(text:string){
+ text=splitSourceBrief(text).task;
+ // Rewriting the previous scripts from identified findings is a transformation.
+ // Keep the vetoes below for an actual new date, consultant or source request.
+ const rewrite=/\b(?:rewrite|rework|adapt|revise|redo|edit|improve)\s+(?:these|those|the previous|the same|my previous|the above)\s+(?:video |vsl )?scripts?\b/i.test(text);
+ if(rewrite)text=text.replace(/\b(?:identified|found|observed|extracted)\s+(?:in|from|on)\s+(?:our|the|these|those|previous)\s+(?:not[ -]closed|unclosed|lost)\s+calls?\b/gi,'identified previously');
  if(!/\b(?:objections?|concerns?|pain[ -]?points?|blockers?)\b/i.test(text)
    ||!/\b(?:vsls?|scripts?|video sales letters?)\b/i.test(text)
-   ||!/\b(?:turn|convert|transform|write|draft|create|generate|develop|produce|adapt|make|prepare)\b/i.test(text))return false;
+   ||!rewrite&&!/\b(?:turn|convert|transform|write|draft|create|generate|develop|produce|adapt|make|prepare)\b/i.test(text))return false;
  if(!/\b(?:already|existing|previous|previously|above|those|these|provided|supplied|from (?:that|this|the) (?:answer|analysis|list))\b/i.test(text))return false;
  // An affirmative change to the evidence set always takes the normal route.
  if(/\b(?:payroll|ghl|crm|refresh|reselect|instead use|different (?:source|calls?|consultant)|(?:latest|newest|last|recent|next|today'?s?|yesterday'?s?)\s+(?:[\w-]+\s+){0,5}(?:calls?|records?|weeks?|months?|days?)|calls?\s+(?:by|from|for|on|in|with|during)\s+(?!our call scoring|the call scoring)|(?:new|other|closed|lost|not closed|high.ticket|low.ticket)\s+calls?|(?:use|select|filter|only)\s+(?:the\s+)?(?:consultant|closer|team)\b|(?:\w+['’]s)\s+calls?|(?:transcript|recording)\s+audit|20\d\d-\d\d-\d\d)\b/i.test(text))return false;
- return /\b(?:already|previously)\b[^.!?\n]{0,125}\b(?:objections?|insights?|research|analysis|completed|available|extracted|findings?)\b|\b(?:these|those|above|previous|existing|supplied|provided|following)\s+(?:client |buyer |prospect |sales |call )?(?:objections?|concerns?|pain[ -]?points?|blockers?)\b|(?:^|\n)\s*\**(?:objections|concerns|pain points)\**:\s*\n/i.test(text);
+ return rewrite||/\b(?:already|previously)\b[^.!?\n]{0,125}\b(?:objections?|insights?|research|analysis|completed|available|extracted|findings?)\b|\b(?:these|those|above|previous|existing|supplied|provided|following)\s+(?:client |buyer |prospect |sales |call )?(?:objections?|concerns?|pain[ -]?points?|blockers?)\b|(?:^|\n)\s*\**(?:objections|concerns|pain points)\**:\s*\n/i.test(text);
 }
 
 type Turn={role:string;content:string};
