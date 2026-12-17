@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {outlineScripts,objectionScope} from '@/lib/concern-follow-up';
+import {outlineScripts,objectionScope,clipPractice} from '@/lib/concern-follow-up';
 const ids=[0,1].map(i=>'00000000-0000-0000-0000-00000000000'+i);
 const reports=[{callId:'c',reportId:'r',metadata:{},selectedCall:{date:'2026-12-15'},sections:ids.map(id=>({id,heading:'Root cause'}))}];
 const chunks=ids.map(id=>({id,document_id:'r',source_type:'call_score' as const,content:'Some evidence'}));
@@ -12,6 +12,13 @@ it('builds a current signed-report outline only when the whole previous list can
  expect(outlineScripts(brief,[{...list,role:'user'}],reports,chunks)).toBeUndefined();
  for(const edit of ['Only the first two','three variations','2 minutes each','combine these','Top concerns','focus on funding'])
    expect(outlineScripts(brief+' '+edit,[list],reports,chunks)).toBeUndefined();
+});
+it('uses the current signed practice, never a niche mentioned as a style reference',()=>{
+ expect(clipPractice('Write scripts on these concerns of NEMT unclosed calls, like you wrote for Home Care.','NEMT')).toBe('NEMT');
+ expect(clipPractice(brief,'Home Care')).toBe('Home Care');
+ expect(clipPractice(brief)).toBeUndefined();
+ expect(clipPractice(brief,'Home Health')).toBeUndefined();
+ expect(clipPractice(brief+' Use only call notes.','NEMT')).toBeUndefined();
 });
 it('preserves full and explicitly specified frameworks',()=>{
  expect(objectionScope(brief,false)).toContain('worked example');

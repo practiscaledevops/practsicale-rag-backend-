@@ -1,5 +1,13 @@
 import {citedConcernTopics} from './script-evidence';
 
+// Resolve process support from the signed, reauthorized cohort. A style
+// comparison such as "like you wrote for Home Care" must not change it.
+export function clipPractice(brief:string,practice?:string){
+ if(!practice||!['NEMT','Home Care'].includes(practice)||!objectionScope(brief,false))return;
+ if(/\b(?:only|solely|exclusively|without|ignore|skip|avoid|exclude|do not use|don['’]t use|no (?:other|extra|additional|external)|compare|comparison)\b/i.test(brief))return;
+ return practice;
+}
+
 // The prior outline sets the agenda, never the factual claims. Only a bounded,
 // fully mapped list from the immediate answer may fan out implicit work.
 export function outlineScripts(brief:string,history:Parameters<typeof citedConcernTopics>[2],reports:Parameters<typeof citedConcernTopics>[3],chunks:Parameters<typeof citedConcernTopics>[4]){

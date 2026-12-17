@@ -41,7 +41,7 @@ import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} 
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
 import {fillScriptTiming} from '@/lib/script-series';
-import {outlineScripts,objectionScope} from '@/lib/concern-follow-up';
+import {outlineScripts,objectionScope,clipPractice} from '@/lib/concern-follow-up';
 import {agendaEvidence,citedConcernTopics,concernPackets,objectionDirection,writingEvidence} from '@/lib/script-evidence';
 import {listedScriptAssignments} from '@/lib/assigned-scripts';
 import {priorObjectionBrief,objectionDelivery,OBJECTION_TASK} from '@/lib/objection-writing';
@@ -934,6 +934,7 @@ export async function POST(req: Request) {
       let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
       const frameworkWork=earlyGuide??(titleRequest||trainingRequest||direction||sourceRequest.refs.length||sourceRequest.process?readGuide():null);
       frameworkWork?.catch(()=>{});
+      let clipGuides:Awaited<ReturnType<typeof resolveSourceGuidance>>['support']=[];
       let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
         if(!gates.callReview||!callReviewInScope(scope)||knowledgeScope.retrieval.callReview==='off'){
@@ -974,7 +975,13 @@ export async function POST(req: Request) {
           dataStream.write(formatDataStreamPart('text','The selected calls were identified, but their complete linked Scoring identities are unavailable. No raw transcript or older report was substituted.'));return;
         }
         const callGuidanceStartedAt=Date.now();
-        const guidanceWork=abortableModelWork(taskGuidance(ctx.orgId,query,scope,{shortAdvisory:requestPlan.deliverable==='coaching'&&(answerWordLimit(lastUser?.content??query)??Infinity)<=300}),AbortSignal.any([requestSignal,AbortSignal.timeout(10000)]))
+        const niche=pinned&&objectionBrief&&!sourceRequest.process&&!sourceRequest.refs.length&&!titleRequest&&!trainingRequest&&!direction?.title&&!direction?.ref
+          ?clipPractice(objectionBrief,pinned.filter.practiceType):undefined;
+        const guidanceWork=abortableModelWork(niche?resolveSourceGuidance(db,ctx.orgId,scope,{...sourceBrief(niche),process:true},null,knowledgeScope.retrieval.lanes)
+          .then(result=>{
+            clipGuides=result.support;
+            return {chunks:[],warning:clipGuides.length?undefined:'No matching process guide was available for this selection. Use only supported buyer evidence and clearly hypothetical suggestions.'};
+          }):taskGuidance(ctx.orgId,query,scope,{shortAdvisory:requestPlan.deliverable==='coaching'&&(answerWordLimit(lastUser?.content??query)??Infinity)<=300}),AbortSignal.any([requestSignal,AbortSignal.timeout(10000)]))
           .catch(()=>({chunks:[],warning:'Company guidance lookup is temporarily unavailable. Selected call evidence remains available; do not claim playbooks were checked.'}))
           .finally(()=>{sourceStages.callGuidanceMs=Date.now()-callGuidanceStartedAt;});
         try{
@@ -1263,7 +1270,7 @@ export async function POST(req: Request) {
       }
       const resolvedFramework=await frameworkWork;
       const framework=resolvedFramework?.guide;
-      const support=resolvedFramework?.support??[];
+      const support=clipGuides.length&&!resolvedFramework?.support.length?clipGuides:resolvedFramework?.support??[];
       const selectedSources=framework?[framework,...support]:support;
       if(resolvedFramework?.required&&!framework&&(!resolvedFramework.explicit||!support.length)){
         dataStream.write(formatDataStreamPart('text',clarificationWithOptions(sourceProblem+(sourceRequest.direct.length===1&&sourceRequest.refs.length===1?' Send the corrected source code to reuse your brief, or retry after checking the search scope.':' You can retry this brief after checking the source selection or tell me which sources to use.'),[sourceRetry,sourceRequest.direct.length===1&&sourceRequest.refs.length===1?'[input] Corrected source code':'[input] Revised request and sources'])));
@@ -1479,6 +1486,7 @@ export async function POST(req: Request) {
       const clipScope=objectionBrief?objectionScope(objectionBrief,!!(sourceRequest.refs.length||trainingRequest||titleRequest||direction?.ref||direction?.title||resolvedFramework?.explicit)):'';
       const application=creative?[
         clipScope,
+        clipGuides.length?'Use the supplied niche guide for process facts, with its section ID in the notes. Demonstrate a relevant step where it addresses the concern. Do not force a referral pitch onto unrelated concerns. Earlier examples from another industry are style references only.':'',
         teaching.length?'Use an applicable sales technique from the requested training in the actual copy. Demonstrate it with a concrete question or action. Cite the matching training passage outside the spoken text when notes are allowed. A source label alone is insufficient.':'',
         methods.length&&(sourceRequest.process||methods.some(g=>requestedCodes.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
       ].filter(Boolean).join(' '):'';
