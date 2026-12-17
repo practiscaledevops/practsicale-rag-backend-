@@ -133,6 +133,8 @@ import { payrollAccess, readPayrollClosings, renderPayrollClosings } from "@/lib
 
 import { createDataStreamResponse, streamText, generateText, convertToCoreMessages, formatDataStreamPart } from "ai";
 import { randomUUID } from "node:crypto";
+import {frameworkGrounding,noveltyHints} from '@/lib/framework-writing';
+import {shortEdit} from '@/lib/source-brief';
 import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
 import { conversationWork, DRAFT_POLICY, GENERAL_WORK } from '@/lib/conversation-work';
 import { creativeContextSchema, creativeInstruction, isCreativeRequest, wordingOverlap, prepareCreativeContext } from "@/lib/creative-quality";
@@ -1450,7 +1452,9 @@ export async function POST(req: Request) {
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
       const resolvedTask=resolvedGenerationTask(currentBrief,objectionBrief??query);
       const seed = randomUUID();
-      const generationGrounding = advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
+      const focusedWriting=frameworkOnly&&!!(direction||creative||sourceRequest.prior&&shortEdit(currentBrief))&&selectedSources.length===1
+        &&selectedSources[0].object.intelligence_class==='playbook'&&!reopened.length&&!hasLiveReports&&!performanceBlock&&!recalledScope&&!scriptSpec&&!objectionBrief;
+      const generationGrounding = focusedWriting?frameworkGrounding(groundingPrompt):advisoryGrounding(groundingPrompt,!!structuredGuidance && !hasAttachments && !deepAnalysis);
       const conciseThemes=latestSavedEvidence&&requestPlan.deliverable==='analysis'&&!deepAnalysis&&!wordLimit&&
         /\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(query)&&
         !/\b(?:detailed|full|per.call|comprehensive|individually|each|every|all|complete|audit|exhaustive|table|breakdown|quotes?|examples?)\b/i.test(lastUser?.content??query);
@@ -1470,7 +1474,7 @@ export async function POST(req: Request) {
       ].filter(Boolean).join(' '):'';
       const methodRule=titleRequest&&selectedSources.length?'Apply the named method to the requested deliverable. Translate its relevant steps into concrete actions or copy. Preserve the structure on edits and keep citations outside public copy unless requested. Distinguish proposed examples from source facts.':'';
       const guideCheck=[methodRule,framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
-      const deliveryContract=[methodRule,application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
+      const deliveryContract=[methodRule,focusedWriting&&shortEdit(currentBrief)?'Change only the requested aspect of the most recent draft. Retain its original requested length unless the edit changes length. Keep the same supporting playbook section if it still supports the edit.':'',application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
         framework?frameworkRule:'',
         framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
@@ -1482,13 +1486,14 @@ export async function POST(req: Request) {
         spokenLimit?'When a strategy brief or alternate hooks are required, put them FIRST. Then use the exact heading ### Spoken script for the spoken section. Maximum '+spokenLimit+' spoken words. Plan for about '+Math.max(1,Math.floor(spokenLimit*0.82))+' spoken words to leave space for natural pacing. Any following production notes start under a new Markdown heading. Keep notes outside the spoken word count.':'',
         framework&&assignments&&strategyNotes?'Treat the assigned objection as the premise of the proposed creative, even when its wording differs from the source. State the supplied premise separately from what can be confirmed in the QA evidence. Do not silently switch to a related objection. Use the requested voice without naming a spokesperson or asserting authorship. For every script in this assignment, in B identify the selected company framework and applicable stage, explain how it shapes this script and cite its full indexed section ID in brackets. Put any alternative hooks in B, proof placement and timing in D, success measure and checks in E. Keep C clean, spoken and self-contained.':'',
         editedChunks&&!framework&&!/\b(?:only (?:the )?(?:copy|hook|script|text)|without citations?|no citations?)\b/i.test(currentBrief)?'Retain a relevant full source ID in brackets after the edit, outside the quoted text. Include it in the requested word limit.':'',objectionBrief?objectionDelivery(objectionBrief,!!assignments):'',focusedBrief?CONCERN_FORMAT:conciseThemes?'For this thematic question, read every selected report and consolidate related concerns into distinct, actionable themes. Lead with the finding. Use a short bullet per theme with a concrete detail and the supporting citation next to it. Give two examples from different calls for each recurring theme, one citation for an individual observation. Avoid repeating citations or listing every supporting ID. Use the unique eight-hex prefix of each chunk ID in brackets for citations, or the full ID if ambiguous. Aim for 110–155 words unless more are needed for accuracy, qualifiers or requested detail. State source, scope and material limitations once. Do not infer rank, cause or buyer beliefs. Skip unsolicited coaching and individual call summaries.':''].filter(Boolean).join('\n');
+      const styleContext=prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history);
       const generationSystem = (evidence:string) => assembleGenerationSystemPrompt({
         grounding:generationGrounding,responseGuidance:RESPONSE_GUIDANCE,
         mode:modeBlock,output:outputBlock,deepAnalysis:deepAnalysis?DEEP_ANALYSIS_INSTRUCTION:'',
         reasoningOrder:out.fallback?'':REASONING_ORDER_INSTRUCTION,
         delivery:deliveryContract,length:lengthInstruction,
         requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:objectionBrief?query:resolvedTask.latestRequest,resolvedRequest:objectionBrief?query:resolvedTask.resolvedRequest}),
-        creative:creative?creativeInstruction(prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history),seed):'',
+        creative:creative?creativeInstruction(focusedWriting?noveltyHints(styleContext,currentBrief):styleContext,seed):'',
         directives,attachments:hasAttachments?attachmentBlock:'',
         context:evidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext+originalBrief,
       });
@@ -1757,12 +1762,12 @@ export async function POST(req: Request) {
         const documentLookup = effectiveMode === "general" && !synthesis && !creative && !deepAnalysis &&
           !hasAttachments && !directives && !livePlan && !out.callReview && !performanceBlock && !recalledScope &&
           chunks.length > 0 && chunks.every(chunk => chunk.source_type === "document");
-        const priorBriefs=framework?earlierWritingBriefs(currentBrief,recentTurns.slice(0,-1)):[];
+        const priorBriefs=focusedWriting&&sourceRequest.prior&&shortEdit(currentBrief)?[sourceRequest.prior]:(framework||focusedWriting)?earlierWritingBriefs(currentBrief,recentTurns.slice(0,-1)):[];
         const verificationTask = {
           question:objectionBrief||framework&&selectedEdit?currentBrief:query,
           earlierWritingBriefs:priorBriefs,
           writingFramework:guideCheck,
-          trustedPolicy: [verificationPolicy(groundingPrompt),focusedBrief?CONCERN_CHECK:'',generalWork?GENERAL_WORK:'',conversation.draft?DRAFT_POLICY:''].filter(Boolean).join('\n'),
+          trustedPolicy: [verificationPolicy(focusedWriting?generationGrounding:groundingPrompt),focusedBrief?CONCERN_CHECK:'',generalWork?GENERAL_WORK:'',conversation.draft?DRAFT_POLICY:''].filter(Boolean).join('\n'),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
         let fp: string | undefined;let verificationAvailabilityRetries=0;
@@ -1850,7 +1855,7 @@ export async function POST(req: Request) {
       if(completedEvidence)writeAnswerText(completedResearchMarker(completedEvidence.fullSavedResearchJobId));
       const timing = {
         accessMs, backendSetupMs, generationRetries, sourceStages, promptChars: system.length, evidenceChars: context.length + performanceSection.length,
-        frameworkOnly, documentEdit:!!editedChunks, compactAdvisoryPolicy: generationGrounding !== groundingPrompt, groupedCallSections:!!focusedBrief, answerRevised:revised,
+        frameworkOnly, focusedWriting, documentEdit:!!editedChunks, compactAdvisoryPolicy: generationGrounding !== groundingPrompt, groupedCallSections:!!focusedBrief, answerRevised:revised,
         retrievalMs,
         citationMetadataMs,
         generationMs,

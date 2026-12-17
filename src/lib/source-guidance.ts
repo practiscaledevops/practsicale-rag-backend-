@@ -4,7 +4,7 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 import type {ScopeFilters} from './auth/scope';
 import type {KnowledgeScopeRetrieval} from './knowledge-scopes';
 import {eligibleKnowledge,evidenceLabel} from './knowledge-evidence';
-import {loadIndexedRefs,type IndexedGuide} from './title-playbook';
+import {indexedMethod,loadIndexedRefs,type IndexedGuide} from './title-playbook';
 import {resolveWritingFramework,writingDirection} from './writing-framework';
 import {sourceBrief} from './source-brief';
 import {inFlightRead} from './connectors/inflight-read';
@@ -124,14 +124,16 @@ export async function resolveSourceGuidance(db:SupabaseClient,org:string,scope:S
  const author=namedClass(plan.task)??(!plan.direct.length?namedClass(plan.prior):undefined);
  const missing={...empty,required:true,explicit:true};
  const title=author||plan.refs.length?null:catalogHint(plan.task)??catalogHint(plan.prior);
- const chosen=title&&allowed&&classes.includes('playbook')?await catalogSource(db,org,title):null;
+ const eligibleTitle=allowed&&classes.includes('playbook')?title:null;
+ const indexed=eligibleTitle?await indexedMethod(db,org,scope,eligibleTitle):null;
+ const chosen=indexed?.object??(eligibleTitle?await catalogSource(db,org,eligibleTitle):null);
  if(plan.refs.length||author||chosen){
   if(!allowed)return missing;
   const training=author&&classes.includes('playbook')?await classRefs(db,org,author):[];
   if(author&&!training.length)return missing;
   // When exact codes already identify parts of this course, respect that subset.
   const refs=author&&!plan.refs.some(ref=>training.includes(ref))?[...new Set([...plan.refs,...training])]:chosen?[chosen.ref]:plan.refs;
-  const docs=await loadIndexedRefs(db,org,refs,scope,classes);
+  const docs=indexed?[indexed]:await loadIndexedRefs(db,org,refs,scope,classes);
   if(!docs.length||chosen&&!docs.some(g=>g.object.id===chosen.id&&g.object.version===chosen.version))return missing;
   // A writing framework and a process playbook answer different questions.
   // An explicit, exclusive source restriction always wins.
