@@ -1506,10 +1506,13 @@ export async function POST(req: Request) {
         await sourcesReady;
         const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
         let usage:FaithfulnessVerdict['usage'];
-        const focusedReports=objectionBrief&&!assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments&&!directives&&causeSeries(objectionBrief)
+        const focusedReports=objectionBrief&&!assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments&&causeSeries(objectionBrief)
           ?latestSavedEvidence:undefined;
         const citedTopics=focusedReports?citedConcernTopics(currentBrief,series.count,messages.slice(0,-1),focusedReports.structuredReports,focusedReports.chunks):undefined;
-        const agenda=focusedReports&&!citedTopics?agendaEvidence(focusedReports.structuredReports,focusedReports.chunks):undefined;
+        // Chat always supplies workspace policy. Cited outlines skip the
+        // planner only. generationSystem still applies every directive to
+        // each writer. Keep the full planner if it must interpret directives.
+        const agenda=focusedReports&&!citedTopics&&!directives?agendaEvidence(focusedReports.structuredReports,focusedReports.chunks):undefined;
         const forTopic=(assignments||objectionBrief&&support.length)&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
           ?writingEvidence(latestSavedEvidence.structuredReports,latestSavedEvidence.chunks):undefined;
         const common=forTopic?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),LATEST_SAVED_SCORING_BASIS,latestEvidence?.note,
