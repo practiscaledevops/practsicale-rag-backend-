@@ -132,7 +132,12 @@ export function rankFramework(d:Direction,rows:Candidate[]){
   const namedAuthor=/^([a-z]{4,}) (vsl|video sales letter)\b/.exec(title)?.[1];
   const namesMethod=namedAuthor&&brief.includes(' '+namedAuthor+' ')&&namedAuthor!=='practiscale';
   const founderMatch=/\bfounder led\b/.test(meta)&&/\b(?:founder|afra)\b/.test(brief);
-  const score=(exact?100:0)+(namesMethod||stageMatch?25:0)+(founderMatch?18:0)+(branded?12:0)+Math.min(2,overlap.size)*4+(/\b(?:strategy|framework)\b/.test(meta)?3:0)+(row.priority==='core'?3:row.priority==='strong'?2:0)+(row.internal_validation==='validated'?2:0);
+  // "Our email strategy and framework" can identify a complete branded
+  // title with an ampersand. Never rank a partial substring as a title.
+  const shortTitle=title.replace(/^practiscale /,'');
+  const requestedTitle=branded&&shortTitle.split(' ').length>=3
+    &&(' '+words(d.brief.replace(/\band\b/gi,' '))+' ').includes(' '+shortTitle.replace(/\s+and\s+/g,' ')+' ');
+  const score=(exact?100:requestedTitle?15:0)+(namesMethod||stageMatch?25:0)+(founderMatch?18:0)+(branded?12:0)+Math.min(2,overlap.size)*4+(/\b(?:strategy|framework)\b/.test(meta)?3:0)+(row.priority==='core'?3:row.priority==='strong'?2:0)+(row.internal_validation==='validated'?2:0);
   return [{row,score}];
  }).sort((a,b)=>b.score-a.score);
  return candidates[0]&&candidates[0].score!==candidates[1]?.score?candidates[0].row:null;

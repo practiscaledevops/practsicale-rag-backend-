@@ -1,11 +1,21 @@
 import {resolvePayrollScopeFollowup,resolvePayrollScopeChoice,payrollScopeNonNames} from './payroll-scope-followup';
 import {routingIntentText} from '@/lib/routing-intent';
-import {resolveCallClarificationReply} from '@/lib/request-plan';
+import {latestCallCount,resolveCallClarificationReply} from '@/lib/request-plan';
 import {payrollPersonHint} from './payroll-person';
 import { needsSynthesis } from '@/lib/response-guidance';
 /** Resolve narrow drill-down follow-ups from user turns only. Never use assistant prose as evidence. */
 function hasNamedTeam(query:string){return /\bteam\s+(?!(?:leader|lead|manager|members?|performance|performs?|performed|period|figures?|denominator|and|or|with|without|that|this|its|our)\b)[a-z]+/i.test(query);}
 function inheritScope(query:string,prior:string){
+ // A fresh call cohort cannot be parsed from concatenated old and new
+ // filters. Inherit the requested analysis topic, never old roster values.
+ if(latestCallCount(query)!==undefined&&!/\b(?:same (?:period|team|consultant|person)|payroll|earnings?|salary|show[ -]?rate|ghl)\b/i.test(query)){
+  if(/\bsame (?:analysis|breakdown|review)\b/i.test(query)){
+   const previous=prior.split('\nFollow-up requested: ').reverse().find(q=>latestCallCount(q)!==undefined);
+   if(previous&&/\b(?:concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(previous))
+    return query.replace(/\b(?:the )?same (?:analysis|breakdown|review)\b/i,'an analysis of client concerns and pain points');
+  }
+  return query;
+ }
  const scoped=resolvePayrollScopeFollowup(query,prior);
  if(scoped)return scoped.query??query;
  const correction=query.toLowerCase().replace(/[?.!,’']/g,' ').trim().split(/\s+/);

@@ -474,6 +474,8 @@ export function parseCallReviewFilter(
   const date = range ? undefined : resolveDate(q, ref);
   const {practiceType, ticketCategory, people} = callDimensions(q);
   const statuses = new Set<NonNullable<CallReviewFilter["crmStatus"]>>();
+  // Explicit status phrases only. "Concerns for not closing" describes a topic.
+  if(/\bunclosed\s+(?:sales\s+)?calls?\b|\bcalls?\s+(?:(?:that|which|who)\s+)?(?:did(?:\s+not|n['’]t)\s+close|(?:are|were|remain)\s+unclosed)\b/i.test(q))statuses.add('not_closed');
   if (/\bnot[-\s]*closed\b/i.test(q)) statuses.add("not_closed");
   if (/\bpending\b/i.test(q)) statuses.add("pending");
   if (/\bdisqualified\b/i.test(q)) statuses.add("disqualified");
