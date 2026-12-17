@@ -6,7 +6,7 @@ type Turn = { role: string; content: string };
 const edit = /\b(?:rewrite|revise|edit|polish|translate|shorten|expand|rephrase|turn (?:that|it|this)|make (?:that|it|this)|same|previous|above|the (?:first|second|third|fourth|last|next)|option\s*#?\d+|isi|isko|usko|dobara|dusra|doosra|likho|likh do|banao|kero|karo)\b/i;
 const creation = /\b(?:brainstorm|ideate|invent|fictional|imagine|role[ -]?play|hypothetical|creative ideas|suggest (?:some |a few )?(?:ideas|names)|write|compose|draft|design|create|generate|slogans?|captions?|poems?|taglines?|hooks?|storyboards?|headlines?|carousels?|ctas?|pitch ideas|icebreakers?|kahani|ideas do|likho|likh do|banao)\b/i;
 const advice=/^(?:(?:please|can you|could you)\s+)?(?:how (?:can|should|do|would) (?:i|you)|help me (?:plan|prepare|improve|practice|brainstorm)|give me (?:some |a few |\d+ )?(?:tips|ideas|ways|examples|suggestions)|what are (?:some |a few )?(?:good |creative )?(?:ways|ideas|tips|examples))\b/i;
-const records = /\b(?:practi[ -]?scale|our|my (?:team|clients?|company|records?|data)|we|policy|policies|payments?|account|income|medical|legal|tax|rates?|salary|files?|upload(?:ed)?|material|procedures?|sops?|handbook|process videos?|afra|clients? (?:said|say)|yesterday|today|past|last (?:week|month|year)|payroll|pricing|prices?|case studies|case study|results?|evidence|metrics?|numbers?|facts?|research|training|knowledge base|polic(?:y|ies)|ghl|crm|scoring|scorecards?|transcripts?|calls?|playbooks?|frameworks?|database|company|documents?|sources?|recordings?|reports?|revenue|earnings?|closings?|appointments?|setters?|consultants?|verified|cite|actual|latest|real|current|statistics|client quotes?|hamar[aeiy]|hamr[ay]|[a-z]{2,8}-\d{3,6})\b/i;
+const records = /\b(?:practi[ -]?scale|our|my (?:team|clients?|company|records?|data)|we|payments?|account|income|medical|legal|tax|rates?|salary|files?|upload(?:ed)?|material|procedures?|sops?|handbook|process videos?|afra|clients? (?:said|say)|yesterday|today|past|last (?:week|month|year)|payroll|pricing|prices?|case studies|case study|results?|evidence|metrics?|numbers?|facts?|research|training|knowledge base|polic(?:y|ies)|ghl|crm|scoring|scorecards?|transcripts?|calls?|playbooks?|frameworks?|database|company|documents?|sources?|recordings?|reports?|revenue|earnings?|closings?|appointments?|setters?|consultants?|verified|cite|actual|latest|real|current|statistics|client quotes?|hamar[aeiy]|hamr[ay]|[a-z]{2,8}-\d{3,6})\b/i;
 const citation = /\[(?:[0-9a-f]{8}(?:-[0-9a-f-]{27})?|completed research job:)/i;
 
 export function conversationWork(task:string, history:readonly Turn[]) {
@@ -18,8 +18,12 @@ export function conversationWork(task:string, history:readonly Turn[]) {
   const hasDraft = last?.role==='assistant' && !!last.content.trim();
   const priorCreative = turns.some(t=>t.role==='user'&&(creation.test(t.content)||advice.test(t.content)));
   const writing = creative || (follow && hasDraft && priorCreative);
+  // Pronouns in generated ad copy (e.g. “our oven”) do not request
+  // company evidence. User constraints, citations and factual markers still do.
+  const sourceHistory = turns.some(t=>citation.test(t.content)||records.test(
+    t.role==='assistant'&&priorCreative?t.content.replace(/\b(?:our|we|hamar[aeiy]|hamr[ay])\b/gi,''):t.content));
   const general = writing && !records.test(task) && !citation.test(task)
-    && (!follow || !turns.some(t=>citation.test(t.content)||records.test(t.content)));
+    && (!follow || !sourceHistory);
   const useDraft = hasDraft && (follow || (creative && priorCreative && /\b(?:another|those|these|them|next|more like|version|similar|in that style)\b/i.test(task)));
   const draft = useDraft ? JSON.stringify(turns.slice(-4).map(t=>({role:t.role,content:t.content.slice(0,4000)}))) : '';
   return { general, draft };

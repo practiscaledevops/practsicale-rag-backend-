@@ -44,6 +44,11 @@ describe('Use the existing catalog across domains',()=>{
   expect(conversationWork(q,[]).general).toBe(true);
   expect(conversationWork('Warmer, please',h)).toMatchObject({general:true,draft:expect.stringContaining('Crust and crumb')});
   expect(conversationWork('Give me three hooks for a pottery class',h).draft).toBe('');
+  const translated=(q:string,a:string)=>conversationWork('Ab isko Roman Urdu mein likho',[user(q),assistant(a)]).general;
+  expect(translated(q,'Sweet dreams, fresh from our oven.')).toBe(true);
+  expect(translated(q,'Our revenue grew')).toBe(false);
+  expect(translated(q,'Fresh from our oven [abc01234]')).toBe(false);
+  expect(translated('Write from our brand guide','Our bakery.')).toBe(false);
   expect(conversationWork('Give me hooks based on our case studies',h).general).toBe(false);
  });
 });
