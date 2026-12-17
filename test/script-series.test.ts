@@ -16,6 +16,17 @@ const setup=()=>{
 const indexOf=(task:string)=>Number(/Write only script (\d+) of/.exec(task)?.[1]??0);
 const plan={text:Array.from({length:10},(_,i)=>'New angle '+i).join('\n'),finishReason:'stop'};
 
+it('requests only the previous concerns from the planner when rewriting a grounded analysis',async()=>{
+  const {args}=setup();
+  const tasks:string[]=[];
+  const result=await writeScriptSeries({...args,concernsOnly:true,generate:async(task,_limit,_signal,_topic,planning)=>{
+    if(planning){tasks.push(task);return plan;}
+    return draft(indexOf(task));
+  }});
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0]).toContain('previously identified buyer concern per line');
+  expect(result.verified).toBe(10);
+});
 it('uses a complete explicit topic list without planning, releasing each checked script before a slower review',async()=>{
   const {args,published}=setup();
   let unblock!:()=>void;

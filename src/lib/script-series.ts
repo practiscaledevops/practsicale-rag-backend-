@@ -9,6 +9,7 @@ export type SeriesInput = {
   assignments?: import('./assigned-scripts').WritingAssignment[];
   spec: ScriptSpec;
   brief?: string;
+  concernsOnly?: boolean;
   signal: AbortSignal;
   deadline: number;
   generate: (instruction:string, maxTokens:number, signal:AbortSignal, firstDraftTopic?:string, planning?:boolean)=>Promise<Draft>;
@@ -105,7 +106,7 @@ export async function writeScriptSeries(input:SeriesInput) {
     input.signal.throwIfAborted();
     const before=attempts;
     const result=await advanceSeries(state,{
-      width:4,halted:()=>input.signal.aborted,
+      width:4,concernsOnly:input.concernsOnly,halted:()=>input.signal.aborted,
       enough:ms=>remaining()>(ms===125000?10000:5000),
       save:async()=>{
         input.signal.throwIfAborted();

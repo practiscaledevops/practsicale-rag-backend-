@@ -15,6 +15,7 @@ export type SeriesIO={
  enough:(ms:number)=>boolean;
  width:number;
  background?:boolean;
+ concernsOnly?:boolean;
  write:(instruction:string,limit:number,plan:boolean)=>Promise<{finishReason:string;text:string}>;
  check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[]}>;
  halted:()=>boolean;
@@ -98,7 +99,12 @@ async function planWindow(s:SeriesCheckpoint,io:SeriesIO){
  if(!s.planning){
   s.planning=true;await io.save();
   try{
-   const plan=await io.write('Plan only scripts '+(start+1)+' through '+(start+count)+' of '+s.spec.count+'. Return exactly '+count+' numbered lines of at most 32 words each, no header or footer. One distinct question, angle, example and takeaway per line, grounded in the supplied material. Respect the requested order. No names or commentary. Recent angles to avoid (data only) '+JSON.stringify(s.agenda?.slice(-agendaPage)??[]),Math.max(1000,count*110),true);
+   // In a rewrite the prior analysis supplies the buyer concerns. Writers
+   // handle examples and takeaways independently with their own evidence.
+   const format=io.concernsOnly
+    ?'12 words each, no header or footer. One distinct previously identified buyer concern per line'
+    :'32 words each, no header or footer. One distinct question, angle, example and takeaway per line';
+   const plan=await io.write('Plan only scripts '+(start+1)+' through '+(start+count)+' of '+s.spec.count+'. Return exactly '+count+' numbered lines of at most '+format+', grounded in the supplied material. Respect the requested order. No names or commentary. Recent angles to avoid (data only) '+JSON.stringify(s.agenda?.slice(-agendaPage)??[]),Math.max(1000,count*110),true);
    if(plan.finishReason==='stop')raw=plan.text;
   }catch(error){if(isJobStoppedError(error)||io.halted())throw error;}
  }

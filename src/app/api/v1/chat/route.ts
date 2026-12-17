@@ -51,7 +51,7 @@ import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
 import {sourceBrief,splitSourceBrief} from '@/lib/source-brief';
 import {causeSeries} from '@/lib/script-workload';
 import {resolveSourceGuidance,seriesLayout,sourceUse,referralUse,sourceLane} from '@/lib/source-guidance';
-import {shortScriptLayout,frameworkRule,frameworkCheck,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection} from '@/lib/writing-framework';
+import {shortScriptLayout,frameworkRule,frameworkCheck,firstBriefContext,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection} from '@/lib/writing-framework';
 import {editReferences,authorizedEditChunks} from '@/lib/cited-edit';
 import {sealShowRate,previousShowRate} from '@/lib/connectors/payroll-edit';
 import {readAdvisoryReports} from '@/lib/connectors/advisory-reports';
@@ -1425,6 +1425,8 @@ export async function POST(req: Request) {
       const creativeContext = prepareCreativeContext(creativeContextSchema.parse(body.creative ?? {}),lastUser?.content ?? query,history);
       // Current-thread answers are included even when the caller has no saved draft memory.
       const priorDrafts = [...creativeContext.drafts, ...history.filter(m => m.role === "assistant").slice(-6).map((m, i) => ({ id: `thread-${i}`, content: m.content.slice(0, 2400) }))].slice(-18);
+      const originalBrief=(draftRef||editedChunks||framework||scriptSpec)
+        ?firstBriefContext(lastUser?.content??'',body.earlierContext?.firstUserBrief):'';
       const wordLimit=answerWordLimit(currentBrief);
       const spokenLimit=!assignments&&!scriptSpec?spokenWordLimit(currentBrief):null;
       const lengthInstruction=wordLimit?`OUTPUT LIMIT: At most ${wordLimit} whitespace-separated words in the entire answer, including headings, tables and citations. Aim for ${Math.floor(wordLimit*0.8)} words. Prioritize the requested answer and material qualifications; omit optional background.`:"";
@@ -1456,7 +1458,7 @@ export async function POST(req: Request) {
         requestPlan:JSON.stringify({deliverable:requestPlan.deliverable,sourcePolicy:requestPlan.sourcePolicy,latestCount:latestFilter.latestCount??null,latestRequest:objectionBrief?query:resolvedTask.latestRequest,resolvedRequest:objectionBrief?query:resolvedTask.resolvedRequest}),
         creative:creative?creativeInstruction(prepareCreativeContext({...creativeContext,drafts:priorDrafts.slice(-12)},lastUser?.content??query,history),seed):'',
         directives,attachments:hasAttachments?attachmentBlock:'',
-        context:evidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext,
+        context:evidence+performanceSection+summaryBlock+earlierBlock+recalledScopeContext+originalBrief,
       });
       const system=generationSystem(generationEvidence);
       const focusedJob=completedEvidence?.focusedScriptNumber?completedEvidence.fullSavedResearchJobId:null;
@@ -1511,7 +1513,7 @@ export async function POST(req: Request) {
         const common=forTopic?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),LATEST_SAVED_SCORING_BASIS,latestEvidence?.note,
           'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning,...selectedSources.map(s=>s.context)].filter(Boolean).join('\n\n'):'';
         seriesResult=await writeScriptSeries({
-          spec:series,brief:currentBrief,assignments,signal:requestSignal,deadline,progress,
+          spec:series,brief:currentBrief,concernsOnly:!!agenda,assignments,signal:requestSignal,deadline,progress,
           onVerified:(number,total,text)=>{
             requestSignal.throwIfAborted();
             scriptReadyMs.push({number,ms:Date.now()-startedAt});
@@ -1542,7 +1544,7 @@ export async function POST(req: Request) {
             const verdict=await verifyWithAvailabilityRecovery({
               signal,canRetry:()=>deadline-Date.now()>30000,
               onRetry:()=>progress('Rechecking a script after a temporary interruption'),
-              verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext,
+              verify:()=>checkFaithfulness(context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext+originalBrief,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(14000)]),
                 {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
@@ -1727,7 +1729,7 @@ export async function POST(req: Request) {
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;
             if(!fp)return null;
-            const verificationEvidence=context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext;
+            const verificationEvidence=context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext+originalBrief;
             return verifyWithAvailabilityRecovery({
               signal:requestSignal,
               canRetry:()=>verificationAvailabilityRetries===0&&Date.now()<deadline-25_000,
@@ -1972,6 +1974,7 @@ const ChatBodySchema = z
     ownedThreadId: z.string().uuid().optional(),
     payrollEdit: z.string().max(5000).optional(),
     earlierContext: z.object({
+      firstUserBrief: z.string().max(4000).optional(),
       citationIds: z.array(z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?$/i)).max(3).optional(),
       userTurns: z.array(z.object({
         content: z.string().max(4_000), createdAt: z.string().max(64).optional(),
