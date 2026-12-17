@@ -41,6 +41,7 @@ import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} 
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
 import {fillScriptTiming} from '@/lib/script-series';
+import {outlineScripts,objectionScope} from '@/lib/concern-follow-up';
 import {agendaEvidence,citedConcernTopics,concernPackets,objectionDirection,writingEvidence} from '@/lib/script-evidence';
 import {listedScriptAssignments} from '@/lib/assigned-scripts';
 import {priorObjectionBrief,objectionDelivery,OBJECTION_TASK} from '@/lib/objection-writing';
@@ -1473,7 +1474,11 @@ export async function POST(req: Request) {
       const teaching=selectedSources.filter(g=>g.object.object_type==='framework'&&g.object.source_expert
         && (trainingRequest?g.object.source_expert.toLowerCase().split(/\s+/).at(-1)===trainingRequest:requestedCodes.includes(g.object.ref)));
       const methods=selectedSources.filter(g=>/\breferrals?\b/i.test(g.object.name));
+      const outline=objectionBrief&&!scriptSpec&&!wordLimit&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
+        ?outlineScripts(objectionBrief,messages.slice(0,-1),latestSavedEvidence.structuredReports,latestSavedEvidence.chunks):undefined;
+      const clipScope=objectionBrief?objectionScope(objectionBrief,!!(sourceRequest.refs.length||trainingRequest||titleRequest||direction?.ref||direction?.title||resolvedFramework?.explicit)):'';
       const application=creative?[
+        clipScope,
         teaching.length?'Use an applicable sales technique from the requested training in the actual copy. Demonstrate it with a concrete question or action. Cite the matching training passage outside the spoken text when notes are allowed. A source label alone is insufficient.':'',
         methods.length&&(sourceRequest.process||methods.some(g=>requestedCodes.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
       ].filter(Boolean).join(' '):'';
@@ -1542,7 +1547,7 @@ export async function POST(req: Request) {
       };
 
       const series=creative && verifyBeforeRelease && !wordLimit
-        ? scriptSpec??timedScriptSeries(currentBrief) : null;
+        ? scriptSpec??(outline?{count:outline.length,minutes:0}:timedScriptSeries(currentBrief)) : null;
       const scriptReadyMs:Array<{number:number;ms:number}>=[];
       const seriesWork={focusedWrites:0,focusedChecks:0,writerChars:0,reviewChars:0,rejected:0,unavailable:0,reviewRetries:0};
       let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
@@ -1553,14 +1558,14 @@ export async function POST(req: Request) {
         // before verification so no public script precedes the source list.
         const progress=(label:string)=>dataStream.writeData({type:'status',stage:'generating',seriesProgress:true,label});
         let usage:FaithfulnessVerdict['usage'];
-        const focusedReports=objectionBrief&&!assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments&&causeSeries(objectionBrief)
+        const focusedReports=objectionBrief&&!assignments&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments&&(outline||causeSeries(objectionBrief))
           ?latestSavedEvidence:undefined;
-        const citedTopics=focusedReports?citedConcernTopics(currentBrief,series.count,messages.slice(0,-1),focusedReports.structuredReports,focusedReports.chunks):undefined;
+        const citedTopics=outline??(focusedReports?citedConcernTopics(currentBrief,series.count,messages.slice(0,-1),focusedReports.structuredReports,focusedReports.chunks):undefined);
         // Chat always supplies workspace policy. Cited outlines skip the
         // planner only. generationSystem still applies every directive to
         // each writer. Keep the full planner if it must interpret directives.
         const agenda=focusedReports&&!citedTopics&&!directives?agendaEvidence(focusedReports.structuredReports,focusedReports.chunks):undefined;
-        const forTopic=(assignments||objectionBrief&&support.length)&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
+        const forTopic=(outline||assignments||objectionBrief&&support.length)&&usingPinnedSelection&&latestSavedEvidence&&!liveSection&&!deepAnalysis&&!hasAttachments
           ?writingEvidence(latestSavedEvidence.structuredReports,latestSavedEvidence.chunks):undefined;
         const common=forTopic?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),LATEST_SAVED_SCORING_BASIS,latestEvidence?.note,
           'Company guidance only. Only selected Scoring reports supply call facts.',buildContext(selectedGuidance?.chunks??[]),selectedGuidance?.warning,...selectedSources.map(s=>s.context)].filter(Boolean).join('\n\n'):'';
@@ -1590,7 +1595,8 @@ export async function POST(req: Request) {
             firstModelTextAt??=Date.now();
             promptTokens+=draft.usage.promptTokens??0;
             completionTokens+=draft.usage.completionTokens??0;
-            return {text:packet?fillScriptTiming(draft.text):draft.text,finishReason:draft.finishReason};
+            const copy=packet?fillScriptTiming(draft.text):draft.text;
+            return {text:latestSavedEvidence&&!planning?expandEvidenceCitations(copy,retrievedIds):copy,finishReason:draft.finishReason};
           },
           issues:text=>[
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
@@ -1613,7 +1619,7 @@ export async function POST(req: Request) {
               onRetry:()=>{seriesWork.reviewRetries++;progress('Rechecking a script after a temporary interruption');},
               verify:retry=>checkFaithfulness(reviewContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused&&retry?18000:14000)]),
-                {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                {question:(objectionBrief&&(outline||assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(!verdict?.checked)seriesWork.unavailable++;else if(!verdict.grounded)seriesWork.rejected++;
             if(verdict?.usage){
@@ -1713,7 +1719,7 @@ export async function POST(req: Request) {
       if (!fullText.trim()) throw new Error("The provider returned no answer text");
       // Restore unique short citations before the independent check and storage.
       // Ambiguous/unknown IDs are still handled by the normal rejection path.
-      if(conciseThemes && verifyBeforeRelease && !series)fullText=focusedBrief?.expand(fullText)??expandEvidenceCitations(fullText,retrievedIds);
+      if(latestSavedEvidence && verifyBeforeRelease && !series)fullText=expandEvidenceCitations(focusedBrief?.expand(fullText)??fullText,retrievedIds);
 
       if (clipped) {
         if (releaseWhileGenerating) writeAnswerText(CLIPPED_NOTE);
@@ -1835,7 +1841,8 @@ export async function POST(req: Request) {
             if(revision.finishReason==='length')return null;
             const repairedMetric=clarifyPayrollMetricLabels(query,revision.text,liveReports,livePlan);
             metricLabelClarifications.push(...repairedMetric.clarifications);
-            return focusedBrief?.expand(repairedMetric.answer)??fitPost(repairedMetric.answer,targetWords,postBrief);
+            const fixed=focusedBrief?.expand(repairedMetric.answer)??fitPost(repairedMetric.answer,targetWords,postBrief);
+            return latestSavedEvidence?expandEvidenceCitations(fixed,retrievedIds):fixed;
           },
         });
         factualVerdict = checked.verdict;

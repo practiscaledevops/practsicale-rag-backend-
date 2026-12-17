@@ -1,0 +1,20 @@
+import {it,expect} from 'vitest';
+import {outlineScripts,objectionScope} from '@/lib/concern-follow-up';
+const ids=[0,1].map(i=>'00000000-0000-0000-0000-00000000000'+i);
+const reports=[{callId:'c',reportId:'r',metadata:{},selectedCall:{date:'2026-12-15'},sections:ids.map(id=>({id,heading:'Root cause'}))}];
+const chunks=ids.map(id=>({id,document_id:'r',source_type:'call_score' as const,content:'Some evidence'}));
+const list={role:'assistant',content:'- Timing: Buyer asked for time. ['+ids[0]+']\n- Trust: Buyer wants proof. ['+ids[1]+']'};
+const brief='Now make the scripts on these concerns. following best copywriting frameworks.';
+it('builds a current signed-report outline only when the whole previous list can be matched',()=>{
+ expect(outlineScripts(brief,[list],reports,chunks)).toHaveLength(2);
+ expect(outlineScripts(brief,[list],reports,chunks.slice(1))).toBeUndefined();
+ expect(outlineScripts(brief,[list,{role:'assistant',content:'Unavailable'}],reports,chunks)).toBeUndefined();
+ expect(outlineScripts(brief,[{...list,role:'user'}],reports,chunks)).toBeUndefined();
+ for(const edit of ['Only the first two','three variations','2 minutes each','combine these','Top concerns','focus on funding'])
+   expect(outlineScripts(brief+' '+edit,[list],reports,chunks)).toBeUndefined();
+});
+it('preserves full and explicitly specified frameworks',()=>{
+ expect(objectionScope(brief,false)).toContain('worked example');
+ expect(objectionScope(brief,true)).toBe('');
+ expect(objectionScope(brief+' Full VSL',false)).toBe('');
+});
