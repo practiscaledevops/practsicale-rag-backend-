@@ -32,3 +32,52 @@ export function noveltyHints(c:CreativeContext,brief:string):CreativeContext{
  });
  return {...c,drafts};
 }
+
+// Count the public post only. A separate source or media note isn't copy.
+// The independent model still checks substantive claims, citation support,
+// and framework compliance against the full indexed source.
+export function postTarget(brief:string){
+ const hit=/\b(\d{2,4})[ -]word(?:s)?\s+(?:(?:linkedin|social|facebook|instagram|blog)\s+)?(?:post|caption)\b/i.exec(brief);
+ if(!hit||/\b(?:multiple|each|per|two|three|four|five|series|variations|versions|variants|\d+\s+\d+[ -]word)\b/i.test(brief.slice(0,hit.index+hit[0].length))||/\b(?:under|about|up to|maximum|around|at most|roughly|per|each|no more than|approx(?:imately)?)\s*$/i.test(brief.slice(0,hit.index))||/\d+\s*[-–]\s*$/.test(brief.slice(0,hit.index)))return null;
+ return Number(hit[1])||null;
+}
+export function postWords(text:string){
+ const body=text.split(/\n(?:[ \t]*---[ \t]*(?:\n|$)|[*# ]*(?:(?:recommended|proposed|suggested|optional) )?(?:media|visual|image|source|playbook)[*: ]*:)/i,1)[0];
+ return body.trim().split(/\s+/).filter(w=>/[\p{L}\p{N}]/u.test(w)).length;
+}
+
+export function postDirections(brief:string,guide:string,target:number|null){
+ const media=/\bmedia\b/i.test(guide)&&/\bhook\b/i.test(guide)&&/\bbody\b/i.test(guide)
+  &&!/\b(?:no (?:media|image|visual)|text only|post only|copy only|without (?:media|an? (?:image|visual)))\b/i.test(brief);
+ return [
+  target?'The public post must contain exactly '+target+' words. Count by whitespace, excluding standalone punctuation. Start directly with the post. No heading or word count.':'',
+  media?'Apply the source’s media guidance on the first draft and edits. After the public post, below a separate --- line, add a short **Suggested media:** note with a specific visual reinforcing this hook. Keep that note outside the public post.':'',
+  target?'Place any source notes below the --- separator too. Never count production or source notes in the public copy.':''
+ ].filter(Boolean).join(' ');
+}
+
+// Only use reversible, unambiguous contractions outside quoted material.
+// Keep the original if this cannot achieve the target in one pass.
+const pairs=[["don't","do not"],["doesn't","does not"],["didn't","did not"],["isn't","is not"],["aren't","are not"],["wasn't","was not"],["weren't","were not"],["won't","will not"],["wouldn't","would not"],["shouldn't","should not"],["couldn't","could not"]];
+export function fitPost(text:string,target:number|null,brief:string){
+ if(!target||/\b(?:verbatim|exact quote|no contractions|avoid contractions|unchanged|word for word|only change)\b/i.test(brief))return text;
+ const diff=target-postWords(text);
+ if(!diff||Math.abs(diff)>3)return text;
+ const end=text.search(/\n[ \t]*---[ \t]*\n/);
+ if(end<0)return text;
+ let body=text.slice(0,end);
+ if(/["“”‘\x60[\]]|(?:^|\s)'/.test(body))return text;
+ let remaining=Math.abs(diff);
+ for(const pair of pairs){
+  const [from,to]=diff>0?pair:[pair[1],pair[0]];
+  const re=new RegExp('\\b'+from.replace("'","['’]")+'\\b','gi');
+  body=body.replace(re,(match,offset:number)=>{
+   if(!remaining||match===match.toUpperCase())return match;
+   if(diff>0&&(/^[A-Z]/.test(match)&&!/^Don/i.test(match)||/^[^.!?\n]*\?/.test(body.slice(offset))))return match;
+   if(diff<0&&(/^(?:Is|Are|Was|Were|Do|Does|Did|Will|Would|Should|Could) /.test(match)||/\b(?:why|how|when|what|who|where|that|or|if|whether)\s+$/i.test(body.slice(0,offset))))return match;
+   remaining--;
+   return /^[A-Z]/.test(match)?to[0].toUpperCase()+to.slice(1):to;
+  });
+ }
+ return !remaining&&postWords(body)===target?body+text.slice(end):text;
+}

@@ -24,3 +24,20 @@ it('condenses only account novelty memory and never mutates the actual prior dra
  expect(noveltyHints({...context,memoryScope:'thread'},brief).drafts).toEqual(context.drafts);
  expect(noveltyHints({...context,freshness:'preserve'},brief).drafts).toEqual(context.drafts);
 });
+
+import {postTarget,postDirections,postWords,fitPost} from '@/lib/framework-writing';
+it('counts body separately from the media and evidence',()=>{
+ expect(postTarget('Write an 85-word LinkedIn post')).toBe(85);
+ expect(postTarget('Give me about 90 words per post')).toBeNull();
+ expect(postTarget('Write a 70–90 word post')).toBeNull();
+ const notes='\n\n---\n**Suggested media:** One diagram.\nPlaybook: [123]';
+ const body='Readers don’t need more words.';
+ expect(postWords(body+notes)).toBe(5);
+ expect(fitPost(body+notes,6,'')).toBe('Readers do not need more words.'+notes);
+ expect(fitPost('Readers do not need more words.'+notes,5,'')).toBe("Readers don't need more words."+notes);
+ expect(fitPost('“'+body+'”'+notes,6,'')).toBe('“'+body+'”'+notes);
+ expect(fitPost(body+notes,6,'verbatim')).toBe(body+notes);
+ expect(fitPost(body+notes,8,'')).toBe(body+notes);
+ expect(postDirections('Write a post','Topic, Hook, Body and Media',85)).toContain('Suggested media');
+ expect(postDirections('Text only','Topic, Hook, Body and Media',85)).not.toContain('Suggested media');
+});

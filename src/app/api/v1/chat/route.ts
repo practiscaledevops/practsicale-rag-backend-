@@ -133,7 +133,7 @@ import { payrollAccess, readPayrollClosings, renderPayrollClosings } from "@/lib
 
 import { createDataStreamResponse, streamText, generateText, convertToCoreMessages, formatDataStreamPart } from "ai";
 import { randomUUID } from "node:crypto";
-import {frameworkGrounding,noveltyHints} from '@/lib/framework-writing';
+import {postTarget,postWords,fitPost,postDirections,frameworkGrounding,noveltyHints} from '@/lib/framework-writing';
 import {shortEdit} from '@/lib/source-brief';
 import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
 import { conversationWork, DRAFT_POLICY, GENERAL_WORK } from '@/lib/conversation-work';
@@ -1477,9 +1477,12 @@ export async function POST(req: Request) {
         teaching.length?'Use an applicable sales technique from the requested training in the actual copy. Demonstrate it with a concrete question or action. Cite the matching training passage outside the spoken text when notes are allowed. A source label alone is insufficient.':'',
         methods.length&&(sourceRequest.process||methods.some(g=>requestedCodes.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
       ].filter(Boolean).join(' '):'';
+      const postBrief=focusedWriting&&shortEdit(currentBrief)&&sourceRequest.prior?sourceRequest.prior:currentBrief;
+      const postTask=focusedWriting&&/\b(?:post|caption)\b/i.test(postBrief)&&!!(direction||creative||sourceRequest.prior);
+      const targetWords=postTask&&!/\b(?:shorter|longer|expand|shorten|tighter)\b/i.test(currentBrief)?postTarget(postBrief):null;
       const methodRule=titleRequest&&selectedSources.length?'Apply the named method to the requested deliverable. Translate its relevant steps into concrete actions or copy. Preserve the structure on edits and keep citations outside public copy unless requested. Distinguish proposed examples from source facts.':'';
       const guideCheck=[methodRule,framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
-      const deliveryContract=[methodRule,focusedWriting?'Produce a single polished deliverable unless more are requested. Keep a separately requested source citation to a single line with the playbook reference, title and precise supporting section ID after a horizontal rule. Avoid repeating or summarizing the assignment. Respect the requested word count for the public copy.':'',focusedWriting&&shortEdit(currentBrief)?'Change only the requested aspect of the most recent draft. Retain its original requested length unless the edit changes length. Keep the same supporting playbook section if it still supports the edit.':'',application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
+      const deliveryContract=[methodRule,postTask?postDirections(postBrief,selectedSources[0].context,targetWords):'',focusedWriting?'Produce a single polished deliverable unless more are requested. Keep a separately requested source citation to a single line with the playbook reference, title and precise supporting section ID after a horizontal rule. Avoid repeating or summarizing the assignment. Respect the requested word count for the public copy.':'',focusedWriting&&shortEdit(currentBrief)?'Change only the requested aspect of the most recent draft. Retain its original requested length unless the edit changes length. Keep the same supporting playbook section if it still supports the edit.':'',application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
         framework?frameworkRule:'',
         framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
@@ -1740,6 +1743,7 @@ export async function POST(req: Request) {
           }
         } catch (e) { console.error("[creative] revision unavailable", e instanceof Error ? e.name : "error"); }
       }
+      if(verifyBeforeRelease&&targetWords)fullText=fitPost(fullText,targetWords,postBrief);
       const clarifiedMetric=clarifyPayrollMetricLabels(query,fullText,liveReports,livePlan);
       fullText=clarifiedMetric.answer;metricLabelClarifications.push(...clarifiedMetric.clarifications);
       const canQuoteOriginal = !creative && !clipped && !hasTurnAttachments &&
@@ -1776,6 +1780,7 @@ export async function POST(req: Request) {
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
         let fp: string | undefined;let verificationAvailabilityRetries=0;
+        let lengthRepairAttempted=false;
         const checked = await verifyAndRepairAnswer({
           text: fullText,
           fabricated: text => validateCitations(text,retrievedIds).fabricated,
@@ -1792,6 +1797,10 @@ export async function POST(req: Request) {
             const spokenIssues=spokenLimitIssues(text,spokenLimit);
             if(spokenIssues.length)return {grounded:false,checked:true,unsupported:spokenIssues};
             if(wordLimit&&answerWords(text)>wordLimit)return {grounded:false,checked:true,unsupported:[`Answer has ${answerWords(text)} words; the entire answer must contain at most ${wordLimit}, including headings and citations. Shorten without removing material factual qualifications.`]};
+            if(targetWords&&!lengthRepairAttempted&&postWords(text)!==targetWords){
+              lengthRepairAttempted=true;
+              return {grounded:false,checked:true,unsupported:['Public post has '+postWords(text)+' words. Adjust it to exactly '+targetWords+' words excluding media and citations. Keep those after a separate --- line.']};
+            }
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;
             if(!fp)return null;
@@ -1802,7 +1811,7 @@ export async function POST(req: Request) {
               onRetry:()=>{verificationAvailabilityRetries++;dataStream.writeData({type:'status',stage:'quality',label:'Retrying the evidence check after a temporary interruption'});},
               verify:retry=>checkFaithfulness(verificationEvidence,text,fp!,verifierModel,
                 AbortSignal.any([requestSignal,AbortSignal.timeout(answerCheckTimeoutMs(verifierModel,shortAnswer,deadline-Date.now()-5000,retry,
-                  !!(editedChunks||draftRef)&&!hasAttachments&&!deepAnalysis,answerWords(text),verificationEvidence.length))]),verificationTask,resolvedVerifierModel),
+                  !!(editedChunks||draftRef)&&!hasAttachments&&!deepAnalysis,answerWords(text),verificationEvidence.length))]),targetWords?{...verificationTask,writingFramework:(guideCheck??'')+' Server-measured public body length is '+postWords(text)+' words, excluding source and media notes. Do not count words yourself. The server handles length separately, including disclosing any remaining mismatch. Review the actual post, its complete requested method including relevant media, and factual support.'}:verificationTask,resolvedVerifierModel),
             });
           },
           canRepair: () => Date.now() < deadline - 80_000,
@@ -1826,12 +1835,13 @@ export async function POST(req: Request) {
             if(revision.finishReason==='length')return null;
             const repairedMetric=clarifyPayrollMetricLabels(query,revision.text,liveReports,livePlan);
             metricLabelClarifications.push(...repairedMetric.clarifications);
-            return focusedBrief?.expand(repairedMetric.answer)??repairedMetric.answer;
+            return focusedBrief?.expand(repairedMetric.answer)??fitPost(repairedMetric.answer,targetWords,postBrief);
           },
         });
         factualVerdict = checked.verdict;
         revised ||= checked.repaired;
         fullText = checked.text; verificationLabel = checked.label; withheld = !checked.verified;
+        if(checked.verified&&targetWords&&postWords(fullText)!==targetWords)fullText+='\n\n*Length note — the post is '+postWords(fullText)+' words. You requested '+targetWords+'.*';
         if (checked.verified&&conciseThemes&&latestFilter.ticketCategory==='both'&&latestEvidence)fullText=ticketSummary(latestEvidence.scorecard)+'\n\n'+fullText;
         if (checked.verified&&focusedBrief)fullText+='\n\n'+focusedBrief.scope;
         if (withheld && quoteFits) {
