@@ -1,5 +1,6 @@
 import {readScript,parseAgenda,scriptBrief,type ScriptSpec} from '@/lib/script-series';
 import {scriptCapacityIssue} from '@/lib/script-workload';
+import {correctedScript} from '../script-correction';
 import {shingles} from '@/lib/creative-quality';
 import {isJobStoppedError} from './job-stop-error';
 
@@ -17,7 +18,7 @@ export type SeriesIO={
  background?:boolean;
  concernsOnly?:boolean;
  write:(instruction:string,limit:number,plan:boolean)=>Promise<{finishReason:string;text:string}>;
- check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[]}>;
+ check:(answer:string,assignment:string)=>Promise<{supported:boolean;issues:string[];corrections?:unknown}>;
  halted:()=>boolean;
 };
 const maxAttempts=4;
@@ -179,7 +180,14 @@ export async function advanceSeries(s:SeriesCheckpoint,io:SeriesIO){
    // only", and must not suppress a framework's required production notes.
    const reviewTask='Batch position: '+position+'.'+focus+section;
    const review=await io.check(render(i,row.draft,true),reviewTask);
-   if(!review.supported||review.issues.length)repair(row,review.issues);
+   if(!review.supported||review.issues.length){
+    // A small wording repair saves a complete new generation. Reserve
+    // another check through the normal scheduler before publication.
+    const candidate=!review.supported&&review.issues.length&&row.checks===1&&total===1&&!duration
+      ?correctedScript(row.draft,review.corrections):undefined;
+    if(candidate)row.draft=candidate;
+    else repair(row,review.issues);
+   }
    else if(!conflict()){
     index.add(row.draft,!part);
     if(total>1){
