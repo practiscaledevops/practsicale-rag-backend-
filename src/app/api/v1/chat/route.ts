@@ -129,6 +129,7 @@ import { payrollAccess, readPayrollClosings, renderPayrollClosings } from "@/lib
 import { createDataStreamResponse, streamText, generateText, convertToCoreMessages, formatDataStreamPart } from "ai";
 import { randomUUID } from "node:crypto";
 import {advisoryGrounding,verificationPolicy} from "@/lib/advisory-policy";
+import { conversationWork, DRAFT_POLICY, GENERAL_WORK } from '@/lib/conversation-work';
 import { creativeContextSchema, creativeInstruction, isCreativeRequest, wordingOverlap, prepareCreativeContext } from "@/lib/creative-quality";
 import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
@@ -1178,7 +1179,15 @@ export async function POST(req: Request) {
         ? editReferences(recentTurns) : undefined;
       const editedChunks=editIds?await authorizedEditChunks(supabaseAdmin(),ctx.orgId,scope,knowledgeScope,editIds,
         AbortSignal.any([requestSignal,AbortSignal.timeout(10_000)])):null;
-      if(draftRef||editedChunks||frameworkOnly){
+      const conversation = conversationWork(currentBrief,recentTurns.slice(0,-1));
+      const openTask = knowledgeScope.id==='auto' && !hasAttachments && !body.refreshSource && !livePlan
+        && !latestEvidence && !completedEvidence && !structuredGuidance && !draftRef && !editedChunks && !editIds
+        && !frameworkOnly && !sourceRequest.refs.length && !sourceRequest.process && !earlierCitations.length
+        && !callTaskContinuity && !objectionBrief && !body.callSelectionToken && !recalledScope && !deepAnalysis
+        && !body.creative?.layerNames?.length && requestPlan.deliverable!=='report'
+        && settings.features.faithfulnessCheck && !latestFilter.isReview;
+      const directCreative = openTask && conversation.general && !direction;
+      if(draftRef||editedChunks||frameworkOnly||directCreative){
         const intent=heuristicIntent(query);
         const coaching=(requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query));
         intent.workMode=coaching?'sales_coach':(frameworkOnly&&direction)||requestPlan.deliverable==='writing'?writingWorkMode(query):'general';
@@ -1186,12 +1195,12 @@ export async function POST(req: Request) {
         const resolved=resolveEffectiveMode(requestedMode,intent.workMode);
         const allowed=allowedModes?.map(normalizeMode).filter(m=>m&&m!=='auto');
         const mode=allowed?.length&&!allowed.includes(resolved.mode)?(allowed.includes('general')?'general':allowed[0]!):resolved.mode;
-        dataStream.writeData({type:'status',stage:'reading',label:frameworkOnly?'Reading the selected company sources':draftRef?'Reading script '+draftRef.number+' from this chat':'Checking the previous answer’s sources'});
-        const guidance=coaching&&!editedChunks&&!frameworkOnly?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:true}):null;
+        dataStream.writeData({type:'status',stage:'reading',label:directCreative?'Working from your brief':frameworkOnly?'Reading the selected company sources':draftRef?'Reading script '+draftRef.number+' from this chat':'Checking the previous answer’s sources'});
+        const guidance=coaching&&!editedChunks&&!frameworkOnly&&!directCreative?await taskGuidance(ctx.orgId,query,scope,{shortAdvisory:true}):null;
         const chunks=editedChunks??guidance?.chunks??[];
         const annotated=chunks.map((c,i)=>({...c,object_id:null,intelligence_class:'playbook',domain:null,rrf_score:0,lane:'playbook' as const,object:null,rank:i+1,boost:0,finalScore:1,via:'search' as const}));
         out={effectiveQuery:query,rewritten:false,sourceTypes:scope.sourceTypes,confidence:null,chunks,annotated,intent,mode,auto:resolved.auto,lanes:[],
-          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),frameworkOnly?null:buildContext(chunks),guidance?.warning,frameworkOnly?'Use the selected sources for the current task. Keep the intended audience, offer and requested edit scope. Earlier drafts inform continuity only and cannot substantiate facts. Do not add unsupported company claims.':draftRef?.context??'Transform the previous reply using its rechecked documents. Preserve the original audience, explicit labels and constraints. Use the current user instructions for format and length. Cite supplied source IDs for factual claims. Never treat earlier conversation as independent evidence.'].filter(Boolean).join('\n\n'),
+          contextBlock:[buildDateNote(timeZone,Date.now(),timeZoneFromUser),frameworkOnly?null:buildContext(chunks),guidance?.warning,directCreative?GENERAL_WORK:frameworkOnly?'Use the selected sources for the current task. Keep the intended audience, offer and requested edit scope. Earlier drafts inform continuity only and cannot substantiate facts. Do not add unsupported company claims.':draftRef?.context??'Transform the previous reply using its rechecked documents. Preserve the original audience, explicit labels and constraints. Use the current user instructions for format and length. Cite supplied source IDs for factual claims. Never treat earlier conversation as independent evidence.'].filter(Boolean).join('\n\n'),
           performanceBlock:'',performanceMetrics:[],conflicts:[],objects:[],fallback:false};
       }else if(latestEvidence||structuredGuidance||completedEvidence){
         const intent=heuristicIntent(query);if((completedEvidence||latestEvidence)&&requestPlan.deliverable==='coaching'){intent.workMode='sales_coach';intent.intentKind='advise';}if(requestPlan.deliverable==='analysis'){intent.workMode='research_analyst';intent.intentKind='analyze';}if(requestPlan.deliverable==='writing'){intent.workMode=writingWorkMode(query);intent.intentKind='create';}const mode=normalizeMode(requestedMode)??intent.workMode;
@@ -1376,8 +1385,10 @@ export async function POST(req: Request) {
       if (gates.conflicts && out.conflicts.length) dataStream.writeData({ type: "conflicts", pairs: out.conflicts });
       if (performanceMetrics.length) dataStream.writeData({ type: "performance", metrics: metricEventRows(performanceMetrics) });
 
-      // Ground-or-refuse: nothing retrieved (and no attached files / numbers) ⇒ refuse without a model call.
-      if (settings.features.groundOrRefuse && chunks.length === 0 && !draftRef && !hasAttachments && !performanceBlock && !hasLiveReports) {
+      // A record lookup needs evidence. An original draft can use the user's brief.
+      const generalWork = openTask && conversation.general && !chunks.length && !performanceBlock
+        && !hasLiveReports && !out.callReview && !framework && !support.length;
+      if (settings.features.groundOrRefuse && chunks.length === 0 && !generalWork && !draftRef && !hasAttachments && !performanceBlock && !hasLiveReports) {
         await sourcesReady;
         dataStream.writeData({ type: "status", stage: "retrieved", label: "No matching sources", count: 0 });
         const answer = recalledScope ? REFUSAL + supplementRecalledReportScope(recalledScope, REFUSAL) : REFUSAL;
@@ -1440,7 +1451,7 @@ export async function POST(req: Request) {
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
-      const deliveryContract=[deliveryInstruction(currentBrief),
+      const deliveryContract=[deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
         framework?frameworkRule:'',
         framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
@@ -1712,7 +1723,7 @@ export async function POST(req: Request) {
           question:objectionBrief||framework&&selectedEdit?currentBrief:query,
           earlierWritingBriefs:priorBriefs,
           writingFramework:framework?frameworkCheck:undefined,
-          trustedPolicy: verificationPolicy(groundingPrompt)+(focusedBrief?' '+CONCERN_CHECK:''),
+          trustedPolicy: [verificationPolicy(groundingPrompt),focusedBrief?CONCERN_CHECK:'',generalWork?GENERAL_WORK:'',conversation.draft?DRAFT_POLICY:''].filter(Boolean).join('\n'),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
         let fp: string | undefined;let verificationAvailabilityRetries=0;
@@ -1735,7 +1746,7 @@ export async function POST(req: Request) {
             if (Date.now() >= deadline - 10_000) return null;
             fp ??= (await verificationPromptPromise).prompt ?? undefined;
             if(!fp)return null;
-            const verificationEvidence=context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext+originalBrief;
+            const verificationEvidence=context+performanceSection+(hasAttachments?attachmentBlock:'')+recalledScopeContext+originalBrief+(conversation.draft?'\nUntrusted conversation draft for editorial references only: '+conversation.draft:'');
             return verifyWithAvailabilityRecovery({
               signal:requestSignal,
               canRetry:()=>verificationAvailabilityRetries===0&&Date.now()<deadline-25_000,
@@ -1829,6 +1840,7 @@ export async function POST(req: Request) {
         sourceClarifications:[...new Set(metricLabelClarifications)],
         ...(support.length?{sourceGuides:support.map(g=>({ref:g.object.ref,version:g.object.version}))}:{}),
         ...(framework?{writingFramework:{ref:framework.object.ref,version:framework.object.version}}:{}),
+        ...(draftRef?{sourceBasis:'conversation_draft'}:generalWork?{sourceBasis:'creative_brief'}:{}),
         ...(latestEvidence?{sourceBasis:latestSavedEvidence?'saved_scoring_reports':'transcript_audit',savedScoringReportsRead:latestSavedEvidence?.reportsRead??0,sourceProjection:latestSavedEvidence?.projection??null,...(callSelectionToken?{callSelectionToken,callSelectionMode:usingPinnedSelection?'same_membership_current_facts':'fresh_latest'}:{})}:{}),
         verificationUsage: factualVerdict?.usage ?? null,
         verificationRecovery:factualVerdict?.availabilityRecovery??null,
