@@ -34,8 +34,10 @@ export function sourceRefs(task:string){
  return [...refs];
 }
 
-export const processIntent=(task:string)=>/\b(?:ref+e+r+a+ls?|referrers?)\b/i.test(task)
- &&/\b(?:practic?scale|afra|our|we|process|system|partners?|providers?|generate|get|build|work|works|nemt|introductions?)\b/i.test(task)
+export const processIntent=(task:string)=>(
+ /\b(?:(?:practi(?:ce)?scale|afra|our|home[ -]?care|nemt)(?:['’]s)?\s+(?:(?:home[ -]?care|nemt|referral|sales)\s+)?process|process videos?|how (?:we|practiscale) work|referral (?:videos?|training))\b/i.test(task)
+ ||/\b(?:ref+e+r+a+ls?|referrers?)\b/i.test(task)
+ &&/\b(?:practic?scale|afra|our|we|process|system|partners?|providers?|generate|get|build|work|works|nemt|introductions?)\b/i.test(task))
  &&!/\b(?:employee|staff|affiliate|hiring|loyalty|coupon|recruitment|payroll|salary|commission|bonus|referral code)\b/i.test(task);
 
 function sourceEdit(text:string){
@@ -67,7 +69,7 @@ export function sourceBrief(raw:string,history:readonly {role:string;content:str
    const method=processIntent(old.task);
    process=process||method;
    if(refs.length){prior=old.task;break;}
-   if(method&&!prior)prior=old.task;
+   if((method||/\bmaster\s*class\b/i.test(old.task))&&!prior)prior=old.task;
    if(!sourceEdit(old.task))break;
   }
  }

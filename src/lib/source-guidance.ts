@@ -1,3 +1,4 @@
+import {classRefs,namedClass} from './training-series';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {ScopeFilters} from './auth/scope';
 import type {KnowledgeScopeRetrieval} from './knowledge-scopes';
@@ -12,6 +13,7 @@ type Direction=ReturnType<typeof writingDirection>;
 type Lanes=KnowledgeScopeRetrieval['lanes'];
 type SourceSet={required:boolean;guide:IndexedGuide|null;support:IndexedGuide[];explicit:boolean};
 const referral=/\breferrals?\b/i,transport=/\b(?:nemt|non[- ]emergency medical transport\w*|brokers?)\b/i;
+const home=/\bhome[ -]?care\b/i;
 const founder=/\b(?:afra|founder[- ]led|founder['’]s)\b/i;
 const channel=/\b(?:script|scripts|video|vsl|videos|copywriting|e-?mail|newsletter|copy|ad)\b/i;
 const laneByClass={playbook:'playbook',platform_intelligence:'platform',business_reality:'reality'} as const;
@@ -75,7 +77,7 @@ export function selectSourceRoles(plan:Brief,docs:IndexedGuide[],writing:boolean
   const specific=transport.test(g.object.name)&&!transport.test(brief);
   const budget=docs.length<3?28000:process&&!specific?8200:channel.test(g.object.name)?2600:1050;
   const part=g.context.length<=budget?g:excerpts(g,brief,budget);
-  const role=process?(specific?'NEMT-specific example only':'Referral process'):channel.test(g.object.name)?'Supporting editorial guidance':'Background teaching';
+  const role=process?(specific?'NEMT-specific example only':'Referral process'):channel.test(g.object.name)?'Supporting editorial guidance':g.object.source_expert&&g.object.object_type==='framework'?'Sales teaching from '+g.object.source_expert+' ('+g.object.ref+'). Use applicable techniques only. Never use sales training to describe company services.':'Background teaching';
   return {...part,context:role+'\n'+part.context};
  });
  return {required:true,explicit:true,guide:main??null,support};
@@ -83,7 +85,7 @@ export function selectSourceRoles(plan:Brief,docs:IndexedGuide[],writing:boolean
 
 async function processSources(db:SupabaseClient,org:string,scope:ScopeFilters,brief:string){
  // Discover current teaching by metadata, never by a configured source code.
- const key=JSON.stringify(['referral-methods',org,scope,transport.test(brief)]);
+ const key=JSON.stringify(['referral-methods',org,scope,transport.test(brief),home.test(brief)]);
  return inFlightRead(key,AbortSignal.timeout(12500),async()=>{
   const found=await db.from('knowledge_objects').select('name,ref,status,internal_validation,effective_from,effective_until,priority')
    .eq('org_id',org).eq('status','active').eq('intelligence_class','playbook')
@@ -92,10 +94,12 @@ async function processSources(db:SupabaseClient,org:string,scope:ScopeFilters,br
   if(found.error||!found.data||found.data.length>50)return [];
   const wantsTransport=transport.test(brief);
   const rows=found.data.filter(row=>eligibleKnowledge(row,'current')&&(!transport.test(row.name)||wantsTransport))
-   .map(row=>({ref:row.ref,weight:(transport.test(row.name)&&wantsTransport?10:0)+(/\b(?:system|process|partners?|framework)\b/i.test(row.name)?3:0)+(/healthcare/i.test(row.name)?2:0)+(row.internal_validation==='validated'?1:0)}))
+   .map(row=>({ref:row.ref,transport:transport.test(row.name),weight:(transport.test(row.name)&&wantsTransport?10:0)+(/\b(?:system|process|partners?|framework)\b/i.test(row.name)?3:0)+(/healthcare/i.test(row.name)?2:0)+(row.internal_validation==='validated'?1:0)}))
    .filter(r=>r.weight>=3).sort((a,b)=>b.weight-a.weight||a.ref.localeCompare(b.ref));
   if(!rows.length)return [];
-  return loadIndexedRefs(db,org,[rows[0].ref],scope,['playbook']);
+  const wanted=wantsTransport?[true,...(home.test(brief)?[false]:[])]:[false];
+  const refs=wanted.flatMap(niche=>rows.filter(r=>r.transport===niche).slice(0,1).map(r=>r.ref));
+  return refs.length===wanted.length?loadIndexedRefs(db,org,refs,scope,['playbook']):[];
  }).catch(()=>[]);
 }
 
@@ -103,13 +107,24 @@ export async function resolveSourceGuidance(db:SupabaseClient,org:string,scope:S
  const classes=allowedClasses(lanes);
  const empty={required:false,guide:null,support:[],explicit:false};
  const allowed=!scope.collectionIds.length&&!scope.dataSourceIds.length&&(!scope.sourceTypes.length||scope.sourceTypes.includes('document'));
- if(plan.refs.length){
-  const docs=allowed?await loadIndexedRefs(db,org,plan.refs,scope,classes):[];
+ const brief=plan.task+' '+plan.prior;
+ const author=namedClass(plan.task)??(!plan.direct.length?namedClass(plan.prior):undefined);
+ const missing={...empty,required:true,explicit:true};
+ if(plan.refs.length||author){
+  if(!allowed)return missing;
+  const training=author&&classes.includes('playbook')?await classRefs(db,org,author):[];
+  if(author&&!training.length)return missing;
+  // When exact codes already identify parts of this course, respect that subset.
+  const refs=author&&!plan.refs.some(ref=>training.includes(ref))?[...new Set([...plan.refs,...training])]:plan.refs;
+  const docs=await loadIndexedRefs(db,org,refs,scope,classes);
   if(!docs.length)return {...empty,required:true,explicit:true};
   // A writing framework and a process playbook answer different questions.
   // An explicit, exclusive source restriction always wins.
-  const canSupplement=classes.includes('playbook')&&!/\b(?:only|solely|exclusively|without|exclude|ignore|skip|do not use|don't use)\b/i.test(plan.task+' '+plan.prior);
-  const includeMethod=canSupplement&&plan.process&&!docs.some(g=>referral.test(g.object.name));
+  const canSupplement=classes.includes('playbook')&&!/\b(?:solely|exclusively|(?:use|using|from|with) only|only (?:these|the|use|from)|without (?:other|additional|extra)|exclude|ignore|skip|do not use|don't use)\b/i.test(plan.task+' '+plan.prior);
+  const needsNemt=transport.test(plan.task)||!home.test(plan.task)&&transport.test(plan.prior);
+  const needsHome=home.test(plan.task)||!transport.test(plan.task)&&home.test(plan.prior);
+  const requestedMethods=needsNemt?[true,...(needsHome?[false]:[])]:[false];
+  const includeMethod=canSupplement&&plan.process&&requestedMethods.some(niche=>!docs.some(g=>referral.test(g.object.name)&&transport.test(g.object.name)===niche));
   const writing=!!d||channel.test(plan.task)&&/\b(?:write|rewrite|create|develop|draft|compose|make)\b/i.test(plan.task);
   // A named process alone isn't a voice guide. Honor an additional request
   // for founder-led writing without interpreting the process ID as a VSL.
@@ -118,16 +133,18 @@ export async function resolveSourceGuidance(db:SupabaseClient,org:string,scope:S
    &&(!d?.format||['video','vsl'].includes(d.format.key))
    &&/\b(?:vsls?|video|scripts?)\b/i.test(plan.task+' '+plan.prior);
   const [method,voice]=await Promise.all([
-   includeMethod?processSources(db,org,scope,plan.task):[],
+   includeMethod?processSources(db,org,scope,home.test(plan.task)||transport.test(plan.task)?plan.task:brief):[],
    wantVoice?resolveWritingFramework(db,org,scope,writingDirection('Write a founder-led VSL')):null,
   ]);
   const supplemental=voice?.guide&&founder.test(voice.guide.object.name)&&!plan.refs.includes(voice.guide.object.ref)?[voice.guide]:[];
-  return selectSourceRoles(plan,[...docs,...method,...supplemental],writing);
+  if(includeMethod&&!method.length)return missing;
+  return selectSourceRoles(plan,[...docs,...method.filter(g=>!refs.includes(g.object.ref)),...supplemental],writing);
  }
  const [method,selected]=await Promise.all([
   plan.process&&allowed&&classes.includes('playbook')?processSources(db,org,scope,/\bhome[ -]?care\b/i.test(plan.task)?plan.task:plan.task+' '+plan.prior):[],
   d?resolveWritingFramework(db,org,scope,d,classes.includes('playbook')):null
  ]);
+ if(plan.process&&/\b(?:process videos?|videos? (?:about|on|of) (?:the )?(?:practiscale )?process)\b/i.test(brief)&&!method.length)return missing;
  const guide=selected?.guide??null;
  return {explicit:false,required:!!selected?.required,guide,support:method.filter(g=>g.object.id!==guide?.object.id)};
 }

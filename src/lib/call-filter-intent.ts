@@ -19,11 +19,11 @@ export function normalizeTicketLinks(text:string) {
   return text.replace(/\b(ht|lt|(?:high|low)[- ]?tickets?|high|low)\s*[&/+]\s*(?=(?:lt|ht|high|low)\b)/gi,'$1 and ');
 }
 
-export function isTicketChange(text:string) {
+export function isSelectionChange(text:string) {
   const {ticketCategory, people, practiceType} = callDimensions(text);
-  if (!ticketCategory || practiceType) return false;
+  if (!ticketCategory && !practiceType) return false;
   return !people.replace(/\bboth\s+ticket\s+(?:types|tiers|categories)\b/gi,' ')
-    .replace(/\b(?:please|give|show|get|me|only|just|now|and|or|calls?)\b/gi,' ')
+    .replace(/\b(?:please|give|show|get|me|only|just|now|and|or|calls?|niche|what|about|for|from|do|the|same|with|instead|in|switch|to|analy[sz]e)\b/gi,' ')
     .replace(/[\s|&/+.!?]/g,'');
 }
 

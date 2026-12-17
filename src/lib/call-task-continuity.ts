@@ -1,4 +1,4 @@
-import {isTicketChange} from './call-filter-intent';
+import {callDimensions,isSelectionChange} from './call-filter-intent';
 import {resolveReviewFilterWithHistory,type ReviewHistoryTurn} from './call-review';
 import {isAnswerRefinement,isCallDeliverableContinuation,latestCallCount} from './request-plan';
 import {routingIntentText} from './routing-intent';
@@ -15,7 +15,7 @@ export function resolveCallTaskContinuity(task:string,history:ReviewHistoryTurn[
  const origin=[...users].reverse().find(turn=>!retry.test(turn.content.trim())&&latestCallCount(turn.content)!==undefined);
  if(origin&&/\b(payroll|ghl|earnings?|salary|salaries|revenue|show[ -]?rate|attendance|both sources?)\b/i.test(routingIntentText(origin.content)))return null;
  if(!origin||!/\b(concerns?|pain[ -]?points?|objections?|blockers?)\b/i.test(origin.content))return null;
- const swap=isTicketChange(task);
+ const swap=isSelectionChange(task);
  const refinement=isAnswerRefinement(task);
  // Once the deliverable changes to a series, "shorter" edits that series.
  // It must not silently turn back into a new concerns analysis.
@@ -26,7 +26,13 @@ export function resolveCallTaskContinuity(task:string,history:ReviewHistoryTurn[
  if(!swap&&!retryNow&&!refinement&&!isCallDeliverableContinuation(task))return null;
  // Replay presentation-only changes as neutral continuations. Never parse a
  // number of bullets, sentences or words as a new source selection.
- const asAnalysis=(s:string)=>retry.test(s.trim())||isAnswerRefinement(s)?'Consolidate client concerns and pain points':s;
+ const asAnalysis=(s:string)=>{
+  if(isSelectionChange(s)){
+   const {ticketCategory,practiceType}=callDimensions(s);
+   return ['Analyze',practiceType,ticketCategory==='both'?'HT and LT':ticketCategory?.replace('_',' '),'calls for concerns'].filter(Boolean).join(' ');
+  }
+  return retry.test(s.trim())||isAnswerRefinement(s)?'Consolidate client concerns and pain points':s;
+ };
  const replay=history.map(turn=>turn.role==='user'?{...turn,content:asAnalysis(turn.content)}:turn);
  const filter=resolveReviewFilterWithHistory(asAnalysis(task),replay,{...options,knownConsultants:[]});
  if(!filter.latest||!filter.latestCount)return null;

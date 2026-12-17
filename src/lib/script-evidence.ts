@@ -130,11 +130,11 @@ export function objectionDirection(instruction:string,referrals:boolean,topic?:s
  return [
   'This is one editorial topic from the prior outline. Follow the original brief and framework, never rank by frequency. Use a short title without numbering.',
   'Use only the assigned report for buyer detail. Quote only literal buyer wording from that section. Otherwise paraphrase without quotation marks. Do not mix buyers or assume the viewer has the same circumstances.',
-  'Use ordinary spoken language. Acknowledge the concern, show a specific conditional cost of delay supported by the same report and give one matching next step. Avoid stock openings, generic handoffs, invented deadlines and repeated calls to action.',
-  (referrals?'Demonstrate one relevant referral step':'Demonstrate one verified process step')+' through the scene. Make any limits specific to the example. No promised results or unsupported contract terms. Put source caveats in the notes unless needed to avoid misleading the viewer.',
+  'Use ordinary spoken language. Acknowledge the concern by showing its consequences. Skip filler like “that’s fair” or “that’s a reasonable concern”. Use a conditional cost of waiting from that report and one next step the viewer controls. Avoid stock openings, generic handoffs, invented deadlines and repeated calls to action.',
+  (referrals?'Demonstrate one relevant referral step':'Demonstrate one verified process step')+' with one specific example. Explain exactly what changes for this buyer if the step works. Keep contract terms conditional. No promised results or unsupported contract terms. Put source caveats in the notes unless needed to avoid misleading the viewer.',
   'For this entry, if compatible with the brief: '+objectionScene(topic?.split(' (check current')[0]??'')+' '+styles[index%styles.length],
   'Use your own words. Avoid boilerplate about checking written scope, waiting another week or introductions not being referrals. Show the actual distinction when relevant. Never remove a required warning or requested quotation.',
-  'Include all required strategy fields and hooks before <spoken> in under 650 characters. Keep notes after </spoken> under 1000 characters. Cite the assigned Scoring section and the applicable mechanism and framework with exact IDs outside the recording. Keep the audit concise.',
+  'Use only a literal quotation or a clear paraphrase. Never turn coaching recommendations into a buyer statement. Keep the notes concise and avoid adding factual claims in the audit. Include all required strategy fields and hooks before <spoken> in under 650 characters. Keep notes after </spoken> under 1000 characters. Cite the assigned Scoring section and the applicable mechanism and framework with exact IDs outside the recording. Keep the audit concise.',
  ].join(' ');
 }
 

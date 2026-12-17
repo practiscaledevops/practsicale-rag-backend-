@@ -33,6 +33,7 @@ import {taskGuidance} from '@/lib/task-guidance';
 import {resolvedGenerationTask,resolvedTaskIssues} from '@/lib/resolved-generation-task';
 import {planCompanyRequest,requestedDeliverable} from '@/lib/request-plan';
 import {isNicheCallLookup,nicheCallReport} from '@/lib/niche-call-report';
+import {namedClass} from '@/lib/training-series';
 import {ticketSummary} from '@/lib/call-filter-intent';
 import {describeFilter,parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
@@ -491,7 +492,7 @@ export async function POST(req: Request) {
   const continuedScriptEdit=completedJobId?resolveScriptEditContinuation(lastUser?.content??query,callHistory,completedJobId):undefined;
   if(isAnchoredScriptHookEdit(lastUser?.content??query)&&!continuedScriptEdit)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none','x-provider':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('Which script number should I use? I could not safely link that same script to the immediately preceding rewrite in the same saved result. No older script or full job was substituted.',['[input] Script number and saved result'])));stream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));}});
   const legacyCallAnalysisChoice=!!callTaskContinuity?.implicitSelection&&!body.callSelectionToken&&/what would you like[^?]{0,120}(?:call analysis|provide)/i.test([...businessScopeHistory].reverse().find(turn=>turn.role==='assistant')?.content??'');
-  const requestedSameCalls=selectedEdit||selectedPayrollCheck||continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice;
+  const requestedSameCalls=!callTaskContinuity?.ticketSwap&&(selectedEdit||selectedPayrollCheck||continuesCallSelection(lastUser?.content??query)||!!callTaskContinuity?.implicitSelection&&!legacyCallAnalysisChoice);
   if(requestedSameCalls&&!completedJobId&&!body.callSelectionToken)return createDataStreamResponse({headers:{...rateLimitHeaders(rl),'x-model':'none'},async execute(stream){stream.write(formatDataStreamPart('text',clarificationWithOptions('The previous call membership was not saved with this older reply. Choose a fresh selection or identify the calls; I will not silently replace those same calls with today’s latest calls.',['Select the latest '+(planCompanyRequest(query,callHistory).latestCount??1)+' calls again','[input] Specify call IDs or a selection'])));}});
   const inheritedPlan=planCompanyRequest(query,callHistory);
   const latestSavedDeliverable=completedJobId?requestedDeliverable(lastUser?.content??query):'general';
@@ -919,7 +920,8 @@ export async function POST(req: Request) {
       let latestSavedEvidence:Awaited<ReturnType<typeof loadLatestScoringEvidence>>|null=null;
       const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
       const direction=writingDirection(currentBrief,recentTurns.slice(0,-1),requestPlan.deliverable==='writing');
-      const frameworkWork=direction||sourceRequest.refs.length||sourceRequest.process
+      const trainingRequest=namedClass(sourceRequest.task)??(!sourceRequest.direct.length?namedClass(sourceRequest.prior):undefined);
+      const frameworkWork=trainingRequest||direction||sourceRequest.refs.length||sourceRequest.process
         ?resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,sourceRequest,direction,knowledgeScope.retrieval.lanes):null;
       let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
@@ -1168,7 +1170,7 @@ export async function POST(req: Request) {
       // explicitly numbered draft before asking it for missing context.
       const draftRef=!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
         ? numberedDraftCandidate : null;
-      const namedSourceOnly=!!(sourceRequest.refs.length||sourceRequest.process)
+      const namedSourceOnly=!!(trainingRequest||sourceRequest.refs.length||sourceRequest.process)
         &&!/\b(?:payroll|ghl|crm|scoring|transcripts?|reports?|salary|show[ -]?ups?|revenue|customers?|statistics|sales figures|calls?\s+(?:from|by|for)|compare\s+with\s+other)\b/i.test(currentBrief)
         &&!/\b(?:latest|yesterday|last|past)\b[^.!?\n]{0,50}\bcalls?\b/i.test(currentBrief);
       const frameworkOnly=!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
@@ -1453,7 +1455,17 @@ export async function POST(req: Request) {
         ? concernBrief({reports:latestSavedEvidence.structuredReports,chunks,cards:latestEvidence.scorecard,stats:latestEvidence.selectionStats,pinned:usingPinnedSelection,zone:timeZone,task:lastUser?.content??query,basis:LATEST_SAVED_SCORING_BASIS,note:latestEvidence.note,projection:latestSavedEvidence.projection}):undefined;
       const generationEvidence=focusedBrief?[buildDateNote(timeZone,Date.now(),timeZoneFromUser),focusedBrief.context,selectedGuidance?.warning].filter(Boolean).join('\n\n'):context;
       const strategyNotes=assignments?.[0]?.spokenIndex===2&&/strateg/i.test(assignments[0].sections[1]??'')&&assignments[0].sections.length===5;
-      const deliveryContract=[deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
+      // Explicit sales teaching supplies the persuasion technique. A process
+      // source supplies company facts. Neither supplies a buyer quotation.
+      const teaching=selectedSources.filter(g=>g.object.object_type==='framework'&&g.object.source_expert
+        && (trainingRequest?g.object.source_expert.toLowerCase().split(/\s+/).at(-1)===trainingRequest:sourceRequest.direct.includes(g.object.ref)));
+      const methods=selectedSources.filter(g=>/\breferrals?\b/i.test(g.object.name));
+      const application=creative?[
+        teaching.length?'Use an applicable sales technique from the requested training in the actual copy. Demonstrate it with a concrete question or action. Cite the matching training passage outside the spoken text when notes are allowed. A source label alone is insufficient.':'',
+        methods.length&&(sourceRequest.process||methods.some(g=>sourceRequest.direct.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
+      ].filter(Boolean).join(' '):'';
+      const guideCheck=[framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
+      const deliveryContract=[application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
         framework?frameworkRule:'',
         framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
@@ -1583,7 +1595,7 @@ export async function POST(req: Request) {
               onRetry:()=>{seriesWork.reviewRetries++;progress('Rechecking a script after a temporary interruption');},
               verify:retry=>checkFaithfulness(reviewContext,
                 text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused&&retry?18000:14000)]),
-                {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:framework?frameworkCheck:undefined, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                {question:(objectionBrief&&(assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
             if(!verdict?.checked)seriesWork.unavailable++;else if(!verdict.grounded)seriesWork.rejected++;
             if(verdict?.usage){
@@ -1744,7 +1756,7 @@ export async function POST(req: Request) {
         const verificationTask = {
           question:objectionBrief||framework&&selectedEdit?currentBrief:query,
           earlierWritingBriefs:priorBriefs,
-          writingFramework:framework?frameworkCheck:undefined,
+          writingFramework:guideCheck,
           trustedPolicy: [verificationPolicy(groundingPrompt),focusedBrief?CONCERN_CHECK:'',generalWork?GENERAL_WORK:'',conversation.draft?DRAFT_POLICY:''].filter(Boolean).join('\n'),
           documentLookupPolicy: documentLookup ? documentVerificationPolicy(groundingPrompt) : undefined,
         };
