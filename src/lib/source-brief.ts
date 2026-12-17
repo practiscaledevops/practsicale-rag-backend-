@@ -1,3 +1,4 @@
+import {catalogHint} from './catalog-method';
 /** A pasted Brain catalog is a set of pointers. Its summaries, badges,
  * dates and example text are not user-supplied roster filters or evidence. */
 const heading=/^[ \t]*((?:[A-Z]{2,8}-){1,2}\d{3,6})[ \t]+[^\r\n]{3,260}$/gm;
@@ -40,7 +41,11 @@ export const processIntent=(task:string)=>(
  &&/\b(?:practic?scale|afra|our|we|process|system|partners?|providers?|generate|get|build|work|works|nemt|introductions?)\b/i.test(task))
  &&!/\b(?:employee|staff|affiliate|hiring|loyalty|coupon|recruitment|payroll|salary|commission|bonus|referral code)\b/i.test(task);
 
+export function shortEdit(text:string){
+ return /^(?:(?:ab|please|now)[ ,]+)?(?:(?:more |less )?(?:warm|formal|direct|friendly|conversational|professional|punchy|concise)|shorter|longer|punchier|warmer|simpler|tighter|in (?:english|roman urdu|urdu)|(?:isko|isi ko|usko) (?:aur )?[\w ]{1,45}(?:likho|karo|kero|banao))(?:[, ]+please)?[. !?]*$/i.test(text.trim());
+}
 function sourceEdit(text:string){
+ if(shortEdit(text))return true;
  return /^(?:please\s+)?(?:now\s+)?(?:rewrite|polish|shorten|expand|edit|change|rework|translate|revise|make|turn|adapt|use|write|and|keep|give|continue|based on|from|using|convert|transform|clarify|explain|can you|could you)\b/i.test(text.trim())
    &&/\b(?:these|those|same|that|them|it|this|above|previous|earlier|opening|hook|shorter|longer|both sources|script\s*#?\s*\d+)\b/i.test(text)
    &&!/\b(?:new topic|different (?:document|source|framework)|instead|forget|ignore|without (?:using )?(?:the |these |those )?(?:sources?|playbooks?|documents?|frameworks?)|skip|do not use|don't use|payroll|GHL)\b/i.test(text);
@@ -60,7 +65,7 @@ export function sourceBrief(raw:string,history:readonly {role:string;content:str
    if(processIntent(earlier.task)){process=true;prior=earlier.task;}
   }
  }
- if(!refs.length&&sourceEdit(task)){
+ if(!refs.length&&!catalogHint(task)&&sourceEdit(task)){
   // Follow only consecutive user edits. A derived email or script may itself
   // mention referrals, but it does not supersede the explicit source set.
   for(const t of history.filter(t=>t.role==='user').slice(-12).reverse()){
@@ -69,9 +74,30 @@ export function sourceBrief(raw:string,history:readonly {role:string;content:str
    const method=processIntent(old.task);
    process=process||method;
    if(refs.length){prior=old.task;break;}
-   if((method||/\bmaster\s*class\b/i.test(old.task))&&!prior)prior=old.task;
+   if((method||catalogHint(old.task)||/\bmaster\s*class\b/i.test(old.task))&&!prior)prior=old.task;
    if(!sourceEdit(old.task))break;
   }
  }
  return {task,refs,direct,process,prior};
+}
+
+export const sourceRetry='Retry the same sources';
+export const sourceTimeout='The authorized company guidance is temporarily unavailable. Your question and source scope are preserved.';
+export const sourceProblem='I couldn’t verify the requested sources in this search scope.';
+export function resumeBrief<T extends {role:string;content:string}>(turns:T[]){
+ const out=turns.slice();
+ for(let i=2;i<out.length;i++){
+  const a=out[i-1],u=out[i],original=out[i-2];
+  if(u.role!=='user'||a.role!=='assistant'||original.role!=='user'||![sourceProblem,sourceTimeout].some(marker=>a.content.trim().startsWith(marker)))continue;
+  const answer=u.content.trim();
+  if(answer===sourceRetry){out[i]={...u,content:original.content};continue;}
+  const correction=/^(?:use\s+)?((?:[a-z]{2,8}-){1,2}\d{3,6})[.!]?$/i.exec(answer)?.[1]?.toUpperCase();
+  if(!correction||!sourceRefs(correction).length)continue;
+  const old=splitSourceBrief(original.content);
+  const refs=sourceRefs(old.task);
+  if(refs.length!==1||old.refs.length)continue;
+  const content=old.task.replace(/[\u2010-\u2014\u2212]/g,'-').replace(new RegExp('\\b'+refs[0]+'\\b','gi'),correction);
+  out[i]={...u,content};
+ }
+ return out;
 }

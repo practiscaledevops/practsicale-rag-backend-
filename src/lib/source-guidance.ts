@@ -1,3 +1,4 @@
+import {catalogHint,catalogMatch} from './catalog-method';
 import {classRefs,namedClass} from './training-series';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import type {ScopeFilters} from './auth/scope';
@@ -103,6 +104,18 @@ async function processSources(db:SupabaseClient,org:string,scope:ScopeFilters,br
  }).catch(()=>[]);
 }
 
+
+async function catalogSource(db:SupabaseClient,org:string,hint:NonNullable<ReturnType<typeof catalogHint>>){
+ const key=JSON.stringify(['catalog-title',org,hint.title]);
+ return inFlightRead(key,AbortSignal.timeout(4200),async()=>{
+  const found=await db.from('knowledge_objects').select('id,ref,name,version,status,internal_validation,effective_from,effective_until')
+    .eq('org_id',org).eq('status','active').eq('intelligence_class','playbook')
+    .ilike('name','%'+hint.anchor+'%').limit(65).abortSignal(AbortSignal.timeout(3800));
+  if(found.error||!found.data||found.data.length>64)return null;
+  return catalogMatch(hint,found.data.filter(row=>eligibleKnowledge(row,'current')));
+ }).catch(()=>null);
+}
+
 export async function resolveSourceGuidance(db:SupabaseClient,org:string,scope:ScopeFilters,plan:Brief,d:Direction,lanes:Lanes=null):Promise<SourceSet>{
  const classes=allowedClasses(lanes);
  const empty={required:false,guide:null,support:[],explicit:false};
@@ -110,14 +123,16 @@ export async function resolveSourceGuidance(db:SupabaseClient,org:string,scope:S
  const brief=plan.task+' '+plan.prior;
  const author=namedClass(plan.task)??(!plan.direct.length?namedClass(plan.prior):undefined);
  const missing={...empty,required:true,explicit:true};
- if(plan.refs.length||author){
+ const title=author||plan.refs.length?null:catalogHint(plan.task)??catalogHint(plan.prior);
+ const chosen=title&&allowed&&classes.includes('playbook')?await catalogSource(db,org,title):null;
+ if(plan.refs.length||author||chosen){
   if(!allowed)return missing;
   const training=author&&classes.includes('playbook')?await classRefs(db,org,author):[];
   if(author&&!training.length)return missing;
   // When exact codes already identify parts of this course, respect that subset.
-  const refs=author&&!plan.refs.some(ref=>training.includes(ref))?[...new Set([...plan.refs,...training])]:plan.refs;
+  const refs=author&&!plan.refs.some(ref=>training.includes(ref))?[...new Set([...plan.refs,...training])]:chosen?[chosen.ref]:plan.refs;
   const docs=await loadIndexedRefs(db,org,refs,scope,classes);
-  if(!docs.length)return {...empty,required:true,explicit:true};
+  if(!docs.length||chosen&&!docs.some(g=>g.object.id===chosen.id&&g.object.version===chosen.version))return missing;
   // A writing framework and a process playbook answer different questions.
   // An explicit, exclusive source restriction always wins.
   const canSupplement=classes.includes('playbook')&&!/\b(?:solely|exclusively|(?:use|using|from|with) only|only (?:these|the|use|from)|without (?:other|additional|extra)|exclude|ignore|skip|do not use|don't use)\b/i.test(plan.task+' '+plan.prior);

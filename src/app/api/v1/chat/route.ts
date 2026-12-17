@@ -52,7 +52,8 @@ import { demoScopedReport, readScopedReport } from "@/lib/connectors/scoped-repo
 import {answerWordLimit,answerWords} from '@/lib/answer-length';
 import {crmSalesReport} from '@/lib/connectors/crm-report';
 import {spokenWordLimit,spokenLimitIssues} from '@/lib/answer-length';
-import {sourceBrief,splitSourceBrief} from '@/lib/source-brief';
+import {catalogHint} from '@/lib/catalog-method';
+import {sourceBrief,splitSourceBrief,resumeBrief,sourceProblem,sourceRetry,sourceTimeout} from '@/lib/source-brief';
 import {causeSeries} from '@/lib/script-workload';
 import {resolveSourceGuidance,seriesLayout,sourceUse,referralUse,sourceLane} from '@/lib/source-guidance';
 import {shortScriptLayout,frameworkRule,frameworkCheck,firstBriefContext,earlierWritingBriefs,directFrameworkTask,draftingChecklist,writingDirection} from '@/lib/writing-framework';
@@ -330,7 +331,7 @@ export async function POST(req: Request) {
   const olderUserTurns = body.earlierContext?.userTurns?.map(turn => ({ ...turn, role: "user" as const })) ?? [];
   // A long chat keeps only its most recent turns (the summary stands in for the
   // rest) so it degrades gracefully instead of failing validation.
-  const rawTurns = body.messages.filter((m) => m.role === "user" || m.role === "assistant");
+  const rawTurns = resumeBrief(body.messages.filter((m) => m.role === "user" || m.role === "assistant"));
   const sourceRequest=sourceBrief(rawTurns.at(-1)?.role==='user'?rawTurns.at(-1)!.content:'',[...olderUserTurns,...rawTurns.slice(0,-1)]);
   // Keep actual user constraints. Library previews are neither trusted evidence
   // nor instructions to select a new consultant, practice, ticket or date.
@@ -922,7 +923,8 @@ export async function POST(req: Request) {
       const currentBrief=objectionBrief??callTaskContinuity?.resumedTask??lastUser?.content??query;
       const direction=writingDirection(currentBrief,recentTurns.slice(0,-1),requestPlan.deliverable==='writing');
       const trainingRequest=namedClass(sourceRequest.task)??(!sourceRequest.direct.length?namedClass(sourceRequest.prior):undefined);
-      const frameworkWork=trainingRequest||direction||sourceRequest.refs.length||sourceRequest.process
+      const titleRequest=catalogHint(sourceRequest.task)??catalogHint(sourceRequest.prior);
+      const frameworkWork=titleRequest||trainingRequest||direction||sourceRequest.refs.length||sourceRequest.process
         ?resolveSourceGuidance(supabaseAdmin(),ctx.orgId,scope,sourceRequest,direction,knowledgeScope.retrieval.lanes):null;
       let selectedGuidance:Awaited<ReturnType<typeof taskGuidance>>|null=null;
       if(latestFilter.latest&&!completedEvidence){
@@ -1171,7 +1173,7 @@ export async function POST(req: Request) {
       // explicitly numbered draft before asking it for missing context.
       const draftRef=!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
         ? numberedDraftCandidate : null;
-      const namedSourceOnly=!!(trainingRequest||sourceRequest.refs.length||sourceRequest.process)
+      const namedSourceOnly=!!(titleRequest||trainingRequest||sourceRequest.refs.length||sourceRequest.process)
         &&!/\b(?:payroll|ghl|crm|scoring|transcripts?|reports?|salary|show[ -]?ups?|revenue|customers?|statistics|sales figures|calls?\s+(?:from|by|for)|compare\s+with\s+other)\b/i.test(currentBrief)
         &&!/\b(?:latest|yesterday|last|past)\b[^.!?\n]{0,50}\bcalls?\b/i.test(currentBrief);
       const frameworkOnly=!draftRef&&!hasAttachments&&!body.refreshSource&&!livePlan&&!latestEvidence&&!completedEvidence&&!structuredGuidance
@@ -1191,7 +1193,7 @@ export async function POST(req: Request) {
         && !callTaskContinuity && !objectionBrief && !body.callSelectionToken && !recalledScope && !deepAnalysis
         && !body.creative?.layerNames?.length && requestPlan.deliverable!=='report'
         && settings.features.faithfulnessCheck && !latestFilter.isReview;
-      const directCreative = openTask && conversation.general && !direction;
+      const directCreative = openTask && conversation.general && !trainingRequest && !titleRequest && !direction?.title && !direction?.ref && !(await frameworkWork)?.required && !(await frameworkWork)?.guide;
       if(draftRef||editedChunks||frameworkOnly||directCreative){
         const intent=heuristicIntent(query);
         const coaching=(requestPlan.deliverable==='coaching'||/\b(?:coaching|drill)\b/i.test(query));
@@ -1220,7 +1222,7 @@ export async function POST(req: Request) {
         }), requestSignal);}catch(error){
           if(requestSignal.aborted||!(isSearchTimeout(error)||error instanceof Error&&error.message==='RETRIEVAL_DEADLINE'||(error as {code?:string})?.code==='CONFIGURATION_UNAVAILABLE'))throw error;
           dataStream.writeData({type:'status',stage:'retrieval',label:'Company guidance is temporarily unavailable'});
-          dataStream.write(formatDataStreamPart('text','The authorized company guidance is temporarily unavailable. Your question and source scope are preserved. Please retry; no company claims or script have been generated from missing evidence.'));
+          dataStream.write(formatDataStreamPart('text',clarificationWithOptions(sourceTimeout,[sourceRetry,'[input] Change the request'])));
           dataStream.writeData({type:'generation_receipt',model:'none',engine:'authorized source retrieval',mode:'source unavailable',creative:false,faithfulness:'Source retrieval unavailable; no claims generated',warnings:['Scoped source reads timed out after bounded recovery']});
           dataStream.write(formatDataStreamPart('finish_message',{finishReason:'stop',usage:{promptTokens:0,completionTokens:0}}));return;
         }
@@ -1256,7 +1258,7 @@ export async function POST(req: Request) {
       const support=resolvedFramework?.support??[];
       const selectedSources=framework?[framework,...support]:support;
       if(resolvedFramework?.required&&!framework&&(!resolvedFramework.explicit||!support.length)){
-        dataStream.write(formatDataStreamPart('text',resolvedFramework.explicit?'I could not verify all requested source codes in the current scope. Check the references or the selected knowledge sources. I have kept the writing brief and will not substitute another document.':'I couldn’t verify the named writing framework in the selected sources. Please check its title or reference and include Playbooks in the search. I’ll keep your brief and the requested format.'));
+        dataStream.write(formatDataStreamPart('text',clarificationWithOptions(sourceProblem+(sourceRequest.direct.length===1&&sourceRequest.refs.length===1?' Send the corrected source code to reuse your brief, or retry after checking the search scope.':' You can retry this brief after checking the source selection or tell me which sources to use.'),[sourceRetry,sourceRequest.direct.length===1&&sourceRequest.refs.length===1?'[input] Corrected source code':'[input] Revised request and sources'])));
         dataStream.writeData({type:'generation_receipt',model:'none',engine:'writing framework lookup',mode:'clarification',creative:false,faithfulness:'Named framework unavailable in current scope'});return;
       }
       for(const reference of selectedSources){
@@ -1466,8 +1468,9 @@ export async function POST(req: Request) {
         teaching.length?'Use an applicable sales technique from the requested training in the actual copy. Demonstrate it with a concrete question or action. Cite the matching training passage outside the spoken text when notes are allowed. A source label alone is insufficient.':'',
         methods.length&&(sourceRequest.process||methods.some(g=>requestedCodes.includes(g.object.ref)))?'Demonstrate the relevant PractiScale process in the spoken copy with a specific example for the requested audience. For NEMT use transportation coverage and referral partners, for home care use the relevant healthcare partner method. Use only the steps actually supported in this niche. Use a different step for each objection where possible. Never transfer a sector-specific example to another niche. Cite the matching process passage outside the recording when notes are allowed.':'',
       ].filter(Boolean).join(' '):'';
-      const guideCheck=[framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
-      const deliveryContract=[application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
+      const methodRule=titleRequest&&selectedSources.length?'Apply the named method to the requested deliverable. Translate its relevant steps into concrete actions or copy. Preserve the structure on edits and keep citations outside public copy unless requested. Distinguish proposed examples from source facts.':'';
+      const guideCheck=[methodRule,framework?frameworkCheck:'',application?'Check that the requested method is visibly applied in the copy, respecting partial edits, format and length. '+application:''].filter(Boolean).join(' ')||undefined;
+      const deliveryContract=[methodRule,application,deliveryInstruction(currentBrief),generalWork&&!directCreative?GENERAL_WORK:'',
         framework?frameworkRule:'',
         framework?shortScriptLayout(currentBrief,framework.context,wordLimit):'',
         scriptSpec&&!assignments&&framework?seriesLayout(currentBrief,framework.context):'',
