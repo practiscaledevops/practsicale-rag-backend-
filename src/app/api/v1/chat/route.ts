@@ -40,7 +40,7 @@ import {describeFilter,parseCallReviewFilter} from '@/lib/call-review';
 import {needsExhaustiveAnalysis,allHistoricalAnalysis,exhaustiveCoverageAnswer} from '@/lib/exhaustive-analysis';
 import { recallUserStatement } from "@/lib/conversation-recall";
 import { formatReportRange, recallRequestedReportScope, reportSourceLabels, resolveReportFollowup, supplementRecalledReportScope } from "@/lib/connectors/report-followup";
-import {fillScriptTiming} from '@/lib/script-series';
+import {fillConcernSource,fillScriptTiming} from '@/lib/script-series';
 import {outlineScripts,objectionScope,clipPractice} from '@/lib/concern-follow-up';
 import {agendaEvidence,citedConcernTopics,concernPackets,objectionDirection,writingEvidence} from '@/lib/script-evidence';
 import {listedScriptAssignments} from '@/lib/assigned-scripts';
@@ -1638,10 +1638,13 @@ export async function POST(req: Request) {
             firstModelTextAt??=Date.now();
             promptTokens+=draft.usage.promptTokens??0;
             completionTokens+=draft.usage.completionTokens??0;
-            const copy=packet?fillScriptTiming(draft.text):draft.text;
+            const sourceDraft=packet&&outline&&clipScope&&!sourceRequest.process&&!instruction.startsWith('Correct one rejected draft.')
+              ?fillConcernSource(draft.text,packet.section):draft.text;
+            const copy=packet?fillScriptTiming(sourceDraft):sourceDraft;
             return {text:latestSavedEvidence&&!planning?expandEvidenceCitations(copy,retrievedIds):copy,finishReason:draft.finishReason};
           },
           issues:text=>[
+            ...(text.includes('{{concern_source}}')?['Replace the unresolved concern marker with the full assigned Scoring citation in notes.']:[]),
             ...validateCitations(text,retrievedIds).fabricated.map(id=>'Unsupported citation '+id),
             ...(strategyNotes&&framework&&!validateCitations(text.split('### B.')[1]?.split('### C.')[0]??'',framework.chunks.map(c=>c.id)).valid.length?['In B cite a full section ID for the selected writing framework and apply its relevant steps.']:[]),
             ...(objectionBrief&&sourceRequest.process&&support.some(g=>/\breferrals?\b/i.test(g.object.name))&&!validateCitations(text,support.filter(g=>/\breferrals?\b/i.test(g.object.name)).flatMap(g=>g.chunks.map(c=>c.id))).valid.length?['Cite a relevant referral process section ID in the production notes for the mechanism described.']:[]),

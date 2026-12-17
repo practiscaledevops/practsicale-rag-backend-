@@ -1,4 +1,5 @@
 import {it,expect} from 'vitest';
+import {fillConcernSource} from '@/lib/script-series';
 import {concernPackets,objectionDirection} from '@/lib/script-evidence';
 import {correctedClip,suggestedClip} from '@/lib/jobs/script-batches';
 import {writeScriptSeries} from '@/lib/script-series';
@@ -47,6 +48,14 @@ it('uses the exact scheduler assignment for both drafting and independent review
  expect(result.retries).toBe(0);
 });
 
+it('adds an authorized QA note only outside speech and separates repair from drafting',()=>{
+ const id='12345678-1234-1234-1234-123456789abc';
+ const draft='A\n<spoken>Real example.</spoken>\n- {{concern_source}}\nNext note';
+ expect(fillConcernSource(draft,id)).toContain('['+id+']\nNext note');
+ for(const s of [draft+' {{concern_source}}','A\n<spoken>{{concern_source}}</spoken>',JSON.stringify(draft)])expect(fillConcernSource(s,id)).toBe(s);
+ expect(fillConcernSource(draft,'other')).toBe(draft);
+ expect(objectionDirection('Correct one rejected draft.\nWrite only script 1 of 6',false,'price',true)).not.toContain('205');
+});
 it('limits suggestions to unique phrases and protects citations, structure and length',()=>{
  const raw='Title\n<spoken>\nOne choice. One issue. Try asking when.\n</spoken>\n[original]';
  expect(suggestedClip(raw,[['One issue','One concern']])).toContain('One concern');
@@ -81,7 +90,7 @@ it('checks the whole corrected clip again and never publishes its rejected versi
   spec:{count:2,minutes:0},isolatedClips:true,citedTopics:['a','b'],
   signal:new AbortController().signal,deadline:Date.now()+120000,
   generate:async task=>({finishReason:'stop',text:task.startsWith('Correct one')?'[[3,"Consider this option."]]':
-   task.includes('script 1 of')?'Example\n<spoken>\nUnsupported claim.\n</spoken>':'Other\n<spoken>\nAsk an expert.\n</spoken>'}),
+   task.includes('script 1 of')?'Example\n<spoken>Unsupported claim.</spoken>':'Other\n<spoken>\nAsk an expert.\n</spoken>'}),
   verify:async text=>{checked.push(text);const ok=!text.includes('Unsupported');return {checked:true,grounded:ok,unsupported:ok?[]:['Remove this claim']};},
   issues:()=>[],progress:()=>{},publish:text=>published.push(text),
  });
