@@ -1,8 +1,8 @@
 import {expect,it} from 'vitest';
 import {answerCheckTimeoutMs,scriptCheckTimeoutMs,verificationTimeoutMs} from '@/lib/verification-timeout';
-it('allows early recovery only for small mapped clips with a full retry available',()=>{
+it('allows mapped clips to finish under load while reserving time for a retry',()=>{
  const id='gpt-6.1-sol';
- expect(scriptCheckTimeoutMs(id,true,true,false,60000,31000)).toBe(8000);
+ expect(scriptCheckTimeoutMs(id,true,true,false,60000,31000)).toBe(24000);
  expect(scriptCheckTimeoutMs(id,true,true,true,60000,31000)).toBe(18000);
  expect(scriptCheckTimeoutMs(id,true,true,false,30000,31000)).toBe(14000);
  expect(scriptCheckTimeoutMs(id,false,true,false,60000,31000)).toBe(14000);

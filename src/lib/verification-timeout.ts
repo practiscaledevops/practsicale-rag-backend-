@@ -5,10 +5,11 @@ export function verificationTimeoutMs(modelId:string,shortAnswer:boolean,remaini
  return Math.max(1,Math.min(modelBudget,Math.floor(remainingMs)));
 }
 
-/** A small isolated review normally finishes well before the writer. Only
- * start recovery early if there is room for a full independent retry. */
+/** Six parallel writers create a burst of simultaneous reviews. Let an
+ * in-flight check finish under load instead of multiplying model work.
+ * Keep the retry inside the caller's separate 48s outer deadline. */
 export function scriptCheckTimeoutMs(model:string,focused:boolean,clip:boolean,retry:boolean,remaining:number,contextChars:number){
- if(focused&&clip&&!retry&&remaining>40000&&contextChars<=40000&&model==='gpt-6.1-sol')return 8000;
+ if(focused&&clip&&!retry&&remaining>50000&&contextChars<=40000&&model==='gpt-6.1-sol')return 24000;
  return focused&&retry?18000:14000;
 }
 
