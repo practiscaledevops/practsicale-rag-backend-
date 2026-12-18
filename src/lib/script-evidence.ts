@@ -86,8 +86,10 @@ export function concernPackets(topics: readonly string[],reports:SelectedSavedSc
   const index=owners.get(id);
   if(index===undefined)return;
   const report=reports[index];
-  const sections=report.sections.map(s=>mapped.byId.get(s.id)!);
-  const context='Single assigned buyer example from call '+(index+1)+' of '+reports.length+'. Only this call supports buyer details. Never infer frequency, comparisons or facts about any other call. Distinguish recorded buyer language from coaching suggestions.\n'
+  // Keep the complete report but put the assigned section first. Other
+  // sections may include invented coaching dialogue or different objections.
+  const sections=[mapped.byId.get(id)!,...report.sections.filter(s=>s.id!==id).map(s=>mapped.byId.get(s.id)!)];
+  const context='Single assigned buyer example from call '+(index+1)+' of '+reports.length+'. Only this call supports buyer details. Never infer frequency, comparisons or facts about any other call. The first section below is the assigned concern source. Check the exact wording there. Other sections from the same call provide context. Distinguish recorded buyer language from coaching suggestions.\n'
     +JSON.stringify({selectedCall:report.selectedCall,metadata:report.metadata})+'\n'+buildContext(sections);
   packets.set(topic,{topic,section:id,context,ids:new Set(sections.map(s=>s.id))});
  }
@@ -119,11 +121,11 @@ function objectionScene(label:string){
  if(/\b(?:paperwork|capacity|intake|overwhelm|staffing|workload|administrative)\b/i.test(label))
   return 'Use a hypothetical capacity decision. For example, match one potential referral partner to a service area the team can already cover. No claims that outreach controls volume or solves paperwork.';
  if(/\b(?:payer|private[ -]?pay|medicaid|reimbursement|collections?|payment (?:uncertainty|risk|certainty|security|reliability|concerns?))\b/i.test(label))
-  return 'Follow an inquiry to intake. Show the difference between who refers and who pays with a concrete question about accepted payment arrangements. In a hypothetical example, show exactly what a service-area match can establish and which payment question is still open. Keep the buyer’s specific concern intact. Present any payer comparison only as this buyer’s perception in the Scoring note. Do not assert anything about payer performance, coverage or terms. Explicitly distinguish any proposed check from the documented targeting step.';
+  return 'Follow an inquiry to intake. Show the difference between who refers and who pays with a concrete question about accepted payment arrangements. Demonstrate what one partner targeting criterion tells you. A proposed payment check is a separate hypothetical exercise. Keep the actual payer concern visible without making comparative claims about reimbursement.';
  if(/\b(?:funds?|money|cash|financ\w*|budget|afford\w*|payment|investment|cost|price)\b/i.test(label))
-  return 'Separate a delay in funds from affordability. Make the decision about cash available after operating expenses. Use a practical planning step that costs nothing.';
+  return 'Separate a delay in funds from affordability. Follow the actual concern. If it is timing, distinguish when funds are available from whether the method fits. Use a concrete fit question the viewer can investigate before making a commitment. Do not assume financial hardship or invent payment arrangements.';
  if(/\b(?:think\w*|decision|delay|timing|hesita\w*)\b/i.test(label))
-  return 'Turn hesitation into one unresolved question. Demonstrate how to ask it in a follow-up meeting and decide what would make the answer useful.';
+  return 'Respect the request for time. Demonstrate how to turn a pause into one specific question about fit the viewer could check before deciding. Do not invent a reason for hesitation or assume a future appointment.';
  return 'Choose a concrete moment unique to this objection and one action the buyer could take there.';
 }
 

@@ -10,6 +10,10 @@ it('routes only exact planned topics to their whole report and falls back on mis
  const packet=concernPackets(topics,reports,chunks)!;
  const task='Batch position: script 1 of 2. Focus on '+JSON.stringify(topics[0])+'.';
  const review={text:'A proposed scene',citations:[ids[0],'guide']};
+ const reversed=reports.map(r=>({...r,sections:[...r.sections].reverse()}));
+ const ordered=concernPackets(topics,reversed,chunks)!(task,review)!.context;
+ expect(ordered.indexOf('evidence '+ids[0])).toBeGreaterThan(0);
+ expect(ordered.indexOf('evidence '+ids[0])).toBeLessThan(ordered.indexOf('evidence other0'));
  expect(packet(task,review)?.context).toContain('evidence other0');
  expect(packet(task,review)?.context).not.toContain('evidence other1');
  expect(packet(task.replace('1 of','2 of'),review)).toBeUndefined();
@@ -107,6 +111,26 @@ it('checks the whole corrected clip again and never publishes its rejected versi
  expect(checked.at(-1)).toContain('Consider this option.');
  expect(published.join('')).not.toContain('Unsupported');
  expect(result).toMatchObject({verified:2,retries:1});
+});
+it('drops a repeatedly rejected draft without discarding its assignment or review issues',async()=>{
+ const tasks:string[]=[],published:string[]=[];
+ const result=await writeScriptSeries({
+  spec:{count:2,minutes:0},isolatedClips:true,citedTopics:['funds','proof'],
+  signal:new AbortController().signal,deadline:Date.now()+120000,
+  generate:async task=>{
+   tasks.push(task);
+   return {finishReason:'stop',text:task.startsWith('Correct one')?'[[3,"Still unsupported."]]':
+    task.includes('Start fresh')?'Timing\n<spoken>Investigate fit before committing.</spoken>':
+    task.includes('script 1 of')?'Funds\n<spoken>Old assumption.</spoken>':'Proof\n<spoken>Check this sample.</spoken>'};
+  },
+  verify:async text=>{const bad=/Old assumption|Still unsupported/.test(text);return {checked:true,grounded:!bad,unsupported:bad?['Wrong premise']:[]};},
+  issues:()=>[],progress:()=>{},publish:text=>published.push(text),
+ });
+ expect(result.verified).toBe(2);
+ expect(tasks.at(-1)).toContain('Wrong premise');
+ expect(tasks.at(-1)).toContain('Focus on "funds"');
+ expect(tasks.at(-1)).not.toContain('Still unsupported');
+ expect(published.join('')).not.toMatch(/Old assumption|Still unsupported/);
 });
 it('starts six mapped clips together, verifies independently and saves only ordered, verified copy',async()=>{
  for(const isolatedClips of [true,false]){
