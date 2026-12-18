@@ -193,7 +193,7 @@ export async function checkFaithfulness(
       parse: safeParseVerdict,
     }];
     if(task?.suggestClipRepair){
-      inputs[0].system+=' For this script only, if rejecting it, keep grounded false and list every unsupported assertion as usual. Where a local correction is sufficient also include an optional replacements array in the JSON, up to three [exact original substring, replacement phrase] pairs. Use unique short literal text on one line. Keep citations, timing, tags, meaning and length. Correct the actual problem without dropping examples or required content. Do not suggest an edit if broader work is needed. A separate check will be required for any change.';
+      inputs[0].system+=' For this script only, if rejecting it, keep grounded false and list every unsupported assertion as usual. Return three JSON fields for a rejection: grounded, unsupported and replacements. If a localized correction is safe, give replacements as up to three [exact original substring, replacement phrase] pairs of strings, otherwise an empty array. Copy a unique 5 to 200 character fragment exactly from the draft with the same punctuation. Exclude IDs, brackets, tags and line breaks. Change just the problematic phrase in the spoken copy or notes. Keep citations, timing, tags, meaning and length. Correct the actual problem without dropping examples or required content. Do not suggest an edit if broader work is needed. A separate check will be required for any change.';
       inputs[0].parse=text=>{
         const verdict=safeParseVerdict(text);
         if(!verdict||verdict.grounded)return verdict;

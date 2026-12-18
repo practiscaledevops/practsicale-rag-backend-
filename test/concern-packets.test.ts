@@ -1,5 +1,4 @@
 import {it,expect} from 'vitest';
-import {fillConcernSource} from '@/lib/script-series';
 import {concernPackets,objectionDirection} from '@/lib/script-evidence';
 import {correctedClip,suggestedClip} from '@/lib/jobs/script-batches';
 import {writeScriptSeries} from '@/lib/script-series';
@@ -48,14 +47,6 @@ it('uses the exact scheduler assignment for both drafting and independent review
  expect(result.retries).toBe(0);
 });
 
-it('adds an authorized QA note only outside speech and separates repair from drafting',()=>{
- const id='12345678-1234-1234-1234-123456789abc';
- const draft='A\n<spoken>Real example.</spoken>\n- {{concern_source}}\nNext note';
- expect(fillConcernSource(draft,id)).toContain('['+id+']\nNext note');
- for(const s of [draft+' {{concern_source}}','A\n<spoken>{{concern_source}}</spoken>',JSON.stringify(draft)])expect(fillConcernSource(s,id)).toBe(s);
- expect(fillConcernSource(draft,'other')).toBe(draft);
- expect(objectionDirection('Correct one rejected draft.\nWrite only script 1 of 6',false,'price',true)).not.toContain('205');
-});
 it('limits suggestions to unique phrases and protects citations, structure and length',()=>{
  const raw='Title\n<spoken>\nOne choice. One issue. Try asking when.\n</spoken>\n[original]';
  expect(suggestedClip(raw,[['One issue','One concern']])).toContain('One concern');
@@ -77,6 +68,24 @@ it('rechecks a suggested correction before delivery without another full draft',
  expect(seen).toHaveLength(3);
  expect(seen.at(-1)).toContain('Might help');
  expect(published.join('')).not.toContain('Always works');
+ expect(result.verified).toBe(2);
+});
+it('repairs a remaining issue without redrafting or publishing an intermediate version',async()=>{
+ const seen:string[]=[],published:string[]=[];
+ const result=await writeScriptSeries({
+  spec:{count:2,minutes:0},isolatedClips:true,citedTopics:['first','second'],
+  signal:new AbortController().signal,deadline:Date.now()+120000,
+  generate:async task=>({finishReason:'stop',text:task.includes('script 1 of')?'Example\n<spoken>Guaranteed results.</spoken>':'Other\n<spoken>Different story.</spoken>'}),
+  verify:async text=>{
+   seen.push(text);
+   const phrase=text.includes('Guaranteed')?['Guaranteed results','Likely results']:text.includes('Likely')?['Likely results','Possible benefits']:undefined;
+   return {checked:true,grounded:!phrase,unsupported:phrase?['Unsupported outcome']:[],replacements:[phrase]};
+  },
+  issues:()=>[],progress:()=>{},publish:text=>published.push(text),
+ });
+ expect(seen).toHaveLength(4);
+ expect(published.join('')).toContain('Possible benefits');
+ expect(published.join('')).not.toMatch(/Guaranteed|Likely/);
  expect(result.verified).toBe(2);
 });
 it('only accepts bounded line edits and recomputes timing before review',()=>{

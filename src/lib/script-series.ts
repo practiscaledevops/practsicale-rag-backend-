@@ -64,18 +64,6 @@ export function readScript(raw:string) {
 }
 
 
-/** Only the scheduler can assign a Scoring reference. Expand a single
- * standalone note in a mapped draft before citation and factual review.
- * Do not modify speech, malformed input or a JSON correction. */
-export function fillConcernSource(raw:string,id:string){
- const token='{{concern_source}}';
- if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)||raw.split(token).length!==2)return raw;
- const parsed=readScript(raw);
- if(!parsed?.after.includes(token))return raw;
- return raw.replace(/^([ \t]*(?:[-*] )?)\{\{concern_source\}\}[ \t]*\r?$/m,
-   '$1Scoring QA: Buyer concern only, from the saved assessment. No transcript quotation verified. ['+id+']');
-}
-
 /** Word counts and timing are computed from the exact draft before review.
  * Resolve the marker in production notes only, never in the spoken copy. */
 export function fillScriptTiming(raw:string){
