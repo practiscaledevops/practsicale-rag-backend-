@@ -1628,17 +1628,21 @@ export async function POST(req: Request) {
             const packet=packetFor?.(instruction);
             if(packet)seriesWork.focusedWrites++;
             const guidance=citedTopics?objectionDirection(instruction,sourceRequest.process,packet?.topic,!!(packet&&outline&&clipScope&&!sourceRequest.process)):'';
-            const writerSystem=planningContext??(forTopic&&topic?generationSystem(common+'\n\n'+(packet?.context??forTopic(topic))):system);
+            const writerPolicy=planningContext??(forTopic&&topic?generationSystem(common+'\n\n'+(packet?.context??forTopic(topic))):system);
+            const patch=!!(packet&&instruction.startsWith('Correct one rejected draft.\n'));
+            // The editorial contract applies to the resulting script. This
+            // intermediate request has a separate machine-readable response.
+            const writerSystem=patch?writerPolicy+'\nINTERNAL PATCH STEP. The supplied brief, policies and sources govern the corrected script. The current output is a JSON edit array only. No finished script, surrounding text, rationale or code fence. Prefer the shortest exact replacement that resolves the issue. Keep all unaffected speech and notes intact. Return [] if a local edit cannot resolve it.':writerPolicy;
             seriesWork.writerChars+=writerSystem.length;
             const draft=await abortableModelWork(withTrustedGenerateTimeout(68000,()=>generateText({
               model:resolvedModel,system:writerSystem,messages:[...baseMessages,{role:'user',content:guidance?guidance+'\n'+instruction:instruction}],
-              ...generationParams(modelId,{maxTokens:limit,temperature:settings.generation.temperature}),
+              ...generationParams(modelId,{maxTokens:limit,temperature:patch?0:settings.generation.temperature}),
               abortSignal:signal,maxRetries:0,
             })),signal);
             firstModelTextAt??=Date.now();
             promptTokens+=draft.usage.promptTokens??0;
             completionTokens+=draft.usage.completionTokens??0;
-            const copy=packet?fillScriptTiming(draft.text):draft.text;
+            const copy=packet&&!patch?fillScriptTiming(draft.text):draft.text;
             return {text:latestSavedEvidence&&!planning?expandEvidenceCitations(copy,retrievedIds):copy,finishReason:draft.finishReason};
           },
           issues:text=>[
