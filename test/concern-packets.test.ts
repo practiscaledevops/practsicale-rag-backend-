@@ -112,6 +112,26 @@ it('checks the whole corrected clip again and never publishes its rejected versi
  expect(published.join('')).not.toContain('Unsupported');
  expect(result).toMatchObject({verified:2,retries:1});
 });
+it('repairs a phrase within a paragraph and keeps neighboring citation IDs out of the assignment',async()=>{
+ const tasks:string[]=[],checked:string[]=[],published:string[]=[];
+ const result=await writeScriptSeries({
+  spec:{count:2,minutes:0},isolatedClips:true,citedTopics:topics,
+  signal:new AbortController().signal,deadline:Date.now()+120000,
+  generate:async task=>{
+   tasks.push(task);
+   return {finishReason:'stop',text:task.startsWith('Correct one')?'[["guaranteed returns","possible returns"]]':
+    task.includes('script 1 of')?'Title A\n<spoken>Think about guaranteed returns today.</spoken>':'Title B\n<spoken>Check this sample.</spoken>'};
+  },
+  verify:async text=>{checked.push(text);const bad=text.includes('guaranteed');return {checked:true,grounded:!bad,unsupported:bad?['Remove promise']:[]};},
+  issues:()=>[],progress:()=>{},publish:text=>published.push(text),
+ });
+ expect(result.verified).toBe(2);
+ expect(tasks).toHaveLength(3);
+ expect(tasks[0]).toContain(ids[0]);
+ expect(tasks[0]).not.toContain(ids[1]);
+ expect(checked.at(-1)).toContain('possible returns');
+ expect(published.join('')).not.toContain('guaranteed');
+});
 it('drops a repeatedly rejected draft without discarding its assignment or review issues',async()=>{
  const tasks:string[]=[],published:string[]=[];
  const result=await writeScriptSeries({

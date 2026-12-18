@@ -14,6 +14,7 @@ it('recomputes an estimated count on a revised draft without deleting production
  expect(result).toContain('Production: 3 spoken words, approx. 1–2 seconds at 130–150 wpm. Pause here.');
  expect(result).toContain('Target: 250 spoken words');
  expect(fillScriptTiming(result)).toBe(result);
+ expect(fillScriptTiming('Title\n<spoken>Here are three.</spoken>\n- Timing: Approximately 210 spoken words, about 84–97 seconds at 130–150 words per minute.')).toContain('- Timing: 3 spoken words, approx. 1–2 seconds at 130–150 wpm.');
  expect(fillScriptTiming('Title\n<spoken>Here are three.</spoken>\nTiming: Approximately 265 spoken words, about 106–122 seconds at 130–150 wpm')).toContain('Timing: 3 spoken words');
 });
 it('leaves other text, spoken tokens and malformed drafts untouched',()=>{

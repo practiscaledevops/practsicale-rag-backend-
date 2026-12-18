@@ -74,7 +74,7 @@ export function fillScriptTiming(raw:string){
  // Normalize only standalone duration/count annotations, preserving
  // direction, target lengths, references and every word inside speech.
  const notes=raw.slice(end).replace(
-   /^([ \t]*(?:[-*] )?(?:Timing|Production):[ \t]*)(?:approximately |about |approx\. )?\d+ spoken words(?:[,;] (?:approx\. |about |allow about )?(?:\d+(?:[–-]\d+)?|one|two) (?:minutes?|seconds?)(?: with pauses| at \d+[–-]\d+ wpm)?)?(?=[. \t]*\r?$|\. )/gim,
+   /^([ \t]*(?:[-*] )?(?:Timing|Production):[ \t]*)(?:approximately |about |approx\. )?\d+ spoken words(?:[,;] (?:approx\. |about |allow about )?(?:\d+(?:[–-]\d+)?|one|two) (?:minutes?|seconds?)(?: with pauses| at \d+[–-]\d+ (?:wpm|words per minute))?)?(?=[. \t]*\r?$|\. )/gim,
    '$1{{spoken_timing}}');
  if(!notes.includes('{{spoken_timing}}'))return raw;
  const n=answerWords(body[1].trim());
