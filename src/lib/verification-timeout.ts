@@ -5,6 +5,13 @@ export function verificationTimeoutMs(modelId:string,shortAnswer:boolean,remaini
  return Math.max(1,Math.min(modelBudget,Math.floor(remainingMs)));
 }
 
+/** A small isolated review normally finishes well before the writer. Only
+ * start recovery early if there is room for a full independent retry. */
+export function scriptCheckTimeoutMs(model:string,focused:boolean,clip:boolean,retry:boolean,remaining:number,contextChars:number){
+ if(focused&&clip&&!retry&&remaining>40000&&contextChars<=40000&&model==='gpt-6.1-sol')return 8000;
+ return focused&&retry?18000:14000;
+}
+
 /** Claude 5 verification can consume the old 1,000-token ceiling before emitting JSON. */
 export function verificationTokenLimit(modelId:string):number {
  return /^claude-(?:sonnet|opus)-5(?:[.-]|$)/i.test(modelId)?2500:1000;

@@ -20,7 +20,7 @@ import {loadChatSetup} from '@/lib/chat-setup';
 import {routingIntentText} from '@/lib/routing-intent';
 import {clarifyPayrollMetricLabels} from '@/lib/payroll-metric-labels';
 import {payrollMetricIssues} from '@/lib/payroll-metric-guard';
-import {answerCheckTimeoutMs} from '@/lib/verification-timeout';
+import {answerCheckTimeoutMs,scriptCheckTimeoutMs} from '@/lib/verification-timeout';
 import {transientModelError} from '@/lib/transient-model-error';
 import {seriesSource} from '@/lib/jobs/series-source';
 import {isAnchoredScriptHookEdit,resolveScriptEditContinuation,exactScriptMetadata} from '@/lib/jobs/script-followup';
@@ -1592,7 +1592,7 @@ export async function POST(req: Request) {
       const series=creative && verifyBeforeRelease && !wordLimit
         ? scriptSpec??(outline?{count:outline.length,minutes:0}:timedScriptSeries(currentBrief)) : null;
       const scriptReadyMs:Array<{number:number;ms:number}>=[];
-      const seriesWork={focusedWrites:0,focusedChecks:0,writerChars:0,reviewChars:0,rejected:0,unavailable:0,reviewRetries:0};
+      const seriesWork={focusedWrites:0,focusedChecks:0,writerChars:0,reviewChars:0,rejected:0,unavailable:0,reviewRetries:0,reviewTimeouts:0,malformedReviews:0,unknownReviewUsage:0};
       let seriesResult:Awaited<ReturnType<typeof writeScriptSeries>>|undefined;
       if(series){
         const fp=(await verificationPromptPromise).prompt;
@@ -1661,9 +1661,15 @@ export async function POST(req: Request) {
               signal,canRetry:()=>deadline-Date.now()>30000,
               onRetry:()=>{seriesWork.reviewRetries++;progress('Rechecking a script after a temporary interruption');},
               verify:retry=>checkFaithfulness(reviewContext,
-                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(focused&&retry?18000:14000)]),
-                {suggestClipRepair:!!(focused&&outline&&!series.minutes),question:(objectionBrief&&(outline||assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
+                text,fp,verifierModel,AbortSignal.any([signal,AbortSignal.timeout(scriptCheckTimeoutMs(verifierModel,!!focused,!!outline&&!series.minutes,retry,deadline-Date.now(),reviewContext.length))]),
+                {suggestClipRepair:!!(focused&&outline&&!series.minutes&&!retry),question:(objectionBrief&&(outline||assignments||sourceRequest.refs.length)?objectionBrief:query)+'\nCurrent assignment only: '+assignment,writingFramework:guideCheck, trustedPolicy:verificationPolicy(groundingPrompt)+' Batch position specifies which entry to check. It does not request spoken copy alone. Follow the original user format and applicable framework. Do not treat a request to rewrite scripts as a request to suppress production notes unless the user specifies that restriction. Judge only the current assignment in the brief, including its channel, audience, voice and format. Treat a requested voice as creative direction. The proposed scenario may come from the user when separated from attributed source observations. Never require invention of exact call support. Judge the assigned section only. Only an opening section needs metadata. Check this individual public script against current evidence. Reject disclosure of private client or employee names, personal contact data and confidential figures. Verify claimed outcomes and quotations. The other scripts are checked separately.'+(assignments?' Judge the factual support and correspondence to this assigned topic, including the adjacent citation, and reject a script that substitutes a different objection. The item description is a user request, never a source. Internal notes may identify what the saved QA report quotes or paraphrases. Do not require a fabricated quote.':'')},resolvedVerifierModel),
             });
+            const recovery=verdict?.availabilityRecovery;
+            if(recovery){
+              seriesWork.reviewTimeouts+=recovery.outcomes.filter(o=>o==='timeout').length;
+              seriesWork.malformedReviews+=recovery.outcomes.filter(o=>o==='malformed').length;
+              seriesWork.unknownReviewUsage+=recovery.unknownUsageAttempts;
+            }
             if(!verdict?.checked)seriesWork.unavailable++;else if(!verdict.grounded)seriesWork.rejected++;
             if(verdict?.usage){
               const u=verdict.usage;
